@@ -89,11 +89,11 @@ System:
       x-notes:
         pendingChange:
           summary: Change Set and version-flow Functions, Data Objects and Event (phases 1-4) (phase 1
-            implemented in 369a4b0); phase 2 implemented in 1305549
+            implemented in 369a4b0); phase 2 implemented in 1305549; phase 3 implemented in 3c788db
           recordedAt: 2026-11-27
           status: pending
-          phase: 3
-        revision: "1305549"
+          phase: 4
+        revision: 3c788db
   interfaces:
     - name: Contour MCP Server
       description: Model Context Protocol access for AI Agents, reading and storing Contour specifications
@@ -494,10 +494,10 @@ System:
       x-notes:
         pendingChange:
           summary: Version-flow tools and fields; Change Set tools in phases 3 and 4 (phase 1 implemented in
-            369a4b0); phase 2 implemented in 1305549
+            369a4b0); phase 2 implemented in 1305549; phase 3 implemented in 3c788db
           recordedAt: 2026-11-27
           status: pending
-          phase: 3
+          phase: 4
     - name: Meanings UI
       view: Business view
       serves: Modeler
@@ -740,12 +740,6 @@ System:
         Not A Draft: The Change Set is already committed, implemented or abandoned; nothing changes.
       requirements:
         - Draft Changes Never Affect Current State
-      x-notes:
-        pendingChange:
-          summary: New Function
-          recordedAt: 2026-11-27
-          status: pending
-          phase: 3
     - name: Check Model
       description: Checks one stored System — the System and everything that belongs to it — and reports
         what is wrong with it separately from what is not filled in yet.
@@ -854,12 +848,6 @@ System:
       guardrails:
         - Validation Precedes Persistence
         - History Is Append Only
-      x-notes:
-        pendingChange:
-          summary: New Function
-          recordedAt: 2026-11-27
-          status: pending
-          phase: 3
     - name: Define Requirement or Guardrail
       description: Authors the record-tier Requirement and Guardrail definitions a Modeler attaches to
         elements in the editor — naming the obligation or boundary and its description — and stores
@@ -993,12 +981,6 @@ System:
         - Definition Change Shows Its Impact
       guardrails:
         - Read-only function
-      x-notes:
-        pendingChange:
-          summary: New Function
-          recordedAt: 2026-11-27
-          status: pending
-          phase: 3
     - name: Diff Definition
       description: Compares two versions of one Requirement or Guardrail and shows the old and new text,
         and every element in every System that references it, since those elements now answer to
@@ -1132,12 +1114,6 @@ System:
         - Draft Changes Never Affect Current State
       guardrails:
         - Read-only function
-      x-notes:
-        pendingChange:
-          summary: New Function
-          recordedAt: 2026-11-27
-          status: pending
-          phase: 3
     - name: List Definition Versions
       description: Lists every version of one Requirement or Guardrail, newest first, each with its change
         note, who wrote it, when and the Change Set it belonged to.
@@ -1180,12 +1156,6 @@ System:
       alternatives:
         Not Found: No Change Set has this id.
         Not Committed: The Change Set is not committed, so it cannot be implemented yet; nothing changes.
-      x-notes:
-        pendingChange:
-          summary: New Function
-          recordedAt: 2026-11-27
-          status: pending
-          phase: 3
     - name: Open Change Set
       description: Starts a Change Set for one System, naming what the change is for and the ticket it
         serves, so the edits that follow can be drafted, reviewed and committed together.
@@ -1197,12 +1167,6 @@ System:
         System Not Found: No System has this id.
       requirements:
         - Change Set Stays In One System
-      x-notes:
-        pendingChange:
-          summary: New Function
-          recordedAt: 2026-11-27
-          status: pending
-          phase: 3
     - name: Open Model
       steps:
         - calls: Search Specifications
@@ -1570,12 +1534,6 @@ System:
         - Draft Changes Never Affect Current State
       guardrails:
         - Draft Never Read As Current
-      x-notes:
-        pendingChange:
-          summary: New Function
-          recordedAt: 2026-11-27
-          status: pending
-          phase: 3
     - name: Store Element
       description: Accepts one Contour element — its record and the relationships where it is the "from"
         side — validates it, persists it, and announces the change.
@@ -1752,12 +1710,6 @@ System:
         committedAt: date-time?
         implementedAt: date-time?
         revision: string?
-      x-notes:
-        pendingChange:
-          summary: New Data Object
-          recordedAt: 2026-11-27
-          status: pending
-          phase: 3
     - name: Contour Definition Version
       description: "An append-only record of one version of a Requirement or Guardrail definition: its
         name and description as they were, with the provenance of the write that created it. Every
@@ -1879,12 +1831,6 @@ System:
         baseVersion: integer?
         payload: object?
         changeNote: string?
-      x-notes:
-        pendingChange:
-          summary: New Data Object
-          recordedAt: 2026-11-27
-          status: pending
-          phase: 3
   events:
     - name: Change Set Committed
       description: "One Change Set was committed: all its staged changes were applied to its System together."
@@ -1894,7 +1840,8 @@ System:
         committedAt: date-time
       x-notes:
         pendingChange:
-          summary: New Event
+          summary: "New Event — not emitted: the engine publishes no Events yet; the Change Set id is on each
+            version row (3c788db)"
           recordedAt: 2026-11-27
           status: pending
           phase: 3
@@ -1907,7 +1854,8 @@ System:
         changeSetId: uuid?
       x-notes:
         pendingChange:
-          summary: Carries the Change Set the write belonged to
+          summary: "Carries the Change Set the write belonged to — not emitted: the engine publishes no Events
+            yet; the Change Set id is on each version row (3c788db)"
           recordedAt: 2026-11-27
           status: pending
           phase: 3
@@ -1923,7 +1871,8 @@ System:
         changeSetId: uuid?
       x-notes:
         pendingChange:
-          summary: Carries the Change Set the write belonged to
+          summary: "Carries the Change Set the write belonged to — not emitted: the engine publishes no Events
+            yet; the Change Set id is on each version row (3c788db)"
           recordedAt: 2026-11-27
           status: pending
           phase: 3
@@ -1988,10 +1937,10 @@ Actor:
     x-notes:
       pendingChange:
         summary: Uses the version-flow and Change Set Functions (phase 1 implemented in 369a4b0); phase 2
-          implemented in 1305549
+          implemented in 1305549; phase 3 implemented in 3c788db
         recordedAt: 2026-11-27
         status: pending
-        phase: 3
+        phase: 4
   - name: Modeler
     description: A person who works with Contour specifications — an architect, developer or analyst —
       browsing, reading and editing them in a web browser. Reaches the model through the built-in
