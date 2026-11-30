@@ -36,3 +36,10 @@ export class NoSuchRevision extends Error {
     this.name = "NoSuchRevision";
   }
 }
+// Stale Writes Are Refused: the caller named the version it read, and the stored item has moved on.
+export class VersionConflict extends Error {
+  constructor(public currentVersion: number, message?: string) {
+    super(message ?? `The stored version is ${currentVersion}; nothing was written.`);
+    this.name = "VersionConflict";
+  }
+}

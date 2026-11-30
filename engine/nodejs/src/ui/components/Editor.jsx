@@ -135,6 +135,8 @@ export function Editor({
       element: { id: buf.id || undefined, name: buf.name, elementType: kind, systemId: kind === "System" ? null : buf.systemId },
       record: buildRecord(buf, world),
       relationships: [], // step/ownership edges are derived from the record on save
+      // The version this element was opened at: a save over someone else's newer save is refused.
+      ...(buf.id && Number.isInteger(buf.version) ? { expectedVersion: buf.version } : {}),
     };
     await onSave(payload);
     setDirty(false);

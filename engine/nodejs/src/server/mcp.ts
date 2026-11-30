@@ -7,7 +7,7 @@ import * as svc from "../core/service.js";
 import { checkModel } from "../core/checkModel.js";
 import { exportGraph } from "../core/render.js";
 import {
-  ElementRejected, InvalidDefinition, NameTaken, NoSuchRevision, NotFound, StillReferenced,
+  ElementRejected, InvalidDefinition, NameTaken, NoSuchRevision, NotFound, StillReferenced, VersionConflict,
 } from "../core/errors.js";
 import type { ElementRow, DefinitionRow, RelationshipRow } from "../core/service.js";
 
@@ -22,6 +22,17 @@ const rel = (r: RelationshipRow) => ({
 const def = (d: DefinitionRow) => ({ id: d.id, name: d.name, description: d.description, version: d.version });
 const text = (obj: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(obj, null, 2) }] });
 
+// Provenance and the stale-write check every write tool shares.
+const BY = "Contour MCP Server";
+const EXPECTED_VERSION =
+  "The version you read (0 if the item should not exist yet). When the stored item has moved on, nothing is written and the outcome is Version Conflict with currentVersion. Omit to skip the check.";
+const conflict = (e: VersionConflict) =>
+  text({ outcome: "Version Conflict", currentVersion: e.currentVersion, detail: e.message });
+const writeArgs = {
+  changeNote: z.string().optional(),
+  expectedVersion: z.number().int().min(0).optional().describe(EXPECTED_VERSION),
+};
+
 export function buildMcpServer(): McpServer {
   const mcp = new McpServer({ name: "contour-engine", version: "0.5.0" });
 
@@ -32,24 +43,35 @@ export function buildMcpServer(): McpServer {
       record: z.record(z.any()).optional(), relationships: z.array(z.record(z.any())).optional(),
       id: z.string().optional(), systemId: z.string().optional(),
       changeNote: z.string().optional(),
+      expectedVersion: z.number().int().min(0).optional().describe(EXPECTED_VERSION),
     },
     async (a) => {
       try {
         const el2 = await svc.storeElement({
           element: { id: a.id, name: a.name, elementType: a.elementType as never, systemId: a.systemId },
           record: a.record ?? {}, relationships: (a.relationships ?? []) as never,
-          changeNote: a.changeNote, changedBy: "Contour MCP Server",
+          changeNote: a.changeNote, changedBy: BY, expectedVersion: a.expectedVersion,
         });
         return text({ outcome: "Stored", element: el(el2) });
       } catch (e) {
         if (e instanceof ElementRejected) return text({ outcome: "Rejected", violations: e.violations });
+        if (e instanceof VersionConflict) return conflict(e);
         throw e;
       }
     });
 
-  mcp.tool("delete_element", "Remove one stored element, its record and every relationship referencing it.",
-    { id: z.string() },
-    async (a) => text({ outcome: (await svc.deleteElement(a.id)) ? "Deleted" : "Already Absent" }));
+  mcp.tool("delete_element",
+    "Remove one stored element, its record and every relationship referencing it. Its version history is kept: a final version marked deleted is recorded.",
+    { id: z.string(), changeNote: z.string().optional(), expectedVersion: z.number().int().min(0).optional().describe(EXPECTED_VERSION) },
+    async (a) => {
+      try {
+        const gone = await svc.deleteElement(a.id, { changeNote: a.changeNote, changedBy: BY, expectedVersion: a.expectedVersion });
+        return text({ outcome: gone ? "Deleted" : "Already Absent" });
+      } catch (e) {
+        if (e instanceof VersionConflict) return conflict(e);
+        throw e;
+      }
+    });
 
   mcp.tool("retrieve_element", "Return one stored element by id — its record plus immediate relationships.",
     { id: z.string() },
@@ -112,13 +134,17 @@ export function buildMcpServer(): McpServer {
       }
     });
 
-  mcp.tool("store_requirement", "Store one Requirement definition — id, name, description.",
-    { id: z.string(), name: z.string(), description: z.string() },
+  mcp.tool("store_requirement", "Store one Requirement definition — id, name, description. Every write records a version with its change note.",
+    { id: z.string(), name: z.string(), description: z.string(), ...writeArgs },
     async (a) => {
-      try { return text({ outcome: "Stored", requirement: def(await svc.storeRequirement(a.id, a.name, a.description)) }); }
-      catch (e) {
+      try {
+        const d = await svc.storeRequirement(a.id, a.name, a.description,
+          { changeNote: a.changeNote, changedBy: BY, expectedVersion: a.expectedVersion });
+        return text({ outcome: "Stored", requirement: def(d) });
+      } catch (e) {
         if (e instanceof InvalidDefinition) return text({ outcome: "Invalid", detail: e.message });
         if (e instanceof NameTaken) return text({ outcome: "Name Taken", detail: e.message });
+        if (e instanceof VersionConflict) return conflict(e);
         throw e;
       }
     });
@@ -130,20 +156,30 @@ export function buildMcpServer(): McpServer {
       catch (e) { if (e instanceof NotFound) return text({ outcome: "Not Found", detail: e.message }); throw e; }
     });
 
-  mcp.tool("delete_requirement", "Remove one Requirement definition.",
-    { name: z.string() },
+  mcp.tool("delete_requirement", "Remove one Requirement definition. Its version history is kept: a final version marked deleted is recorded.",
+    { name: z.string(), ...writeArgs },
     async (a) => {
-      try { return text({ outcome: (await svc.deleteRequirement(a.name)) ? "Deleted" : "Already Absent" }); }
-      catch (e) { if (e instanceof StillReferenced) return text({ outcome: "Still Referenced", detail: e.message }); throw e; }
+      try {
+        const gone = await svc.deleteRequirement(a.name, { changeNote: a.changeNote, changedBy: BY, expectedVersion: a.expectedVersion });
+        return text({ outcome: gone ? "Deleted" : "Already Absent" });
+      } catch (e) {
+        if (e instanceof StillReferenced) return text({ outcome: "Still Referenced", detail: e.message });
+        if (e instanceof VersionConflict) return conflict(e);
+        throw e;
+      }
     });
 
-  mcp.tool("store_guardrail", "Store one Guardrail definition — id, name, description.",
-    { id: z.string(), name: z.string(), description: z.string() },
+  mcp.tool("store_guardrail", "Store one Guardrail definition — id, name, description. Every write records a version with its change note.",
+    { id: z.string(), name: z.string(), description: z.string(), ...writeArgs },
     async (a) => {
-      try { return text({ outcome: "Stored", guardrail: def(await svc.storeGuardrail(a.id, a.name, a.description)) }); }
-      catch (e) {
+      try {
+        const d = await svc.storeGuardrail(a.id, a.name, a.description,
+          { changeNote: a.changeNote, changedBy: BY, expectedVersion: a.expectedVersion });
+        return text({ outcome: "Stored", guardrail: def(d) });
+      } catch (e) {
         if (e instanceof InvalidDefinition) return text({ outcome: "Invalid", detail: e.message });
         if (e instanceof NameTaken) return text({ outcome: "Name Taken", detail: e.message });
+        if (e instanceof VersionConflict) return conflict(e);
         throw e;
       }
     });
@@ -155,11 +191,17 @@ export function buildMcpServer(): McpServer {
       catch (e) { if (e instanceof NotFound) return text({ outcome: "Not Found", detail: e.message }); throw e; }
     });
 
-  mcp.tool("delete_guardrail", "Remove one Guardrail definition.",
-    { name: z.string() },
+  mcp.tool("delete_guardrail", "Remove one Guardrail definition. Its version history is kept: a final version marked deleted is recorded.",
+    { name: z.string(), ...writeArgs },
     async (a) => {
-      try { return text({ outcome: (await svc.deleteGuardrail(a.name)) ? "Deleted" : "Already Absent" }); }
-      catch (e) { if (e instanceof StillReferenced) return text({ outcome: "Still Referenced", detail: e.message }); throw e; }
+      try {
+        const gone = await svc.deleteGuardrail(a.name, { changeNote: a.changeNote, changedBy: BY, expectedVersion: a.expectedVersion });
+        return text({ outcome: gone ? "Deleted" : "Already Absent" });
+      } catch (e) {
+        if (e instanceof StillReferenced) return text({ outcome: "Still Referenced", detail: e.message });
+        if (e instanceof VersionConflict) return conflict(e);
+        throw e;
+      }
     });
 
   mcp.tool("search_specifications", "Find stored elements by free text and structural filters, one page at a time.",

@@ -11,6 +11,13 @@ export class Rejected extends Error {
   }
 }
 export class NotFound extends Error {}
+// Save Element's Version Conflict: someone else saved the element after it was opened.
+export class VersionConflict extends Error {
+  constructor(currentVersion) {
+    super("Version Conflict");
+    this.currentVersion = currentVersion;
+  }
+}
 
 async function call(method, path, body) {
   let res;
@@ -25,6 +32,10 @@ async function call(method, path, body) {
   }
   if (res.status === 503) throw new CatalogUnavailable();
   if (res.status === 404) throw new NotFound();
+  if (res.status === 409) {
+    const data = await res.json().catch(() => ({}));
+    throw new VersionConflict(data.currentVersion);
+  }
   if (res.status === 422) {
     const data = await res.json().catch(() => ({}));
     throw new Rejected(data.violations || ["Rejected"]);

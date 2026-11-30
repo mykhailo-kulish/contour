@@ -17,7 +17,7 @@ import * as svc from "../core/service.js";
 import { checkModel } from "../core/checkModel.js";
 import { exportGraph } from "../core/render.js";
 import {
-  ElementRejected, InvalidDefinition, NameTaken, NotFound,
+  ElementRejected, InvalidDefinition, NameTaken, NotFound, VersionConflict,
 } from "../core/errors.js";
 import type { ElementRow, DefinitionRow, RelationshipRow, RecordRow } from "../core/service.js";
 
@@ -39,7 +39,22 @@ function fail(reply: FastifyReply, e: unknown) {
   if (e instanceof ElementRejected) return reply.code(422).send({ outcome: "Rejected", violations: e.violations });
   if (e instanceof InvalidDefinition) return reply.code(422).send({ outcome: "Rejected", violations: [e.message] });
   if (e instanceof NameTaken) return reply.code(422).send({ outcome: "Rejected", violations: [e.message] });
+  if (e instanceof VersionConflict) {
+    return reply.code(409).send({ outcome: "Version Conflict", currentVersion: e.currentVersion });
+  }
   throw e;
+}
+
+// Save Element's write: the editor's element, record and the version it was opened at (Stale Writes
+// Are Refused). Provenance is set here, never taken from the browser.
+function saveRequest(body: unknown) {
+  const b = (body ?? {}) as Record<string, unknown>;
+  return {
+    element: b.element, record: b.record, relationships: b.relationships,
+    expectedVersion: typeof b.expectedVersion === "number" ? b.expectedVersion : undefined,
+    changeNote: typeof b.changeNote === "string" ? b.changeNote : undefined,
+    changedBy: "Contour Console",
+  } as never;
 }
 
 export async function registerBffApi(app: FastifyInstance): Promise<void> {
@@ -150,7 +165,7 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
   // --- Save Element -> Store Element (create; a new element has no id) ---
   app.post("/bff/elements", async (req, reply) => {
     try {
-      const stored = await svc.storeElement({ ...(req.body as object), changedBy: "Contour Console" } as never);
+      const stored = await svc.storeElement(saveRequest(req.body));
       return { outcome: "Saved", element: el(stored) };
     } catch (e) {
       return fail(reply, e);
@@ -160,7 +175,7 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
   // --- Save Element -> Store Element (update: body carries element.id) ---
   app.post("/bff/elements/:id", async (req, reply) => {
     try {
-      const stored = await svc.storeElement({ ...(req.body as object), changedBy: "Contour Console" } as never);
+      const stored = await svc.storeElement(saveRequest(req.body));
       return { outcome: "Saved", element: el(stored) };
     } catch (e) {
       return fail(reply, e);
@@ -182,7 +197,7 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
   app.put("/bff/requirements/:id", async (req, reply) => {
     try {
       const body = req.body as { name: string; description: string };
-      const r = await svc.storeRequirement((req.params as { id: string }).id, body.name, body.description);
+      const r = await svc.storeRequirement((req.params as { id: string }).id, body.name, body.description, { changedBy: "Contour Console" });
       return { outcome: "Defined", definition: def(r) };
     } catch (e) {
       return fail(reply, e);
@@ -191,7 +206,7 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
   app.put("/bff/guardrails/:id", async (req, reply) => {
     try {
       const body = req.body as { name: string; description: string };
-      const g = await svc.storeGuardrail((req.params as { id: string }).id, body.name, body.description);
+      const g = await svc.storeGuardrail((req.params as { id: string }).id, body.name, body.description, { changedBy: "Contour Console" });
       return { outcome: "Defined", definition: def(g) };
     } catch (e) {
       return fail(reply, e);

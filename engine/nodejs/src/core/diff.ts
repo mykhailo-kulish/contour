@@ -25,8 +25,10 @@ const LIST_FIELD_VERB: Record<string, string> = {
   exposes: "exposes", uses: "uses", requirements: "", guardrails: "",
 };
 
-// Fields whose value is a keyed object (name -> detail), diffed per key.
-const KEYED_FIELDS = new Set(["alternatives", "exposes"]);
+// Fields whose value is a keyed object (name -> detail), diffed per key. `x-notes` is the
+// non-normative developer/LLM notebook any element may carry; diffing it per key names the exact
+// note that moved (a `sources` location, a `cyclomaticComplexity` measurement, a `finding`).
+const KEYED_FIELDS = new Set(["alternatives", "exposes", "x-notes"]);
 
 // A stable, order-insensitive view of a list of scalars.
 function asSet(v: unknown): Set<string> {
@@ -44,6 +46,17 @@ function deepEqual(a: unknown, b: unknown): boolean {
 // Component to allocate; an added requirement/guardrail reference becomes an obligation to grade.
 function implicationFor(elementType: string, field: string, kind: ChangeKind, name?: string): string {
   const who = name ? `'${name}'` : "an entry";
+  // `x-*` fields (x-notes first among them) are extensions: non-normative, outside every Contour
+  // check, so a change to them never alters the model's meaning or an obligation to grade.
+  if (field.startsWith("x-")) {
+    const what = field === "x-notes" && name ? `Note '${name}'` : `Extension '${field}'`;
+    const base = `${what} ${kind} — informational only: it creates no edge, runs in no consistency check and changes no Requirement/Guardrail verdict.`;
+    if (field === "x-notes" && (name === "sources" || name === "repository" || name === "revision"))
+      return `${base} Code locations moved — re-confirm the element still resolves where the note says before relying on it.`;
+    if (field === "x-notes" && name === "cyclomaticComplexity")
+      return `${base} A changed complexity figure is the earlier measurement, not evidence — re-measure if the branch budget matters.`;
+    return base;
+  }
   switch (field) {
     case "steps":
       return "The Function's main path changed — re-trace outcomes, becomes mappings and the one-test-per-outcome coverage.";

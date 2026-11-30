@@ -17,17 +17,16 @@ System:
     - Writes Are Validated By The System
   components:
     - name: contour-engine
-      description: "The Contour System deployable. Stores, validates and searches Contour specifications,
-        exports them as a neutral graph, owns all Contour data, and serves the Modeler's built-in
-        browser Console (the form-based Meanings UI) and the AI Agent's MCP tools from the same
-        runtime. The Console's Functions run in-process over the same core; there is no separate UI
-        product. Performs every Function. Its PostgreSQL store is selected by configuration: the
-        local Docker Postgres of the start composition, or a remote managed database such as Amazon
-        RDS/Aurora reached over TLS with short-lived IAM auth tokens."
-      rationale:
-        - One Core For Every Actor
-        - "principle 4: data has a home"
-        - Works In A Browser
+      owns:
+        - Contour Element
+        - Contour Relationship
+        - Contour Record
+        - Contour Element Version
+        - Contour Definition Version
+        - Contour Requirement
+        - Contour Guardrail
+        - Contour Change Set
+        - Contour Staged Change
       performs:
         - Store Element
         - Delete Element
@@ -55,14 +54,19 @@ System:
         - Save Element
         - Check Model in View
         - Define Requirement or Guardrail
-      owns:
-        - Contour Element
-        - Contour Relationship
-        - Contour Record
-        - Contour Element Version
-        - Contour Definition Version
-        - Contour Requirement
-        - Contour Guardrail
+        - Open Change Set
+        - Stage Change
+        - Preview Change Set
+        - Commit Change Set
+        - Abandon Change Set
+        - Mark Change Set Implemented
+        - List Change Sets
+        - Diff Change Set
+        - List Element Versions
+        - List Definition Versions
+        - Diff Definition
+        - View Element History
+        - Review Change Set
       produces:
         - Element Stored
         - Element Deleted
@@ -70,8 +74,24 @@ System:
         - Requirement Deleted
         - Guardrail Stored
         - Guardrail Deleted
+        - Change Set Committed
+      rationale:
+        - One Core For Every Actor
+        - "principle 4: data has a home"
+        - Works In A Browser
+      description: The Contour System deployable. Stores, validates and searches Contour specifications,
+        exports them as a neutral graph, owns all Contour data, and serves the Modeler's built-in
+        browser Console (the form-based Meanings UI) and the AI Agent's MCP tools from the same
+        runtime. The Console's Functions run in-process over the same core; there is no separate UI
+        product. Performs every Function.
       requirements:
         - Runs Against Local Or Remote Database
+      x-notes:
+        pendingChange:
+          summary: Change Set and version-flow Functions, Data Objects and Event (phases 1-4)
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 1
   interfaces:
     - name: Contour MCP Server
       description: Model Context Protocol access for AI Agents, reading and storing Contour specifications
@@ -96,8 +116,8 @@ System:
         Diff Element:
           request:
             id: uuid
-            toVersion: integer
-            fromVersion: integer
+            fromVersion: integer?
+            toVersion: integer?
           operation: diff_element
           responses:
             Diffed:
@@ -131,6 +151,8 @@ System:
             record: Contour Record.body
             element: Contour Element { id?, name, elementType, systemId? }
             relationships: Contour Relationship { verb, toElementId }[]
+            changeNote: string?
+            expectedVersion: integer?
           operation: store_element
           responses:
             Stored:
@@ -140,18 +162,27 @@ System:
               body:
                 violations: string[1..]
               code: result
+            Version Conflict: &a1
+              body:
+                currentVersion: integer
+              code: error
         Delete Element:
           request:
             id: uuid
+            changeNote: string?
+            expectedVersion: integer?
           operation: delete_element
           responses:
             Deleted: result
             Already Absent: result
+            Version Conflict: *a1
         Store Guardrail:
           request:
             id: uuid
             name: string
             description: string
+            changeNote: string?
+            expectedVersion: integer?
           operation: store_guardrail
           responses:
             Stored:
@@ -159,17 +190,22 @@ System:
               code: result
             Invalid: error
             Name Taken: error
+            Version Conflict: *a1
         Delete Guardrail:
           request:
             name: string
+            changeNote: string?
+            expectedVersion: integer?
           operation: delete_guardrail
           responses:
             Deleted: result
             Already Absent: result
             Still Referenced: error
+            Version Conflict: *a1
         Retrieve Element:
           request:
             id: uuid
+            version: integer?
           operation: retrieve_element
           responses:
             Found:
@@ -181,6 +217,7 @@ System:
                   }[]"
               code: result
             Not Found: error
+            No Such Revision: error
         Retrieve Elements:
           request:
             ids: uuid[]
@@ -204,6 +241,8 @@ System:
             id: uuid
             name: string
             description: string
+            changeNote: string?
+            expectedVersion: integer?
           operation: store_requirement
           responses:
             Stored:
@@ -211,14 +250,18 @@ System:
               code: result
             Invalid: error
             Name Taken: error
+            Version Conflict: *a1
         Delete Requirement:
           request:
             name: string
+            changeNote: string?
+            expectedVersion: integer?
           operation: delete_requirement
           responses:
             Deleted: result
             Already Absent: result
             Still Referenced: error
+            Version Conflict: *a1
         Resolve Guardrails:
           request:
             names: string[]
@@ -290,37 +333,196 @@ System:
                 items: Contour Element { id, name, elementType }[]
                 total: integer
               code: result
+        Open Change Set:
+          request:
+            systemId: uuid
+            title: string
+            ticket: string?
+          operation: open_change_set
+          responses:
+            Opened:
+              body: Contour Change Set
+              code: result
+            System Not Found: error
+        Stage Change:
+          request:
+            changeSetId: uuid
+            targetKind: Contour Staged Change.targetKind
+            id: uuid
+            operation: Contour Staged Change.operation
+            payload: object?
+            expectedVersion: integer?
+            changeNote: string?
+          operation: stage_change
+          responses:
+            Staged:
+              body: Contour Staged Change
+              code: result
+            Change Set Not Open: error
+            Outside Change Set System: error
+            Version Conflict: *a1
+        Preview Change Set:
+          request:
+            id: uuid
+          operation: preview_change_set
+          responses:
+            Previewed:
+              body:
+                changes: "{ targetKind: Contour Staged Change.targetKind, id: uuid, name: string, operation: Contour
+                  Staged Change.operation, changes: { field: string, verb: Contour
+                  Relationship.verb?, kind: enum(added, removed, changed), name: string?, value:
+                  object?, implication: string }[] }[]"
+                impact: "{ id: uuid, name: string, elementType: Contour Element.elementType, systemId: uuid?,
+                  systemName: string }[]"
+                gaps: "{ rule: string, finding: string, topDown: string, bottomUp: string }[]"
+                contradictions: "{ rule: string, finding: string }[]"
+              code: result
+            Not Found: error
+        Commit Change Set:
+          request:
+            id: uuid
+          operation: commit_change_set
+          responses:
+            Committed:
+              body: Contour Change Set
+              code: result
+            Not Found: error
+            Not A Draft: error
+            Baseline Moved:
+              body:
+                moved: "{ targetKind: Contour Staged Change.targetKind, id: uuid, name: string, baseVersion:
+                  integer, currentVersion: integer }[1..]"
+              code: error
+            Rejected:
+              body:
+                violations: string[1..]
+              code: result
+        Abandon Change Set:
+          request:
+            id: uuid
+          operation: abandon_change_set
+          responses:
+            Abandoned: result
+            Not Found: error
+            Not A Draft: error
+        Mark Change Set Implemented:
+          request:
+            id: uuid
+            revision: string?
+          operation: mark_change_set_implemented
+          responses:
+            Marked:
+              body: Contour Change Set
+              code: result
+            Not Found: error
+            Not Committed: error
+        List Change Sets:
+          request:
+            systemId: uuid
+            status: Contour Change Set.status?
+          operation: list_change_sets
+          responses:
+            Listed:
+              body:
+                items: "{ changeSet: Contour Change Set, targets: { targetKind: Contour Staged Change.targetKind,
+                  id: uuid, name: string }[] }[]"
+              code: result
+        Diff Change Set:
+          request:
+            id: uuid
+          operation: diff_change_set
+          responses:
+            Diffed:
+              body:
+                changes: "{ targetKind: Contour Staged Change.targetKind, id: uuid, name: string, operation: Contour
+                  Staged Change.operation, changes: { field: string, verb: Contour
+                  Relationship.verb?, kind: enum(added, removed, changed), name: string?, value:
+                  object?, implication: string }[] }[]"
+                impact: "{ id: uuid, name: string, elementType: Contour Element.elementType, systemId: uuid?,
+                  systemName: string }[]"
+              code: result
+            Not Found: error
+        List Element Versions:
+          request:
+            id: uuid
+          operation: list_element_versions
+          responses:
+            Listed:
+              body:
+                items: Contour Element Version { version, name, changeNote, changedBy, authoredAt, changeSetId,
+                  deleted }[1..]
+              code: result
+            Not Found: error
+        List Definition Versions:
+          request:
+            kind: Contour Definition Version.kind
+            name: string
+          operation: list_definition_versions
+          responses:
+            Listed:
+              body:
+                items: Contour Definition Version { version, name, changeNote, changedBy, authoredAt, changeSetId,
+                  deleted }[1..]
+              code: result
+            Not Found: error
+        Diff Definition:
+          request:
+            kind: Contour Definition Version.kind
+            name: string
+            fromVersion: integer?
+            toVersion: integer?
+          operation: diff_definition
+          responses:
+            Diffed:
+              body:
+                to: integer
+                from: integer
+                toName: string
+                fromName: string
+                toDescription: string
+                fromDescription: string
+                impact: "{ id: uuid, name: string, elementType: Contour Element.elementType, systemId: uuid?,
+                  systemName: string }[]"
+              code: result
+            Not Found: error
+            No Such Revision: error
       rationale:
         - AI Agent needs
         - Reaches The System As Tools
+      x-notes:
+        pendingChange:
+          summary: Version-flow tools and fields; Change Set tools in phases 3 and 4
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 1
     - name: Meanings UI
-      description: "The engine's built-in browser Console: a form-based, three-pane Modeler editor — a
-        model tree, a per-kind editor for the selected element, and an inspector that shows what is
-        wrong and what is still to fill in. The Modeler explores, opens, reads, edits, saves and
-        checks Contour models here, each element edited through fields shaped for its kind rather
-        than drawn on a canvas. A Web UI binding over the engine's own Functions, served in-process
-        from the same runtime as the core and the MCP Server. The full design — shell, dark-theme
-        Roboto tokens, per-kind editor bodies and interaction conventions — is carried inline in
-        this Interface's binding (designSystem, shell, tree, perKind, conventions); the React
-        components under src/ui replicate it (theme.js holds the tokens, styles.css the global
-        chrome)."
+      view: Business view
       serves: Modeler
       binding:
         tree: "Every Contour System is a root node, expanded progressively (collapsed by default). Each
           expandable row has two click targets: a chevron (› rotating 0°→90°) that toggles
           expand/collapse, and the label that selects the element (opens its editor) and opens its
-          branch (never collapses — only the chevron collapses). System → its Actors plus four
-          always-present group nodes (Data Objects, Events, Requirements, Guardrails), each showing
-          a count. Actor → the Functions it uses. Group node → its members. Leaves (Function, Data
+          branch (never collapses — only the chevron collapses). Directly under an expanded System
+          sits a grouping selector — a two-tab row, 'By Actor' and 'By Component', scoped to that
+          System — that chooses how the System's Functions are nested: 'By Actor' (the default)
+          nests each Actor over the Functions it uses; 'By Component' nests each Component over the
+          Functions it performs. Both groupings are built from the one light System scope (an
+          Actor's uses and a Component's performs are both carried there), so switching tabs needs
+          no further fetch and does not change which element is selected. After the grouping branch
+          come four always-present group nodes (Data Objects, Events, Requirements, Guardrails),
+          each showing a count, regardless of the active tab. Actor → the Functions it uses;
+          Component → the Functions it performs; Group node → its members. Leaves (Function, Data
           Object, Event, Requirement, Guardrail) have no chevron; clicking only selects. Every
           actionable row carries a status dot (green complete / amber has gaps / red wrong); a
           System's dot is the worst of everything under it. Each expanded branch ends with a '+ Add'
-          row; a legend and '+ New System' sit at the foot."
+          row (in 'By Actor', '+ Function' adds a Function to the open Actor; in 'By Component' the
+          Component branch lists performed Functions read-only, as allocation is edited on the
+          Component); a legend and '+ New System' sit at the foot."
         view: Business view
         shell: "Three panes under a top bar. Top bar: Contour mark and product name, a breadcrumb trail
-          (System › Actor › element), a right-aligned 'Check model' button showing live
-          contradictions/gaps counts, and a 'Business view' badge. Left: Tree (280px). Center:
-          Editor (flex, per kind). Right: Inspector (320px)."
+          (System › Actor or Component, depending on the active grouping › element), a right-aligned
+          'Check model' button showing live contradictions/gaps counts, and a 'Business view' badge.
+          Left: Tree (280px). Center: Editor (flex, per kind). Right: Inspector (320px)."
         style: Web UI
         layout: "Three panes under a top bar: model tree (left, 280px), per-kind form editor (center, flex),
           inspector (right, 320px)."
@@ -331,24 +533,47 @@ System:
           Function: "Steps (ordered main path: one verb consumes/calls/uses/reads/modifies/produces + one
             target; verb dropdown shows the bare verb, the target dropdown is scoped to what that
             verb may reach — calls to a same-Component Function, uses to Interface/Function grouped
-            by System own-first, reads/modifies to a Data Object, produces/consumes to an Event).
-            Outcome mapping (becomes): resolves the actual target Function and offers its real
-            outcomes (result + alternatives), plus Unreachable for uses; each maps to one of this
-            Function's own outcomes, unmapped continues the main path. Outcomes: the main result
-            (green) and named alternatives (amber) with a plain-language when and optional effects.
-            Business rules: behavior prose. Data it touches: chips derived from reads/modifies. A
-            Form/Diagram toggle switches the editor body to a read-only Diagram View of the
-            element's graph (see conventions)."
-          DataObject/Event: "A schema editor in Contour core type notation (basic, enum, Data Object ref,
-            nested type, projection, inline shape, list []/[1..], optional ?), with a live 'As
-            written in Contour' preview, or a link to an external spec (AsyncAPI/JSON Schema/Avro).
-            Nested/embedded objects render as their own separate block — the root shape first, then
-            every named nested type (Owner.Type) and every anonymous inline { … } shape as its own
-            labelled block — the same decomposition editing and viewing. A field typed as such a
-            shape shows the reference, not an inlined tree. Render-only: the stored form stays the
-            flat object mapping each field name to its type-notation string (or a string/link),
-            parsed into blocks and written back verbatim, so records round-trip without rewriting an
-            inline shape into a named type unless the modeler names it."
+            by System own-first, reads/modifies to a Data Object of this Component, produces to an
+            Event of this Component, and consumes to an Event grouped by System: every Event in the
+            model, labelled with its owning Component and grouped under its System, with this
+            System's own Events listed first — because a consumes step subscribes to an Event
+            another Component produces, usually in another System, so the dropdown is never scoped
+            to the own System). The uses and consumes target pickers are type-in searchable
+            comboboxes (see conventions: Searchable picker) because their option lists span every
+            System and can grow long; the shorter calls/reads/modifies/produces pickers are plain
+            selects. Outcome mapping (becomes): resolves the actual target Function and offers its
+            real outcomes (result + alternatives), plus Unreachable for uses; each maps to one of
+            this Function's own outcomes, unmapped continues the main path. Outcomes: the main
+            result (green) and named alternatives (amber) with a plain-language when and optional
+            effects. Business rules: behavior prose. Data it touches: chips derived from
+            reads/modifies. Exposed by: a read-only panel listing the Interfaces that expose this
+            Function (derived from each Interface's exposes), each row showing the Interface name,
+            who it serves and its binding style, and opening that Interface when clicked; a Function
+            no Interface exposes reads as private. A Form/Diagram toggle switches the editor body to
+            a read-only Diagram View of the element's graph (see conventions)."
+          Component: The Component's description, the Functions it performs, the Data Objects it owns, the
+            Events it produces, and its rationale/requirements/guardrails.
+          Interface: "The channel's serves (the one caller it is for — an Actor of this System, or the
+            reserved word System for this System's own Components — chosen from the System's Actors
+            plus System), its binding (a style dropdown — OpenAPI / gRPC / MCP / AsyncAPI / Web UI —
+            and the free-form binding keys that style interprets, edited as key/value rows), and its
+            exposes: the Functions it makes reachable, each a block with the Function name (chosen
+            from the System's Functions), an operation string, a request shape and a per-outcome
+            responses map. The request is edited with the same universal shape editor Data Objects
+            and Events use (see conventions: Shape editor), scoped so a reference may only name a
+            Data Object the Interface's own Component owns (contour.md §3.3 check 4). Each response
+            is a code plus an optional body; the body is edited with that same shape editor. The
+            exposes editor offers the target Function's real outcomes (result + alternatives) as the
+            response rows to fill in, so responses stay aligned with the Function. Because an
+            Interface sits on whichever Component performs what it exposes, the Component is shown
+            read-only (derived), never chosen here. A Form/Diagram toggle switches the editor body
+            to a read-only Diagram View of the element's graph."
+          DataObject/Event: "The universal shape editor (see conventions: Shape editor) in Contour core type
+            notation, or a link to an external spec (AsyncAPI/JSON Schema/Avro). A Data Object may
+            also define named nested types; an Event edits a single payload shape. Nested/embedded
+            objects render as their own separate block — the root shape first, then every named
+            nested type (Owner.Type) and every anonymous inline { … } shape as its own labelled
+            block — the same decomposition editing and viewing."
           Requirement/Guardrail: Name + description definition editors (defined once, referenced by name from
             any element).
         framework:
@@ -356,32 +581,81 @@ System:
           runtime: NodeJS 22.x
           version: 19.x
         conventions: "Tree navigation with two click targets per expandable row (chevron toggles, label
-          selects+opens). Inline-editable name, kind-specific description, and (for non-definitions)
-          a Requirements + Guardrails panel; a Save bar at the foot writes through to the core.
-          Status per element: green complete, amber has gaps, red contradicts; gaps never block a
-          save (incomplete is not invalid). The inspector shows WRONG: CONTRADICTS THE MODEL (red),
-          STILL TO FILL IN (amber gaps), and a references panel (USED BY / APPLIES TO / USED BY
+          selects+opens). Under each System a two-tab grouping selector ('By Actor' / 'By
+          Component') chooses how Functions are nested; the choice is per System and persists while
+          the System stays open; it re-nests the same light-scope data and makes no further engine
+          call. Inline-editable name, kind-specific description, and (for non-definitions) a
+          Requirements + Guardrails panel; a Save bar at the foot writes through to the core. Status
+          per element: green complete, amber has gaps, red contradicts; gaps never block a save
+          (incomplete is not invalid). The inspector shows WRONG: CONTRADICTS THE MODEL (red), STILL
+          TO FILL IN (amber gaps), and a references panel (USED BY / APPLIES TO / USED BY
           FUNCTIONS). The top bar's Check model is the core's authoritative verdict, shown next to
           the editor's instant local hints. Confirm-before-remove. Names resolve within the System;
-          a step or attachment refers to another element by name, never by id. A Data Object's or
-          Event's schema is rendered as separate blocks (root first, then each nested/inline shape
-          as its own block) — the same decomposition when editing and when viewing. For
-          non-definition elements a Form/Diagram toggle switches the center pane to a read-only
-          Diagram View of the element's graph. The Diagram View has zoom, fit and full-screen
-          controls: zoom in, zoom out, reset to 100%, fit-to-view (scale and centre the whole
-          diagram), and expand to full screen (and back); the Modeler can also drag to pan when the
-          diagram overflows its frame. Wheel zoom is smooth and eased — proportional to the scroll
-          amount, not a fixed jump — and keeps the point under the pointer fixed. Dragging to pan
-          never selects the diagram's label text (text selection is suppressed on the diagram
-          surface, and any selection a drag starts is cleared), so panning stays clean. The view
-          opens with nothing highlighted; selecting a node highlights that node and its downstream
-          path — following the relationships in their direction, in full depth (the transitive
-          closure of outgoing edges), each reached node and the edge reaching it at full strength,
-          nothing dimmed. Upstream nodes that point at the selected one are not highlighted. A
-          single click (press and release without dragging) is what selects a node or, on empty
-          canvas, clears the selection; clicking the selected node again also clears it. Zoom, pan,
-          full screen and highlight are presentation over the graph the engine already returned —
-          they re-derive no structure and make no further engine call."
+          a step or attachment refers to another element by name, never by id — except a consumes
+          step, whose target Event may belong to another System, so it is resolved by Event name
+          across the whole model (disambiguated by its owning Component/System in the picker).
+          Searchable picker: a target dropdown that can grow long — a Steps editor's uses target
+          (every Interface/Function across Systems) and its consumes target (every Event across
+          Systems) — is a type-in searchable combobox, not a plain select. It shows the current
+          value, opens a filter box on focus/click, and narrows the options as the Modeler types
+          (case-insensitive substring match over the option label, including the owning
+          Component/System text), while preserving the System grouping (an optgroup is shown only
+          while it still has a match, with its System heading). Keyboard works throughout: type to
+          filter, arrow keys to move through visible options, Enter to pick, Escape to close without
+          changing; the control is reachable and labelled for assistive tech. Choosing an option
+          stores the bare name (for consumes/produces/reads/modifies/calls) or the 'Interface /
+          Function' string (for uses), exactly as the plain select did — the search is presentation
+          only and changes no stored value, no scoping rule, and makes no further engine call. A
+          short list still behaves sensibly (the filter box simply matches everything). Shareable
+          View URL: the Console keeps the browser's address bar in step with the current view so a
+          Modeler can copy the URL and share it. The path carries the selected System and element by
+          id (so it survives renames), and query parameters carry the per-System Function grouping
+          (By Actor / By Component) and whether the center pane shows the Form or the Diagram.
+          Selecting an element, switching grouping, or toggling Form/Diagram replaces the URL in
+          place (history.replaceState) without a reload; a cross-view jump a Modeler would expect
+          Back to undo pushes a history entry, so the browser Back/Forward buttons walk the visited
+          views. On load, and on popstate (Back/Forward), the Console reads the URL and restores
+          that view: it selects the element, reveals its branch in the tree, and applies the
+          grouping and pane. An id that no longer resolves falls back to the nearest valid view —
+          the System if only the element is gone, or the model root if neither resolves — never an
+          error. Shape editor: one universal editor edits every structured shape in the model — a
+          Data Object's fields, an Event's payload, and an Interface's request and each response
+          body. A shape is a set of fields; each field has a name, a kind (basic type, enum, Data
+          Object reference, nested type, projection, inline shape, or type-notation as written), an
+          optional list suffix ([] / [1..]) and an optional flag (?), with a live 'As written in
+          Contour' preview and every nested/inline shape lifted into its own labelled block. The
+          shape is stored structurally, not as an opaque string: a field maps to its type-notation
+          string, and an inline { … } shape is extracted into a real nested object rather than kept
+          as a string — so a request stored as { id: uuid } is the object { id: \"uuid\" }, and a
+          response body { code: 200, body: \"Order { id, status }\" } keeps body as a shape. When a
+          shape is used inside an Interface (a request or a response body), reference options are
+          scoped to the Data Objects the Interface's own Component owns (contour.md §3.3 check 4);
+          Data Object and Event schemas may reference any Data Object and may define named nested
+          types, and may instead link to an external spec. The Function editor's Exposed by panel
+          and the Interface editor's exposes list are two views of the same exposes relationship:
+          editing an Interface's exposes is authoritative, and a Function's Exposed by panel is
+          derived read-only from it, so the two never disagree. An Interface's serves names exactly
+          one caller and must resolve to an existing Actor of the System or the reserved word
+          System; the Component an Interface sits on is derived from what it exposes, never chosen.
+          A Data Object's or Event's schema, and an Interface's request and response bodies, are
+          rendered as separate blocks (root first, then each nested/inline shape as its own block) —
+          the same decomposition when editing and when viewing. For non-definition elements a
+          Form/Diagram toggle switches the center pane to a read-only Diagram View of the element's
+          graph. The Diagram View has zoom, fit and full-screen controls: zoom in, zoom out, reset
+          to 100%, fit-to-view (scale and centre the whole diagram), and expand to full screen (and
+          back); the Modeler can also drag to pan when the diagram overflows its frame. Wheel zoom
+          is smooth and eased — proportional to the scroll amount, not a fixed jump — and keeps the
+          point under the pointer fixed. Dragging to pan never selects the diagram's label text
+          (text selection is suppressed on the diagram surface, and any selection a drag starts is
+          cleared), so panning stays clean. The view opens with nothing highlighted; selecting a
+          node highlights that node and its downstream path — following the relationships in their
+          direction, in full depth (the transitive closure of outgoing edges), each reached node and
+          the edge reaching it at full strength, nothing dimmed. Upstream nodes that point at the
+          selected one are not highlighted. A single click (press and release without dragging) is
+          what selects a node or, on empty canvas, clears the selection; clicking the selected node
+          again also clears it. Zoom, pan, full screen and highlight are presentation over the graph
+          the engine already returned — they re-derive no structure and make no further engine
+          call."
         designSystem:
           font: Roboto (400/500/700), system-ui fallback; monospace (ui-monospace, Menlo, Consolas) for the
             schema notation preview
@@ -404,7 +678,11 @@ System:
             chrome in src/ui/styles.css
           controls: 40px tall single-line, 36px in dense rows; floating labels sit on the field border on the
             panel/background colour; the Diagram View's zoom/fit/full-screen controls are a small
-            cluster of icon buttons overlaid on the diagram frame
+            cluster of icon buttons overlaid on the diagram frame. A searchable picker is a 40px
+            control showing the current value with a search/▾ affordance; its open popover is a
+            panel-coloured card with a text filter row on top and a scrollable grouped option list
+            below (System headings as muted optgroup labels), the highlighted option in the accent
+            colour.
       exposes:
         - Explore Models
         - Open Model
@@ -412,12 +690,51 @@ System:
         - Save Element
         - Check Model in View
         - Define Requirement or Guardrail
+        - View Element History
+        - Review Change Set
       rationale:
         - Modeler needs
         - Works In A Browser
         - Readable By Business Users
         - Reaches The System As A Console
+      description: "The engine's built-in browser Console: a form-based, three-pane Modeler editor — a
+        model tree, a per-kind editor for the selected element, and an inspector that shows what is
+        wrong and what is still to fill in. The Modeler explores, opens, reads, edits, saves and
+        checks Contour models here, each element edited through fields shaped for its kind rather
+        than drawn on a canvas. A Web UI binding over the engine's own Functions, served in-process
+        from the same runtime as the core and the MCP Server. The full design — shell, dark-theme
+        Roboto tokens, per-kind editor bodies and interaction conventions — is carried inline in
+        this Interface's binding (designSystem, shell, tree, perKind, conventions); the React
+        components under src/ui replicate it (theme.js holds the tokens, styles.css the global
+        chrome)."
+      requirements:
+        - Shareable View URL
+      x-notes:
+        pendingChange:
+          summary: Element history and Change Set review views
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 2
   functions:
+    - name: Abandon Change Set
+      description: Drops a draft Change Set and everything staged in it; the model is untouched and the
+        Change Set stays on record as abandoned.
+      steps:
+        - reads: Contour Change Set
+        - modifies: Contour Staged Change
+        - modifies: Contour Change Set
+      result: Abandoned
+      alternatives:
+        Not Found: No Change Set has this id.
+        Not A Draft: The Change Set is already committed, implemented or abandoned; nothing changes.
+      requirements:
+        - Draft Changes Never Affect Current State
+      x-notes:
+        pendingChange:
+          summary: New Function
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 3
     - name: Check Model
       description: Checks one stored System — the System and everything that belongs to it — and reports
         what is wrong with it separately from what is not filled in yet.
@@ -443,6 +760,7 @@ System:
         - Report Gaps For Both Directions
       guardrails:
         - Read-only function
+        - Draft Never Read As Current
     - name: Check Model in View
       description: Shows the core's authoritative verdict for the System currently in view — what is wrong
         (contradictions) kept separate from what is simply not filled in yet (gaps). The Modeler
@@ -463,6 +781,74 @@ System:
         - Readable By Business Users
       guardrails:
         - Presents The Model It Never Invents
+    - name: Commit Change Set
+      description: Applies a draft Change Set to its System as one unit, and announces it, so the change
+        and its before and after become part of the model's history together.
+      steps:
+        - reads: Contour Change Set
+        - reads: Contour Staged Change
+        - calls: Store Requirement
+          becomes:
+            Invalid: Rejected
+            Name Taken: Rejected
+            Version Conflict: Baseline Moved
+        - calls: Store Guardrail
+          becomes:
+            Invalid: Rejected
+            Name Taken: Rejected
+            Version Conflict: Baseline Moved
+        - calls: Store Element
+          becomes:
+            Rejected: Rejected
+            Version Conflict: Baseline Moved
+        - calls: Delete Element
+          becomes:
+            Version Conflict: Baseline Moved
+        - calls: Delete Requirement
+          becomes:
+            Still Referenced: Rejected
+            Version Conflict: Baseline Moved
+        - calls: Delete Guardrail
+          becomes:
+            Still Referenced: Rejected
+            Version Conflict: Baseline Moved
+        - calls: Check Model
+          becomes:
+            System Not Found: Rejected
+        - modifies: Contour Change Set
+        - produces: Change Set Committed
+      result: Committed
+      alternatives:
+        Not Found: No Change Set has this id.
+        Not A Draft: The Change Set is already committed, implemented or abandoned; nothing is applied.
+        Baseline Moved: A target changed since its change was staged; nothing is committed and every moved
+          target is named.
+        Rejected: The staged changes, applied over the current model, contradict it or the metamodel;
+          nothing is committed and the reasons are shown.
+      behavior: "Takes the engine-wide write lock, then applies every staged change in one transaction, in
+        dependency order: definitions first, then elements, then deletions. Each write is the
+        ordinary Store Element, Delete Element or definition write, validated as it goes over the
+        changes applied before it, and each is versioned with this Change Set's id, as is every
+        dependent the writes heal. A target found at a version other than the one it was staged
+        against stops the commit as Baseline Moved. When the writes are done, Check Model runs on
+        the System; contradictions the Change Set introduces, as against those the System already
+        had, reject the commit. On any refusal the whole transaction rolls back and the draft stays
+        as it was. On success the Change Set becomes committed."
+      requirements:
+        - Change Set Commits Atomically
+        - Commit Refuses Moved Baselines
+        - Preview Validates The Merged State
+        - Cascaded Writes Name Their Change Set
+        - Concurrent Writes Never Deadlock
+      guardrails:
+        - Validation Precedes Persistence
+        - History Is Append Only
+      x-notes:
+        pendingChange:
+          summary: New Function
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 3
     - name: Define Requirement or Guardrail
       description: Authors the record-tier Requirement and Guardrail definitions a Modeler attaches to
         elements in the editor — naming the obligation or boundary and its description — and stores
@@ -495,6 +881,7 @@ System:
       description: Removes one stored element, its record, and every relationship where it is either
         endpoint, and announces the removal.
       steps:
+        - modifies: Contour Element Version
         - modifies: Contour Relationship
         - modifies: Contour Record
         - modifies: Contour Element
@@ -502,42 +889,158 @@ System:
       result: Deleted
       alternatives:
         Already Absent: No such item exists; nothing is deleted.
+        Version Conflict: The caller's expected version is not the element's current version; nothing is deleted.
       requirements:
         - Element Write Is Atomic
+        - Concurrent Writes Never Deadlock
+        - Every Version Carries Its Own Provenance
+        - Version History Is Complete
+        - Deleted Elements Keep Their History
+        - Stale Writes Are Refused
+      behavior: Before the element is removed, a final version marked deleted is appended to Contour
+        Element Version, carrying the last record body, name, type, System and relationships, so the
+        element's history outlives it. Other elements that name the removed element are left as they
+        are and become gaps. When the caller names the version it read and the element is at
+        another, nothing is removed.
+      guardrails:
+        - History Is Append Only
+      x-notes:
+        pendingChange:
+          summary: Tombstone version on delete; history no longer removed with the element; expectedVersion
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 1
     - name: Delete Guardrail
       description: Removes one Guardrail definition and announces the removal.
       steps:
         - reads: Contour Record
+        - modifies: Contour Definition Version
         - modifies: Contour Guardrail
         - produces: Guardrail Deleted
       result: Deleted
       alternatives:
         Already Absent: No such item exists; nothing is deleted.
         Still Referenced: A stored element still references it; the delete is refused.
+        Version Conflict: The caller's expected version is not the Guardrail's current version; nothing is deleted.
       requirements:
         - Definition Write Is Atomic
+        - Deleted Elements Keep Their History
+        - Stale Writes Are Refused
+        - Concurrent Writes Never Deadlock
       guardrails:
         - Referenced Definitions Must Exist
+        - History Is Append Only
+      behavior: Refuses while any stored element still references the Guardrail. Otherwise a final version
+        marked deleted is appended to Contour Definition Version before the Guardrail is removed, so
+        its history outlives it. When the caller names the version it read and the Guardrail is at
+        another, nothing is removed. The write runs under the engine-wide write lock.
+      x-notes:
+        pendingChange:
+          summary: Tombstone on delete, expectedVersion, write lock
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 1
     - name: Delete Requirement
       description: Removes one Requirement definition and announces the removal.
       steps:
         - reads: Contour Record
+        - modifies: Contour Definition Version
         - modifies: Contour Requirement
         - produces: Requirement Deleted
       result: Deleted
       alternatives:
         Already Absent: No such item exists; nothing is deleted.
         Still Referenced: A stored element still references it; the delete is refused.
+        Version Conflict: The caller's expected version is not the Requirement's current version; nothing is deleted.
       requirements:
         - Definition Write Is Atomic
+        - Deleted Elements Keep Their History
+        - Stale Writes Are Refused
+        - Concurrent Writes Never Deadlock
       guardrails:
         - Referenced Definitions Must Exist
+        - History Is Append Only
+      behavior: Refuses while any stored element still references the Requirement. Otherwise a final
+        version marked deleted is appended to Contour Definition Version before the Requirement is
+        removed, so its history outlives it. When the caller names the version it read and the
+        Requirement is at another, nothing is removed. The write runs under the engine-wide write
+        lock.
+      x-notes:
+        pendingChange:
+          summary: Tombstone on delete, expectedVersion, write lock
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 1
+    - name: Diff Change Set
+      description: "Shows what a Change Set changes, before and after, across everything it touches: for
+        each element and definition, the typed delta with its code implications, and for each
+        changed definition the elements that reference it. A draft is shown against current state; a
+        committed Change Set against the versions it replaced."
+      steps:
+        - reads: Contour Change Set
+        - reads: Contour Staged Change
+        - reads: Contour Element Version
+        - reads: Contour Definition Version
+        - reads: Contour Element
+        - reads: Contour Requirement
+        - reads: Contour Guardrail
+        - reads: Contour Record
+      result: Diffed
+      alternatives:
+        Not Found: No Change Set has this id.
+      behavior: For a draft, each staged change is compared with the target as it is now. For a committed
+        or implemented Change Set, each version tagged with the Change Set is compared with the
+        version before it, healed dependents included. Element changes use the same typed,
+        field-keyed delta as Diff Element; a definition change shows its old and new text. Every
+        changed definition lists the elements referencing it, grouped by System, taken from the
+        current model.
+      requirements:
+        - Delta Is Typed And Field Keyed
+        - Delta States Code Implications
+        - Definition Change Shows Its Impact
+      guardrails:
+        - Read-only function
+      x-notes:
+        pendingChange:
+          summary: New Function
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 3
+    - name: Diff Definition
+      description: Compares two versions of one Requirement or Guardrail and shows the old and new text,
+        and every element in every System that references it, since those elements now answer to
+        different wording.
+      steps:
+        - reads: Contour Requirement
+        - reads: Contour Guardrail
+        - reads: Contour Definition Version
+        - reads: Contour Record
+      result: Diffed
+      alternatives:
+        Not Found: No definition of this kind has this name.
+        No Such Revision: One or both requested versions were never recorded for this definition.
+      behavior: Reads both versions from Contour Definition Version; an omitted from-version means the
+        version before the to-version, an omitted to-version the current one. Returns the old and
+        new description and name, and the elements whose records name the definition, grouped by
+        System. The referencing elements' own records did not change, so this listing is the only
+        place the change to what they must satisfy shows.
+      requirements:
+        - Record History Is Kept
+        - Definition Change Shows Its Impact
+      guardrails:
+        - Read-only function
+      x-notes:
+        pendingChange:
+          summary: New Function
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 2
     - name: Diff Element
-      description: "Compares two stored revisions of one element — a System included, since a System is
-        itself an element with its own record — and returns a typed delta, what changed in the
-        record keyed by the record's own fields and relationships, rather than a line-by-line text
-        diff. The caller a change agent reaches for first: it answers \"what in this record is
-        different now.\""
+      description: "Compares two stored versions of one element, a System included, since a System is
+        itself an element with its own record, and returns a typed delta: what changed in the
+        record, and in the element's name, type, System and relationships, keyed by their own fields
+        and verbs rather than as a line-by-line text diff. The caller a change agent reaches for
+        first: it answers \"what in this element is different now.\""
       steps:
         - reads: Contour Element
         - reads: Contour Record
@@ -546,9 +1049,10 @@ System:
       alternatives:
         Not Found: No element has this id.
         No Such Revision: One or both of the requested versions were never recorded for this element.
-      behavior: "Reads the \"before\" body from Contour Element Version at the requested from-version (the
-        live record when the to-version is current) and the \"after\" body at the to-version, then
-        computes a delta keyed by the record's own vocabulary. Which fields a change can touch
+      behavior: "Reads both sides from Contour Element Version, where every version, the current one
+        included, is kept; an omitted from-version means the version before the to-version and an
+        omitted to-version the current one. A removed element's versions can still be compared. It
+        then computes a delta keyed by the record's own vocabulary. Which fields a change can touch
         depends on the element's type, since a System is itself an element with its own record: a
         System's description, groups, requirements and guardrails; a Component's performs, owns,
         produces and rationale; an Interface's serves, binding and exposes; a Function's steps,
@@ -561,13 +1065,23 @@ System:
         changed performs may split a calls edge across Components; a System gaining a groups entry
         is a new Component to allocate; an added requirement or guardrail reference becomes an
         obligation to grade against. The from and to bodies are returned alongside the delta so the
-        delta needs no second lookup. Reads only; it records nothing."
+        delta needs no second lookup. Reads only; it records nothing. A change to the element's
+        name, type, System or outgoing relationships is reported as its own entry beside the
+        record's, since references are by name and a rename changes what refers to the element.
+        Steps are compared per step, not as one block."
       requirements:
         - Record History Is Kept
         - Delta Is Typed And Field Keyed
         - Delta States Code Implications
       guardrails:
         - Read-only function
+      x-notes:
+        pendingChange:
+          summary: Open-ended from/to versions; also diffs name, type, System and relationships; per-step
+            steps
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 2
     - name: Explore Models
       description: Lets a user find and browse the Contour Systems and their elements — by name, type or
         free text — as a starting point for reading or changing a model.
@@ -625,12 +1139,103 @@ System:
         - Graph Export Is One-Way And Lossy
         - Graph Derives Only From Stored State
         - Gaps Never Block An Export
+        - Draft Never Read As Current
+    - name: List Change Sets
+      description: Lists a System's Change Sets, newest first, with the ticket, status and who opened
+        each, and, for drafts, which targets they stage, as an advisory that someone is already
+        changing them.
+      steps:
+        - reads: Contour Change Set
+        - reads: Contour Staged Change
+      result: Listed
+      requirements:
+        - Draft Changes Never Affect Current State
+      guardrails:
+        - Read-only function
+      x-notes:
+        pendingChange:
+          summary: New Function
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 3
+    - name: List Definition Versions
+      description: Lists every version of one Requirement or Guardrail, newest first, each with its change
+        note, who wrote it, when and the Change Set it belonged to.
+      steps:
+        - reads: Contour Requirement
+        - reads: Contour Guardrail
+        - reads: Contour Definition Version
+      result: Listed
+      alternatives:
+        Not Found: No definition of this kind has this name, and none ever did.
+      requirements:
+        - Every Version Carries Its Own Provenance
+        - Deleted Elements Keep Their History
+      guardrails:
+        - Read-only function
+      x-notes:
+        pendingChange:
+          summary: New Function
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 2
+    - name: List Element Versions
+      description: Lists every version of one element, newest first, each with its change note, who wrote
+        it, when, the Change Set it belonged to and whether it is the removal. The reader picks two
+        to compare.
+      steps:
+        - reads: Contour Element
+        - reads: Contour Element Version
+      result: Listed
+      alternatives:
+        Not Found: No element has this id, and none ever did.
+      behavior: Finds the element in the live elements or, when it has been removed, in its recorded
+        versions, so a deleted element's history stays readable.
+      requirements:
+        - Every Version Carries Its Own Provenance
+        - Deleted Elements Keep Their History
+      guardrails:
+        - Read-only function
+      x-notes:
+        pendingChange:
+          summary: New Function
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 2
+    - name: Mark Change Set Implemented
+      description: Records that the code for a committed Change Set has landed, and at which code
+        revision, so the model shows which committed changes are still only intended.
+      steps:
+        - reads: Contour Change Set
+        - modifies: Contour Change Set
+      result: Marked
+      alternatives:
+        Not Found: No Change Set has this id.
+        Not Committed: The Change Set is not committed, so it cannot be implemented yet; nothing changes.
+      x-notes:
+        pendingChange:
+          summary: New Function
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 3
+    - name: Open Change Set
+      description: Starts a Change Set for one System, naming what the change is for and the ticket it
+        serves, so the edits that follow can be drafted, reviewed and committed together.
+      steps:
+        - reads: Contour Element
+        - modifies: Contour Change Set
+      result: Opened
+      alternatives:
+        System Not Found: No System has this id.
+      requirements:
+        - Change Set Stays In One System
+      x-notes:
+        pendingChange:
+          summary: New Function
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 3
     - name: Open Model
-      description: Opens one Contour System in the Modeler and builds its left-pane navigation tree — the
-        System and the elements that belong to it, nested as Actors with the Functions they use plus
-        the System's Data Objects, Events, Requirements and Guardrails. The tree is a light index
-        only; the Requirement/Guardrail definitions it references are resolved in one batch call
-        each, and a full record is loaded one element at a time by Read Element.
       steps:
         - calls: Search Specifications
         - calls: Retrieve System Scope
@@ -639,28 +1244,69 @@ System:
         - calls: Resolve Requirements
         - calls: Resolve Guardrails
       result: Opened
-      alternatives:
-        No Such System: The System to open no longer exists.
-      behavior: Lists the Systems with Search Specifications to seed the tree, then opens each System by
+      behavior: "Lists the Systems with Search Specifications to seed the tree, then opens each System by
         reading its whole scope in a single call — Retrieve System Scope — rather than one read per
         element. That light, bounded response carries every element's id, name, kind and the
-        reference lists the tree nests by (an Actor's and Function's uses, each element's
-        requirements and guardrails). The Requirement and Guardrail definitions those lists
-        reference are then resolved in two batch calls — Resolve Requirements and Resolve
-        Guardrails, one set-membership query each — not one Search per name, so opening a model
-        issues a fixed, small number of requests. Opening an element loads its full record
-        separately through Read Element.
+        reference lists the tree nests by: an Actor's and Function's uses, each Component's
+        performs, and each element's requirements and guardrails. The Requirement and Guardrail
+        definitions those lists reference are then resolved in two batch calls — Resolve
+        Requirements and Resolve Guardrails, one set-membership query each — not one Search per
+        name, so opening a model issues a fixed, small number of requests. Under each System the
+        Modeler chooses how the Functions are grouped with a view selector: 'By Actor' nests each
+        Actor over the Functions it uses (the default), and 'By Component' nests each Component over
+        the Functions it performs; both are drawn from the same light scope, so switching between
+        them needs no further call. Opening an element loads its full record separately through Read
+        Element."
+      description: "Opens one Contour System in the Modeler and builds its left-pane navigation tree — the
+        System and the elements that belong to it. The Functions can be grouped two ways, chosen per
+        System with a view selector: 'By Actor' nests each Actor over the Functions it uses, and 'By
+        Component' nests each Component over the Functions it performs; either way the System's Data
+        Objects, Events, Requirements and Guardrails follow as group nodes. The tree is a light
+        index only — it carries each Actor's and Function's uses, each Component's performs, and
+        each element's requirements and guardrails — the Requirement/Guardrail definitions it
+        references are resolved in one batch call each, and a full record is loaded one element at a
+        time by Read Element."
+      alternatives:
+        No Such System: The System to open no longer exists.
       requirements:
         - Readable By Business Users
         - Works In A Browser
         - Tree Loads Without Per-Element Fetches
         - Definitions Resolve In One Query
+    - name: Preview Change Set
+      description: "Shows a draft Change Set as it would land: its before and after across everything it
+        touches, and whether the model would still hold together, without applying anything."
+      steps:
+        - calls: Diff Change Set
+          becomes:
+            Not Found: Not Found
+        - reads: Contour Staged Change
+        - reads: Contour Element
+        - reads: Contour Relationship
+        - reads: Contour Requirement
+        - reads: Contour Guardrail
+      result: Previewed
+      alternatives:
+        Not Found: No Change Set has this id.
+      behavior: Applies the staged changes in the order Commit Change Set would (definitions, then
+        elements, then deletions) inside a transaction that is always rolled back, so each element
+        is validated as it would be stored over the changes before it. It then runs Check Model on
+        the System over that state and reports the contradictions the Change Set would introduce,
+        separately from the System's existing ones, and the gaps it would open. Returns the Diff
+        Change Set delta alongside, labelled as a draft.
+      requirements:
+        - Preview Validates The Merged State
+        - Draft Changes Never Affect Current State
+        - Definition Change Shows Its Impact
+      guardrails:
+        - Read-only function
+      x-notes:
+        pendingChange:
+          summary: New Function
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 4
     - name: Read Element
-      description: Loads one element's full record and relationships into the Modeler's editor form — the
-        detail the light navigation tree does not carry — and hydrates the bounded cross-reference
-        set the inspector checks on open. Additionally loads the graph for the selected element and
-        renders it in Diagram View using the Mermaid rendering tool, where the Modeler can zoom,
-        fit, pan and full-screen the diagram and select a node to highlight its downstream path.
       steps:
         - calls: Retrieve Element
           becomes:
@@ -670,9 +1316,6 @@ System:
           becomes:
             Not Found: No Such Element
       result: Read
-      alternatives:
-        No Such Element:
-          when: No element has this id.
       behavior: "Runs whenever the Modeler selects an element in the tree, a breadcrumb or a reference
         chip. Opening an element loads its full record and relationships, then hydrates its
         cross-reference set — the bounded set of neighbour elements the inspector needs to run its
@@ -681,26 +1324,37 @@ System:
         the System. Diagram rendering for Functions draws only Actors or Functions that invoke it
         and numbered 'steps' for Function View; each step that calls or uses another Function
         resolves that target in depth until it invokes no further Function; target Functions are
-        rendered alone with only 'steps' relations. Step numbers follow the record's step order and
-        are matched to the diagram's relations by verb AND target together, so two steps to the same
-        target with different verbs each keep their own number. The Diagram View is pannable and
-        zoomable: the Modeler can zoom in and out, reset to 100%, fit the whole diagram to the view,
-        drag to pan when the diagram overflows, and expand the diagram to full screen (and back).
-        The view opens with nothing highlighted; selecting a node highlights that node and its
-        downstream path — following the relationships in their direction, in full depth (the
-        transitive closure of outgoing edges), highlighting each reached node and the edge that
-        reaches it at full strength without dimming the rest. Upstream neighbours (the nodes that
-        point at the selected one, such as a Function's callers) are not highlighted. Selecting the
-        node again, or the empty canvas, clears the highlight. Zoom, pan, full screen and in-diagram
-        selection are presentation over the already-fetched graph — they re-derive no structure, add
-        no model content, and make no further call to the engine."
+        rendered alone with only 'steps' relations; Conditional Function relations ('when',
+        'effects') are rendered without sequence number, but their 'on-mouse-over' hint contains a
+        text of 'when' condition. Step numbers follow the record's step order and are matched to the
+        diagram's relations by verb AND target together, so two steps to the same target with
+        different verbs each keep their own number. The Diagram View is pannable and zoomable: the
+        Modeler can zoom in and out, reset to 100%, fit the whole diagram to the view, drag to pan
+        when the diagram overflows, and expand the diagram to full screen (and back). The view opens
+        with nothing highlighted; selecting a node highlights that node and its downstream path —
+        following the relationships in their direction, in full depth (the transitive closure of
+        outgoing edges), highlighting each reached node and the edge that reaches it at full
+        strength without dimming the rest. Upstream neighbours (the nodes that point at the selected
+        one, such as a Function's callers) are not highlighted. Selecting the node again, or the
+        empty canvas, clears the highlight. Zoom, pan, full screen and in-diagram selection are
+        presentation over the already-fetched graph — they re-derive no structure, add no model
+        content, and make no further call to the engine."
+      guardrails:
+        - Presents The Model It Never Invents
+      description: Loads one element's full record and relationships into the Modeler's editor form — the
+        detail the light navigation tree does not carry — and hydrates the bounded cross-reference
+        set the inspector checks on open. Additionally loads the graph for the selected element and
+        renders it in Diagram View using the Mermaid rendering tool, where the Modeler can zoom,
+        fit, pan and full-screen the diagram and select a node to highlight its downstream path.
+      alternatives:
+        No Such Element:
+          when: No element has this id.
+          effects: []
       requirements:
         - Readable By Business Users
         - Works In A Browser
         - Nothing is saved until Save button is pressed
         - Elements Load In Bounded Queries
-      guardrails:
-        - Presents The Model It Never Invents
     - name: Resolve Guardrails
       description: Returns the Guardrail definitions whose names are in a given set, in one bounded query
         (name = ANY(names)) — for a caller that already knows which definitions a model references
@@ -744,11 +1398,23 @@ System:
         - reads: Contour Element
         - reads: Contour Relationship
         - reads: Contour Record
+        - reads: Contour Element Version
       result: Found
       alternatives:
         Not Found: No element has this id.
+        No Such Revision: The requested version was never recorded for this element.
       guardrails:
         - Read-only function
+        - Draft Never Read As Current
+      behavior: When a version is named, returns the element as it was at that version, from Contour
+        Element Version, instead of the current one; the current version is returned when none is
+        named.
+      x-notes:
+        pendingChange:
+          summary: "Optional version: read an element as it was"
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 2
     - name: Retrieve Elements
       description: Returns the full records — element, record body and immediate relationships — of the
         elements whose ids are in a given set, in one bounded call (id = ANY(ids)). For a caller
@@ -772,6 +1438,7 @@ System:
       guardrails:
         - Read-only function
         - Proper field indexes
+        - Draft Never Read As Current
     - name: Retrieve Guardrail
       description: Returns one Guardrail definition by name.
       steps:
@@ -791,34 +1458,61 @@ System:
       guardrails:
         - Read-only function
     - name: Retrieve System Scope
-      description: "Returns a light index of one System's scope — the System itself and every element that
-        belongs to it — for a caller building the System's navigation tree. Each entry is the
-        element's summary (id, name, element type) plus only the reference lists the tree reads: a
-        Function's and Actor's uses, and any element's requirements and guardrails. It carries no
-        full record body, no steps, schema or behavior, and no relationships — those are fetched one
-        element at a time by Retrieve Element when an element is opened. The point is the batch: a
-        whole System's tree is read in one call and a bounded number of queries, replacing one
-        Retrieve Element per element."
       steps:
         - reads: Contour Element
         - reads: Contour Record
       result: Retrieved
-      alternatives:
-        System Not Found: No System has this id; nothing is returned.
       behavior: "Resolves the System by id (a System is its own scope: COALESCE(system_id, id) folds the
         System row into its own scope), then reads every element in that scope and its record in a
         fixed number of queries — the elements in one query and their records in one more — never
         one query per element. For each element it projects the summary (id, name, elementType) and,
         from the record body, only the name-reference lists the tree needs: uses (Functions an Actor
-        uses, and a Function's uses steps' targets), requirements and guardrails. A reference that
-        resolves to nothing is carried as the bare name, a gap, never an error. It returns no full
-        body and no relationships; a caller that needs an element's full record calls Retrieve
-        Element for that one element. Reads only; it records nothing."
-      requirements:
-        - Scope Retrieval Is Bounded
+        uses, and a Function's uses steps' targets), performs (a Component's allocated Functions, so
+        the tree can group Functions by Component without a further read), requirements and
+        guardrails. A reference that resolves to nothing is carried as the bare name, a gap, never
+        an error. It returns no full body and no relationships; a caller that needs an element's
+        full record calls Retrieve Element for that one element. Reads only; it records nothing."
       guardrails:
         - Read-only function
         - Proper field indexes
+        - Draft Never Read As Current
+      description: "Returns a light index of one System's scope — the System itself and every element that
+        belongs to it — for a caller building the System's navigation tree. Each entry is the
+        element's summary (id, name, element type) plus only the reference lists the tree reads: a
+        Function's and Actor's uses, a Component's performs, and any element's requirements and
+        guardrails. It carries no full record body, no steps, schema or behavior, and no
+        relationships — those are fetched one element at a time by Retrieve Element when an element
+        is opened. The point is the batch: a whole System's tree is read in one call and a bounded
+        number of queries, replacing one Retrieve Element per element."
+      alternatives:
+        System Not Found: No System has this id; nothing is returned.
+      requirements:
+        - Scope Retrieval Is Bounded
+    - name: Review Change Set
+      description: "Shows the Modeler a Change Set as before and after: what each touched element and
+        definition looks like now and what it would become, which other elements are affected by a
+        changed definition, and whether the model would still hold together."
+      steps:
+        - calls: Preview Change Set
+          becomes:
+            Not Found: No Such Change Set
+      result: Reviewed
+      alternatives:
+        No Such Change Set: No Change Set has this id.
+      behavior: "Read-only: the Console reviews a Change Set here but does not commit or abandon it; those
+        are reached through the Contour MCP Server."
+      requirements:
+        - Readable By Business Users
+        - Works In A Browser
+        - Actionable By Developers
+      guardrails:
+        - Presents The Model It Never Invents
+      x-notes:
+        pendingChange:
+          summary: New Function
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 4
     - name: Save Element
       description: Writes one element the Modeler has edited back to the core — its name, description and
         kind-specific body (a Function's steps and outcomes, a Data Object's or Event's schema, the
@@ -829,10 +1523,13 @@ System:
         - calls: Store Element
           becomes:
             Rejected: Rejected
+            Version Conflict: Version Conflict
       result: Saved
       alternatives:
         Rejected: The core rejected the element — it contradicts the metamodel or persisted state; nothing
           is saved and the reasons are shown. Gaps alone never cause this.
+        Version Conflict: The element was changed by someone else since it was opened; nothing is saved and
+          the Modeler is shown that it moved.
       behavior: "The one write path for an element. The editor builds the element's record from the form —
         for a Function its steps, outcomes and behavior; for a Data Object or Event its schema; plus
         each kind's attached Requirements and Guardrails — and calls Store Element. When the element
@@ -840,12 +1537,21 @@ System:
         (ownership, steps, exposes) are left for the core to derive from the record, so the editor
         sends none. There is no preview or diff step before committing: the core validates on save,
         and gaps never block it — only a contradiction is Rejected. A successful save re-reads the
-        affected System so the tree and hints reflect the change."
+        affected System so the tree and hints reflect the change. The save names the version the
+        element was opened at, so a save over a newer version is refused instead of silently
+        overwriting it."
       requirements:
         - Actionable By Developers
         - Readable By Business Users
+        - Stale Writes Are Refused
       guardrails:
         - Writes Go Through Contour
+      x-notes:
+        pendingChange:
+          summary: Console sends the version the element was opened at; refuses stale saves
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 1
     - name: Search Guardrails
       description: Finds Guardrail definitions by free text over their name and description.
       steps:
@@ -882,6 +1588,38 @@ System:
       guardrails:
         - Proper field indexes
         - Read-only function
+        - Draft Never Read As Current
+    - name: Stage Change
+      description: "Drafts one change in an open Change Set: a store or a delete of one element of its
+        System, or of one Requirement or Guardrail definition. The change is held apart and touches
+        nothing current until the Change Set commits."
+      steps:
+        - reads: Contour Change Set
+        - reads: Contour Element
+        - modifies: Contour Staged Change
+      result: Staged
+      alternatives:
+        Change Set Not Open: The Change Set is not a draft, so it takes no more changes; nothing is staged.
+        Outside Change Set System: The element belongs to a different System than the Change Set; nothing is staged.
+        Version Conflict: The caller's expected version is not the target's current version; nothing is staged.
+      behavior: Remembers the version of the target the change was based on (the caller's expected
+        version, or the current one for a target read at staging) so Commit Change Set can tell
+        whether the target moved. A new element is staged under the Change Set's System. Staging
+        checks only that the change is stageable; whether the staged elements are valid together is
+        decided on the merged state by Preview Change Set and Commit Change Set, because one staged
+        element may reference another that does not exist yet.
+      requirements:
+        - Change Set Stays In One System
+        - Stale Writes Are Refused
+        - Draft Changes Never Affect Current State
+      guardrails:
+        - Draft Never Read As Current
+      x-notes:
+        pendingChange:
+          summary: New Function
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 3
     - name: Store Element
       description: Accepts one Contour element — its record and the relationships where it is the "from"
         side — validates it, persists it, and announces the change.
@@ -897,6 +1635,7 @@ System:
       result: Stored
       alternatives:
         Rejected: The element contradicts the Contour metamodel or persisted state; nothing is stored.
+        Version Conflict: The caller's expected version is not the element's current version; nothing is stored.
       behavior: "Upserts the element row, its record body and its outgoing edges in a single transaction.
         Before validating, it brings the record's references and the outgoing edges into agreement
         both ways: every name the record lists — a System's groups, a Component's performs, owns and
@@ -905,21 +1644,41 @@ System:
         Interface it names, which may be a neighbour's), and every outgoing edge of a name-list verb
         is listed in the record. A Function's steps are never rewritten from edges, because order
         lives only in the steps. A name that resolves to nothing stays as it is, a gap. When the
-        write updates an element that already exists, the record body it is replacing is first
-        copied, at its current version number, into Contour Element Version — an append-only
-        snapshot — so that the prior revision is kept and Diff Element has a \"before\" to compare
-        against; the live row then advances to the next version. The change note the caller gives
-        and which Interface wrote it are kept on the snapshot."
+        caller names the version it read and the stored element is at another, nothing is written.
+        Otherwise every write appends the version it creates to Contour Element Version, a new
+        element its first and an update the next: that version's record body, name, type, System and
+        outgoing relationships, with its own change note, the Interface that wrote it, when, and the
+        Change Set it belongs to when a committing Change Set made the write. The live row then
+        holds the same current version. Once the element is stored, every element that already names
+        it — in a list field or a Function step, in this System or, when the name is unique, in
+        another — and whose reconcile would now gain an edge or a name is re-stored in the same
+        transaction (healing), so references made before their target existed resolve; a dependent
+        that already agrees is left as it is. A dependent healed this way is versioned with the
+        change note and Change Set of the write that caused it. The whole write runs under the
+        engine-wide element write lock."
       requirements:
         - Element Write Is Atomic
         - Element Must Be Well Formed
         - Ownership Relations Are Stored
         - Element Name Is Unique Within Its System
         - Record History Is Kept
+        - Concurrent Writes Never Deadlock
+        - Healing Rewrites Only What Changes
+        - Every Version Carries Its Own Provenance
+        - Version History Is Complete
+        - Stale Writes Are Refused
+        - Cascaded Writes Name Their Change Set
       guardrails:
         - Validation Precedes Persistence
         - Gaps Never Block A Write
         - History Is Append Only
+      x-notes:
+        pendingChange:
+          summary: expectedVersion, own-version provenance, complete version rows, healed dependents tagged
+            with Change Set
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 1
     - name: Store Guardrail
       description: Accepts one Guardrail definition — id, name and description — validates it, persists
         it, and announces the change.
@@ -931,16 +1690,28 @@ System:
       alternatives:
         Invalid: The name or description is blank.
         Name Taken: Another Guardrail already has this name.
-      behavior: When the write updates a Guardrail that already exists, its current description is first
-        copied, at its current version number, into Contour Definition Version before the live row
-        advances — so a Guardrail a change must be graded against can itself be diffed when its
-        boundary text changes.
+        Version Conflict: The caller's expected version is not the Guardrail's current version; nothing is stored.
+      behavior: "Every write appends the version it creates to Contour Definition Version: the Guardrail's
+        name and description with its own change note, who wrote it, when and its Change Set, so a
+        Guardrail a change is graded against can itself be diffed when its text changes, and the
+        elements referencing it can be told that what they answer to changed. When the caller names
+        the version it read and the Guardrail is at another, nothing is stored. The write runs under
+        the engine-wide write lock."
       requirements:
         - Definition Write Is Atomic
         - Definition Name Is Unique
         - Record History Is Kept
+        - Every Version Carries Its Own Provenance
+        - Stale Writes Are Refused
+        - Concurrent Writes Never Deadlock
       guardrails:
         - History Is Append Only
+      x-notes:
+        pendingChange:
+          summary: expectedVersion, own-version provenance and change note, write lock
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 1
     - name: Store Requirement
       description: Accepts one Requirement definition — id, name and description — validates it, persists
         it, and announces the change.
@@ -952,16 +1723,28 @@ System:
       alternatives:
         Invalid: The name or description is blank.
         Name Taken: Another Requirement already has this name.
-      behavior: When the write updates a Requirement that already exists, its current description is first
-        copied, at its current version number, into Contour Definition Version before the live row
-        advances — so a Requirement a change is graded against can itself be diffed, which is what
-        tells a change agent that every element referencing it may need re-verification.
+        Version Conflict: The caller's expected version is not the Requirement's current version; nothing is stored.
+      behavior: "Every write appends the version it creates to Contour Definition Version: the
+        Requirement's name and description with its own change note, who wrote it, when and its
+        Change Set, so a Requirement a change is graded against can itself be diffed when its text
+        changes, and the elements referencing it can be told that what they answer to changed. When
+        the caller names the version it read and the Requirement is at another, nothing is stored.
+        The write runs under the engine-wide write lock."
       requirements:
         - Definition Write Is Atomic
         - Definition Name Is Unique
         - Record History Is Kept
+        - Every Version Carries Its Own Provenance
+        - Stale Writes Are Refused
+        - Concurrent Writes Never Deadlock
       guardrails:
         - History Is Append Only
+      x-notes:
+        pendingChange:
+          summary: expectedVersion, own-version provenance and change note, write lock
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 1
     - name: Validate Element
       description: Checks one submitted element and its outgoing relationships against the Contour
         metamodel and against already-persisted state.
@@ -994,12 +1777,62 @@ System:
       guardrails:
         - Read-only function
         - Gaps Never Block A Write
+    - name: View Element History
+      description: Shows the Modeler an element's versions and lets them pick two to compare, with what
+        changed in each field and what it means for the code, so a change is read as before and
+        after rather than reconstructed from notes.
+      steps:
+        - calls: List Element Versions
+          becomes:
+            Not Found: No Such Element
+        - calls: Diff Element
+          becomes:
+            Not Found: No Such Element
+            No Such Revision: No Such Revision
+      result: Viewed
+      alternatives:
+        No Such Element: No element has this id.
+        No Such Revision: One of the chosen versions was never recorded.
+      requirements:
+        - Readable By Business Users
+        - Works In A Browser
+      guardrails:
+        - Presents The Model It Never Invents
+      x-notes:
+        pendingChange:
+          summary: New Function
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 2
   dataObjects:
+    - name: Contour Change Set
+      description: A named group of changes to one System's elements, and to the Requirement and Guardrail
+        definitions they reference, drafted, reviewed and committed as one unit. It carries the
+        ticket it serves and the code revision that implemented it, so before and after states can
+        be shown per change instead of per element.
+      schema:
+        id: uuid
+        systemId: uuid
+        title: string
+        ticket: string?
+        status: enum(draft, committed, implemented, abandoned)
+        openedBy: string
+        openedAt: date-time
+        committedAt: date-time?
+        implementedAt: date-time?
+        revision: string?
+      x-notes:
+        pendingChange:
+          summary: New Data Object
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 3
     - name: Contour Definition Version
-      description: An append-only snapshot of a Requirement or Guardrail definition's description at a
-        past version. Store Requirement and Store Guardrail write one before the live definition
-        advances, so a Requirement or Guardrail a change is graded against can itself be diffed when
-        its text changes.
+      description: "An append-only record of one version of a Requirement or Guardrail definition: its
+        name and description as they were, with the provenance of the write that created it. Every
+        write appends the version it creates, and a delete appends a final version marked deleted,
+        so a definition a change is graded against can itself be diffed and its history outlives
+        it."
       schema:
         kind: enum(Requirement, Guardrail)
         version: integer
@@ -1007,8 +1840,19 @@ System:
         changeNote: string?
         description: string
         definitionId: uuid
+        authoredAt: date-time
+        name: string
+        changedBy: enum(Contour Console, Contour MCP Server)?
+        changeSetId: uuid?
+        deleted: boolean
       guardrails:
         - Proper field indexes
+      x-notes:
+        pendingChange:
+          summary: Every version stored with name, author and Change Set; tombstone on delete
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 1
     - name: Contour Element
       description: "One stored Contour element — a System, Component, Interface, Function, Event, Data
         Object or Actor — persisted and retrieved individually rather than as part of a whole-System
@@ -1026,11 +1870,11 @@ System:
         updatedAt: date-time
         elementType: enum(System, Component, Interface, Function, Event, DataObject, Actor)
     - name: Contour Element Version
-      description: An append-only snapshot of an element's record body at a past version. Store Element
-        writes one of these for the revision it is about to replace, before the live Contour Record
-        advances, so every prior revision is kept and Diff Element has a "before" to compare an
-        "after" against. The live record is always the current version; this table holds only the
-        superseded ones.
+      description: "An append-only record of one version of an element: its record body, name, type,
+        System and outgoing relationships as they were, with the provenance of the write that
+        created it. Every write appends the version it creates, and a delete appends a final version
+        marked deleted, so the table holds every version, current included, and outlives the
+        element. Diff Element reads both of its sides here."
       schema:
         body: object
         version: integer
@@ -1038,8 +1882,22 @@ System:
         createdAt: date-time
         elementId: uuid
         changeNote: string?
+        authoredAt: date-time
+        name: string
+        elementType: Contour Element.elementType
+        systemId: uuid?
+        relationships: Contour Relationship { verb, toElementId }[]
+        changeSetId: uuid?
+        deleted: boolean
       guardrails:
         - Proper field indexes
+      x-notes:
+        pendingChange:
+          summary: Every version stored with its own provenance, name, type, System and relationships;
+            tombstone on delete
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 1
     - name: Contour Guardrail
       description: One stored Guardrail definition (Section 3.6), referenced by name from the elements it
         bounds.
@@ -1091,13 +1949,50 @@ System:
         - Uses full-text search
       guardrails:
         - Proper field indexes
+    - name: Contour Staged Change
+      description: One drafted store or delete of an element or definition, held apart from the model's
+        current state until its Change Set commits. It remembers the version it was staged against,
+        so the commit can tell whether the target has moved since.
+      schema:
+        changeSetId: uuid
+        targetKind: enum(Element, Requirement, Guardrail)
+        targetId: uuid
+        operation: enum(store, delete)
+        baseVersion: integer?
+        payload: object?
+        changeNote: string?
+      x-notes:
+        pendingChange:
+          summary: New Data Object
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 3
   events:
+    - name: Change Set Committed
+      description: "One Change Set was committed: all its staged changes were applied to its System together."
+      schema:
+        systemId: uuid
+        changeSetId: uuid
+        committedAt: date-time
+      x-notes:
+        pendingChange:
+          summary: New Event
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 3
     - name: Element Deleted
       description: One Contour element, its record and its relationships were removed.
       schema:
         systemId: uuid?
         deletedAt: date-time
         elementId: uuid
+        changeSetId: uuid?
+      x-notes:
+        pendingChange:
+          summary: Carries the Change Set the write belonged to
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 3
     - name: Element Stored
       description: One Contour element, its record and its outgoing relationships were created or updated.
       schema:
@@ -1107,6 +2002,13 @@ System:
         systemId: uuid?
         elementId: uuid
         elementType: Contour Element.elementType
+        changeSetId: uuid?
+      x-notes:
+        pendingChange:
+          summary: Carries the Change Set the write belonged to
+          recordedAt: 2026-11-27
+          status: pending
+          phase: 3
     - name: Guardrail Deleted
       description: One Guardrail definition was removed.
       schema:
@@ -1152,8 +2054,25 @@ Actor:
       - Resolve Requirements
       - Resolve Guardrails
       - Export Graph
+      - Open Change Set
+      - Stage Change
+      - Preview Change Set
+      - Commit Change Set
+      - Abandon Change Set
+      - Mark Change Set Implemented
+      - List Change Sets
+      - Diff Change Set
+      - List Element Versions
+      - List Definition Versions
+      - Diff Definition
     requirements:
       - Reaches The System As Tools
+    x-notes:
+      pendingChange:
+        summary: Uses the version-flow and Change Set Functions
+        recordedAt: 2026-11-27
+        status: pending
+        phase: 1
   - name: Modeler
     description: A person who works with Contour specifications — an architect, developer or analyst —
       browsing, reading and editing them in a web browser. Reaches the model through the built-in
@@ -1166,16 +2085,50 @@ Actor:
       - Save Element
       - Check Model in View
       - Define Requirement or Guardrail
+      - View Element History
+      - Review Change Set
     requirements:
       - Reaches The System As A Console
       - Works In A Browser
       - Readable By Business Users
       - Actionable By Developers
+    x-notes:
+      pendingChange:
+        summary: Uses element history and Change Set review
+        recordedAt: 2026-11-27
+        status: pending
+        phase: 2
 Requirement:
   - name: Actionable By Developers
     description: A developer can see a described change expressed against the model and get the
       concrete, code-level implications - which Functions, outcomes, Interfaces and obligations it
       touches - so the change can be propagated into code correctly.
+  - name: Cascaded Writes Name Their Change Set
+    description: An element the engine re-stores as a side effect of a committed write, such as a
+      dependent healed because its target now exists, is versioned with the same Change Set as the
+      write that caused it, even when it belongs to another System.
+  - name: Change Set Commits Atomically
+    description: A Change Set's staged changes are all applied or none is, in one step under the
+      engine-wide write lock. A reader never sees a Change Set half applied.
+  - name: Change Set Stays In One System
+    description: A Change Set belongs to one System, and every element it stages belongs to that System.
+      Requirement and Guardrail definitions, which are shared across Systems, are the only other
+      targets it may stage.
+  - name: Commit Refuses Moved Baselines
+    description: A Change Set commits only if every target is still at the version its change was staged
+      against. When any has moved, nothing commits and every moved target is named, so the author
+      reviews the newer change instead of overwriting it.
+  - name: Concurrent Writes Never Deadlock
+    description: Any number of callers may store or delete elements at the same time, over overlapping
+      parts of the model and across Systems, and each write either completes or is rejected on its
+      own merits — never failed by the database because two writes locked the same elements in
+      opposite orders. Element writes are serialized on one engine-wide write lock taken at the
+      start of the transaction; reads never wait for it.
+  - name: Definition Change Shows Its Impact
+    description: A change to a shared Requirement or Guardrail names every element that references it,
+      in every System, because the obligation those elements are graded against changed even though
+      their records did not. The listing is information; the other Systems' elements are not
+      re-validated.
   - name: Definition Name Is Unique
     description: Requirement and Guardrail names are what elements reference them by; a definition whose
       name another definition of the same kind already has is refused, so a name always resolves to
@@ -1189,6 +2142,9 @@ Requirement:
       list of referenced definition names — such as the Console building a System's tree — gets them
       all back in a single call, so page/tree load issues a fixed, small number of requests
       regardless of how many distinct definitions the model references.
+  - name: Deleted Elements Keep Their History
+    description: Removing an element, Requirement or Guardrail appends a final version marked deleted
+      and keeps every earlier version readable. Deleting something never erases how it came to be.
   - name: Delta Is Typed And Field Keyed
     description: Diff Element reports a change as a structured delta keyed by the record's own fields
       and relationship verbs — each entry naming the field or verb it touches, whether it was added,
@@ -1201,6 +2157,9 @@ Requirement:
       exposing Interface and a test; a changed performs may split a calls edge; an added requirement
       or guardrail reference becomes an obligation to grade against — so the delta reads as a change
       agent's task list, not just a record of what differs.
+  - name: Draft Changes Never Affect Current State
+    description: A change staged in a Change Set is invisible to every read of the model until its
+      Change Set commits. Only the Change Set's own preview shows it.
   - name: Element Must Be Well Formed
     description: A submitted element and its outgoing relationships must pass Validate Element before
       anything is persisted; a submission with any violation is rejected in full.
@@ -1226,6 +2185,10 @@ Requirement:
     description: "The System enforces the Contour v0.5 contradictions (Section 3.3): Validate Element
       those that can be decided at element scope against persisted state, Check Model all of them
       across a whole model."
+  - name: Every Version Carries Its Own Provenance
+    description: The version a write creates records that write's own change note, author, time and
+      Change Set. The first version and the current version carry theirs, so a version's note
+      describes how that version came to be, never the write that replaced it.
   - name: Function View Is Step-Ordered And Depth-Resolved
     description: "When Export Graph is given a Function, the graph it returns is the Function View: the
       focus Function, the Actors or Functions that invoke it (its inbound uses/calls callers), and
@@ -1245,6 +2208,12 @@ Requirement:
       relationship verbs is carried as itself, so a consumer can map type and verb onto whatever
       notation its target uses (LikeC4, ArchiMate, …). The engine does not choose a picture; it
       states the graph (Contour §4).
+  - name: Healing Rewrites Only What Changes
+    description: When a stored element becomes the target of references other elements already make by
+      name, Store Element re-stores only those dependents whose reconcile would now change them — an
+      edge they were missing, or a name added to their record. A dependent that already agrees with
+      the store keeps its version and gains no history snapshot, so re-storing an element leaves its
+      unchanged neighbours untouched.
   - name: Local start composition
     description: A local development build must start with full features from a docker composition of
       the necessary modules.
@@ -1264,6 +2233,10 @@ Requirement:
       the specification implies is retrievable, appears in the rendered diagram and in the Console's
       view, and the record and the edges never disagree. A Function's steps are the one exception:
       an edge never adds a step, because order lives only in the steps."
+  - name: Preview Validates The Merged State
+    description: "Before a Change Set commits, and when it is previewed, its staged changes are
+      validated as applied over the current model: every element is checked as the commit would
+      store it, and the System's contradictions the Change Set would introduce are reported."
   - name: Reaches The System As A Console
     description: The human Modeler reaches the System through its built-in browser Console (the
       form-based Meanings UI), served in-process over the same core the AI Agent reaches through MCP
@@ -1277,11 +2250,11 @@ Requirement:
       who it serves, and how a change would land \u2014 in plain business language, without reading
       code or the raw record syntax.
   - name: Record History Is Kept
-    description: Every write that updates an existing element, Requirement or Guardrail first preserves
-      the record body (or description) it is about to replace, at its current version number, before
-      the live row advances. A superseded revision is never discarded, so any past revision can be
-      read back and compared; the live row remains the current version and the preserved rows the
-      older ones.
+    description: Every write that creates a new version of an element, Requirement or Guardrail appends
+      that version, with the provenance of the write that made it, and a delete appends a final
+      version marked deleted. A version is never discarded, so any past revision can be read back
+      and compared; the live row remains the current version and the version rows hold every
+      version, current included.
   - name: Report Gaps For Both Directions
     description: Check Model reports every gap of Contour v0.5 (Section 3.7) with its next step from
       each direction, top-down and bottom-up, so a model can be completed from whichever end it was
@@ -1299,6 +2272,22 @@ Requirement:
       number of queries — not one query per element. However many elements a System holds, the whole
       scope is read in the same small number of round-trips, so a caller building a System's tree
       never pays an N+1 cost.
+  - name: Shareable View URL
+    description: "The Console reflects the current view in the browser's address bar as a shareable deep
+      link, so a Modeler can copy the URL and send it to someone who then lands on the same view.
+      The URL encodes what is in view: the selected System and element (and, where they change what
+      is shown, the active Function grouping — By Actor or By Component — and whether the center
+      pane shows the Form or the Diagram). Opening or restoring such a URL selects that element,
+      reveals it in the tree, and sets the grouping and pane to match; an unknown or stale link
+      degrades gracefully to the nearest valid view (the System, or the model root) rather than
+      erroring. Navigating within the Console (selecting an element, switching grouping, toggling
+      Form/Diagram) updates the address bar in place without reloading the page, and the browser
+      Back and Forward buttons move through the views visited. The link refers to elements by stable
+      identity so it keeps working as names change."
+  - name: Stale Writes Are Refused
+    description: A write that names the version it was based on is refused when the stored item has
+      moved on, and the refusal reports the current version. Two callers who read the same version
+      can never silently overwrite each other.
   - name: Tree Loads Without Per-Element Fetches
     description: Opening a System's tree in the Modeler reads the System's whole scope in one bounded
       call (Contour's Retrieve System Scope), never one read per element. The number of calls to
@@ -1307,9 +2296,17 @@ Requirement:
   - name: Uses full-text search
     description: Every search over stored specifications is full-text over the searched item's name and
       all its descriptive fields, not just exact identifiers.
+  - name: Version History Is Complete
+    description: "A version of an element records everything a reader needs to see it as it was: its
+      record body, its name, its type, its System and its outgoing relationships, not the record
+      body alone."
   - name: Works In A Browser
     description: The Modeler works with the System in a web browser, with nothing to install.
 Guardrail:
+  - name: Draft Never Read As Current
+    description: Staged changes are held apart from the model's current state and no read presents them
+      as current. Retrieving, searching, checking and exporting show committed state only; the one
+      Function that shows a draft is Preview Change Set, and it labels what it shows as a draft.
   - name: Follow Technology Radar
     description: Technology choices must be compatible with the environment's Technology Radar.
   - name: Gaps Never Block A Write
@@ -1331,10 +2328,10 @@ Guardrail:
       (an Interface's one caller, a Function's steps and outcomes, Requirements and Guardrails, the
       contradiction/gap distinction, the half-open neighbour) is simply absent from the graph."
   - name: History Is Append Only
-    description: A preserved revision in Contour Element Version or Contour Definition Version is
-      written once and never updated or deleted while its element or definition exists. A write adds
-      the superseded revision; it never rewrites history. Diff Element and the other reads treat
-      these rows as immutable facts.
+    description: "A version row in Contour Element Version or Contour Definition Version is written once
+      and never updated or deleted, including when its element or definition is deleted: a delete
+      appends a final marked version and leaves the history in place. A write adds a version; it
+      never rewrites history. Diff Element and the other reads treat these rows as immutable facts."
   - name: No Infrastructure In Model
     description: contour-engine must not represent infrastructure (database, runtime, cloud topology) as
       Contour elements in the specifications it stores or renders (principle 5).

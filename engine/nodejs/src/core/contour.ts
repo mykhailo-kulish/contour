@@ -52,10 +52,20 @@ export interface StoreElementRequest {
   };
   record?: Record<string, unknown>;
   relationships?: RelationshipInput[];
-  // Optional provenance kept on the superseded revision's history snapshot (Record History Is
-  // Kept): why this write happened, and which Interface wrote it.
+  // Provenance of the version this write creates (Every Version Carries Its Own Provenance): why
+  // this write happened, and which Interface wrote it.
   changeNote?: string | null;
   changedBy?: string | null;
+  // The version the caller read (Stale Writes Are Refused). 0 means "the element is new". Omitted:
+  // no check, last writer wins.
+  expectedVersion?: number | null;
+}
+
+// Options a delete or a definition write accepts — same provenance and stale-write check.
+export interface WriteOptions {
+  changeNote?: string | null;
+  changedBy?: string | null;
+  expectedVersion?: number | null;
 }
 
 // The System an element belongs to — its scope for name uniqueness and name resolution. A System

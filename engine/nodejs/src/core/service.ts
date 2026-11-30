@@ -4,9 +4,9 @@
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { pool, query, withTransaction } from "./db.js";
-import { ElementType, scopeOf, type StoreElementRequest } from "./contour.js";
+import { ElementType, scopeOf, type StoreElementRequest, type WriteOptions } from "./contour.js";
 import {
-  ElementRejected, InvalidDefinition, NameTaken, NoSuchRevision, NotFound, StillReferenced,
+  ElementRejected, InvalidDefinition, NameTaken, NoSuchRevision, NotFound, StillReferenced, VersionConflict,
 } from "./errors.js";
 import { reconcileReferences, findDependents } from "./references.js";
 import { recordSearchText } from "./searchText.js";
@@ -52,8 +52,61 @@ export interface DefinitionRow {
 // ---------------------------------------------------------------------------
 // Element Functions
 // ---------------------------------------------------------------------------
+
+// Every element write takes this transaction-scoped advisory lock first (Requirement: Concurrent
+// Writes Never Deadlock). A Store Element heals dependents, and a dependent may sit in any System
+// (a cross-System uses/consumes), so a write can lock rows anywhere in the model in an order no
+// caller controls; two concurrent writes over overlapping neighbourhoods would then lock the same
+// rows in opposite orders and deadlock. Serializing element writes on one key removes the cycle.
+// The lock is released at COMMIT/ROLLBACK; reads never take it.
+const ELEMENT_WRITE_LOCK = 0x436f6e74; // "Cont"
+
+async function lockElementWrites(c: PoolClient): Promise<void> {
+  await c.query("SELECT pg_advisory_xact_lock($1)", [ELEMENT_WRITE_LOCK]);
+}
+
+// Stale Writes Are Refused: when the caller names the version it read, the stored item must still
+// be at it (0 = "did not exist"). Checked under the write lock, before anything is written.
+function checkExpectedVersion(expected: number | null | undefined, current: number): void {
+  if (expected != null && expected !== current) throw new VersionConflict(current);
+}
+
+// The version number a new element or definition starts at: 1, or — when the id was used before
+// and deleted — one past its last recorded version, so its history continues instead of colliding.
+async function nextVersionFor(c: PoolClient, table: string, idColumn: string, id: string): Promise<number> {
+  const r = await c.query<{ v: number }>(
+    `SELECT COALESCE(MAX(version), 0)::int + 1 AS v FROM ${table} WHERE ${idColumn} = $1`, [id]);
+  return r.rows[0].v;
+}
+
+// Append the version a write created (Every Version Carries Its Own Provenance, Version History Is
+// Complete). Insert only — never ON CONFLICT: a clash means history would be rewritten, so it fails
+// the write (Guardrail: History Is Append Only).
+async function appendElementVersion(
+  c: PoolClient,
+  v: { id: string; version: number; name: string; elementType: string; systemId: string | null },
+  body: Record<string, unknown>,
+  relationships: { verb: string; toElementId: string }[],
+  prov: { changeNote?: string | null; changedBy?: string | null; deleted?: boolean },
+): Promise<void> {
+  const rels = [...relationships]
+    .map((r) => ({ verb: r.verb, toElementId: r.toElementId }))
+    .sort((a, b) => (a.verb === b.verb ? a.toElementId.localeCompare(b.toElementId) : a.verb.localeCompare(b.verb)));
+  await c.query(
+    `INSERT INTO contour_element_version
+       (element_id, version, body, change_note, changed_by, authored_at,
+        name, element_type, system_id, relationships, deleted)
+     VALUES ($1, $2, $3::jsonb, $4, $5, now(), $6, $7, $8, $9::jsonb, $10)`,
+    [v.id, v.version, JSON.stringify(body), prov.changeNote ?? null, prov.changedBy ?? null,
+      v.name, v.elementType, v.systemId, JSON.stringify(rels), prov.deleted ?? false],
+  );
+}
+
 export async function storeElement(req: StoreElementRequest): Promise<ElementRow> {
-  return withTransaction((c) => storeElementTx(c, req, new Set<string>()));
+  return withTransaction(async (c) => {
+    await lockElementWrites(c);
+    return storeElementTx(c, req, new Set<string>());
+  });
 }
 
 // One Store Element inside an existing transaction. `visited` carries the element ids already
@@ -65,6 +118,7 @@ async function storeElementTx(
     const existing = req.element.id
       ? (await c.query<ElementRow>("SELECT * FROM contour_element WHERE id = $1", [req.element.id])).rows[0] ?? null
       : null;
+    checkExpectedVersion(req.expectedVersion, existing?.version ?? 0);
     // The id is fixed before anything else: a System is its own scope, so even a new System's
     // references resolve against it.
     const id = existing?.id ?? req.element.id ?? randomUUID();
@@ -83,23 +137,13 @@ async function storeElementTx(
     const systemId = element.elementType === ElementType.System ? null : element.systemId ?? null;
     let el: ElementRow;
     if (!existing) {
+      const version = await nextVersionFor(c, "contour_element_version", "element_id", id);
       el = (await c.query<ElementRow>(
         `INSERT INTO contour_element (id, name, version, system_id, element_type)
-         VALUES ($1, $2, 1, $3, $4) RETURNING *`,
-        [id, element.name, systemId, element.elementType],
+         VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+        [id, element.name, version, systemId, element.elementType],
       )).rows[0];
     } else {
-      // Record History Is Kept: before the live row advances, copy the body it is replacing into
-      // contour_element_version at its current version (History Is Append Only — insert, never
-      // update). A missing current record (shouldn't happen for an existing element) is skipped.
-      await c.query(
-        `INSERT INTO contour_element_version (element_id, version, body, change_note, changed_by)
-         SELECT e.id, e.version, r.body, $2, $3
-         FROM contour_element e JOIN contour_record r ON r.element_id = e.id
-         WHERE e.id = $1
-         ON CONFLICT (element_id, version) DO NOTHING`,
-        [id, req.changeNote ?? null, req.changedBy ?? null],
-      );
       el = (await c.query<ElementRow>(
         `UPDATE contour_element
          SET name = $2, system_id = $3, element_type = $4, version = version + 1, updated_at = now()
@@ -135,20 +179,30 @@ async function storeElementTx(
       );
     }
 
+    // Record History Is Kept: the version this write created, complete and with its own provenance.
+    await appendElementVersion(
+      c,
+      { id: el.id, version: el.version, name: el.name, elementType: el.element_type, systemId: el.system_id },
+      record, relationships, { changeNote: req.changeNote, changedBy: req.changedBy },
+    );
+
     // Heal dependents (Ownership Relations Are Stored, both ways): an element stored *before* this
     // one may name it in a list field or a Function step, with no edge because this target did not
     // yet exist — and a store only ever reconciles the element being stored, never its dependents.
     // Now that this element exists, re-store each dependent unchanged so its own reconcile resolves
-    // the reference into the edge it was missing. `visited` (this element included) bounds the
-    // pass: each dependent is re-stored at most once per transaction, and a dependent never heals
-    // back to a target already stored this round, so the cascade terminates.
+    // the reference into the edge it was missing. Only a dependent whose reconcile would actually
+    // change something — a new edge, or a name added to its record — is re-stored (Requirement:
+    // Healing Rewrites Only What Changes); one that already agrees is left at its version, with no
+    // history snapshot. `visited` (this element included) bounds the pass: each dependent is
+    // checked at most once per transaction, and a dependent never heals back to a target already
+    // stored this round, so the cascade terminates.
     visited.add(el.id);
     const dependents = await findDependents(c, { id: el.id, name: el.name, systemId: el.system_id });
     for (const depId of dependents) {
       if (visited.has(depId)) continue;
       const dep = await retrieveElementTx(c, depId);
       if (!dep) continue;
-      await storeElementTx(c, {
+      const depReq: StoreElementRequest = {
         element: {
           id: dep.element.id, name: dep.element.name,
           elementType: dep.element.element_type as never, systemId: dep.element.system_id,
@@ -157,11 +211,32 @@ async function storeElementTx(
         relationships: dep.relationships
           .filter((r) => r.from_element_id === dep.element.id)
           .map((r) => ({ verb: r.verb as never, toElementId: r.to_element_id })),
-        changeNote: "Reference healed: target element became available",
+        // Cascaded Writes Name Their Change Set: a healed dependent is versioned with the note of the
+        // write that caused it (and, once Change Sets exist, its Change Set).
+        changeNote: req.changeNote ?? "Reference healed: target element became available",
         changedBy: req.changedBy ?? null,
-      }, visited);
+      };
+      if (!(await healChangesDependent(c, depReq))) {
+        visited.add(depId);
+        continue;
+      }
+      await storeElementTx(c, depReq, visited);
     }
     return el;
+}
+
+// Would re-storing this dependent change it? Runs the same reconcile Store Element runs (reads
+// only) and compares the outcome with what is stored: a different outgoing edge set, or a record
+// that reconcile extends with a name, means the dependent needs healing.
+async function healChangesDependent(c: PoolClient, dep: StoreElementRequest): Promise<boolean> {
+  const { element } = dep;
+  const scopeId = scopeOf({ id: element.id!, elementType: element.elementType, systemId: element.systemId });
+  const { record, relationships } = await reconcileReferences(c, dep, scopeId);
+  const key = (r: { verb: string; toElementId: string }) => `${r.verb}:${r.toElementId}`;
+  const stored = new Set((dep.relationships ?? []).map(key));
+  const next = new Set(relationships.map(key));
+  if (stored.size !== next.size || [...next].some((k) => !stored.has(k))) return true;
+  return JSON.stringify(record) !== JSON.stringify(dep.record ?? {});
 }
 
 // Read one element (row, record body, outgoing relationships) on an existing transaction client —
@@ -314,48 +389,62 @@ export async function retrieveSystemScope(systemId: string): Promise<{
   };
 }
 
-// List an element's revisions, newest first: the live row is the current version, and every
-// superseded body is a history snapshot in contour_element_version (Record History Is Kept).
-// Used by the Console's version-history dialog (Element View in UI) to populate the list the
-// reader picks two revisions from to Diff. Read-only.
+// List an element's versions, newest first. Every version — the current one included, and a final
+// deleted one when the element was removed — is a row in contour_element_version carrying the
+// provenance of the write that created it (Every Version Carries Its Own Provenance). Read-only.
 export interface ElementVersionRow {
   version: number;
   current: boolean;
+  deleted: boolean;
   changeNote: string | null;
   changedBy: string | null;
-  createdAt: Date;
+  changeSetId: string | null;
+  // When this version came into being; null for an early version whose time was never recorded.
+  createdAt: Date | null;
 }
 
 export async function listElementVersions(elementId: string): Promise<ElementVersionRow[]> {
   const el = (await query<ElementRow>("SELECT * FROM contour_element WHERE id::text = $1", [elementId])).rows[0];
-  if (!el) throw new NotFound(`No element has id ${elementId}`);
-
-  const snaps = (await query<{ version: number; change_note: string | null; changed_by: string | null; created_at: Date }>(
-    `SELECT version, change_note, changed_by, created_at
-     FROM contour_element_version WHERE element_id = $1 ORDER BY version DESC`,
-    [el.id],
+  const rows = (await query<{
+    version: number; deleted: boolean; change_note: string | null; changed_by: string | null;
+    change_set_id: string | null; authored_at: Date | null;
+  }>(
+    `SELECT version, deleted, change_note, changed_by, change_set_id, authored_at
+     FROM contour_element_version WHERE element_id::text = $1 ORDER BY version DESC`,
+    [elementId],
   )).rows;
-
-  const current: ElementVersionRow = {
-    version: el.version, current: true, changeNote: null, changedBy: null, createdAt: el.updated_at,
-  };
-  const history: ElementVersionRow[] = snaps.map((s) => ({
-    version: s.version, current: false, changeNote: s.change_note, changedBy: s.changed_by, createdAt: s.created_at,
+  if (!el && rows.length === 0) throw new NotFound(`No element has id ${elementId}`);
+  return rows.map((s) => ({
+    version: s.version, current: !!el && s.version === el.version, deleted: s.deleted,
+    changeNote: s.change_note, changedBy: s.changed_by, changeSetId: s.change_set_id, createdAt: s.authored_at,
   }));
-  // Newest first: current (highest version) ahead of the superseded snapshots.
-  return [current, ...history];
 }
 
-export async function deleteElement(elementId: string): Promise<boolean> {
+// Delete Element. Before anything is removed, a final version marked deleted is appended carrying
+// the last body, name, type, System and outgoing relationships, so the element's history outlives
+// it (Deleted Elements Keep Their History; History Is Append Only). Returns false when absent.
+export async function deleteElement(elementId: string, opts: WriteOptions = {}): Promise<boolean> {
   return withTransaction(async (c) => {
-    const el = (await c.query("SELECT id FROM contour_element WHERE id = $1", [elementId])).rows[0];
+    await lockElementWrites(c);
+    const el = (await c.query<ElementRow>("SELECT * FROM contour_element WHERE id::text = $1", [elementId])).rows[0];
     if (!el) return false;
+    checkExpectedVersion(opts.expectedVersion, el.version);
+    const body = (await c.query<{ body: Record<string, unknown> }>(
+      "SELECT body FROM contour_record WHERE element_id = $1", [el.id])).rows[0]?.body ?? {};
+    const rels = (await c.query<{ verb: string; to_element_id: string }>(
+      "SELECT verb, to_element_id FROM contour_relationship WHERE from_element_id = $1", [el.id])).rows;
+    await appendElementVersion(
+      c,
+      { id: el.id, version: el.version + 1, name: el.name, elementType: el.element_type, systemId: el.system_id },
+      body, rels.map((r) => ({ verb: r.verb, toElementId: r.to_element_id })),
+      { changeNote: opts.changeNote, changedBy: opts.changedBy, deleted: true },
+    );
     await c.query(
       "DELETE FROM contour_relationship WHERE from_element_id = $1 OR to_element_id = $1",
-      [elementId],
+      [el.id],
     );
-    await c.query("DELETE FROM contour_record WHERE element_id = $1", [elementId]);
-    await c.query("DELETE FROM contour_element WHERE id = $1", [elementId]);
+    await c.query("DELETE FROM contour_record WHERE element_id = $1", [el.id]);
+    await c.query("DELETE FROM contour_element WHERE id = $1", [el.id]);
     return true;
   });
 }
@@ -411,28 +500,40 @@ export async function diffElement(
 // ---------------------------------------------------------------------------
 // Requirement / Guardrail Functions
 // ---------------------------------------------------------------------------
+// Append the version a definition write created — or, on delete, a final version marked deleted
+// (Every Version Carries Its Own Provenance, Deleted Elements Keep Their History). Insert only.
+async function appendDefinitionVersion(
+  c: PoolClient, kind: "Requirement" | "Guardrail",
+  d: { id: string; version: number; name: string; description: string },
+  prov: WriteOptions & { deleted?: boolean },
+): Promise<void> {
+  await c.query(
+    `INSERT INTO contour_definition_version
+       (definition_id, kind, version, description, change_note, changed_by, authored_at, name, deleted)
+     VALUES ($1, $2, $3, $4, $5, $6, now(), $7, $8)`,
+    [d.id, kind, d.version, d.description, prov.changeNote ?? null, prov.changedBy ?? null, d.name, prov.deleted ?? false],
+  );
+}
+
+// Store Requirement / Store Guardrail. Runs under the engine-wide write lock, so it serializes with
+// element writes and deletes (Concurrent Writes Never Deadlock) — which also closes the race where
+// a definition was deleted between its "still referenced?" check and a concurrent reference.
 async function storeDefinition(
   table: string, kind: "Requirement" | "Guardrail", defId: string | null, name: string, description: string,
-  changeNote?: string | null,
+  opts: WriteOptions = {},
 ): Promise<DefinitionRow> {
   if (!name?.trim() || !description?.trim()) {
     throw new InvalidDefinition();
   }
   return withTransaction(async (c) => {
+    await lockElementWrites(c);
     const byName = (await c.query<DefinitionRow>(`SELECT * FROM ${table} WHERE name = $1`, [name])).rows[0] ?? null;
     const byId = defId ? (await c.query<DefinitionRow>(`SELECT * FROM ${table} WHERE id = $1`, [defId])).rows[0] ?? null : null;
+    checkExpectedVersion(opts.expectedVersion, byId?.version ?? 0);
 
     let obj: DefinitionRow;
     if (byId) {
       if (byName && byName.id !== byId.id) throw new NameTaken(`Another definition already has the name '${name}'.`);
-      // Record History Is Kept: snapshot the description being replaced, at its current version,
-      // before the live row advances (History Is Append Only — insert only).
-      await c.query(
-        `INSERT INTO contour_definition_version (definition_id, kind, version, description, change_note)
-         VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (definition_id, version) DO NOTHING`,
-        [byId.id, kind, byId.version, byId.description, changeNote ?? null],
-      );
       obj = (await c.query<DefinitionRow>(
         `UPDATE ${table} SET name = $2, description = $3, version = version + 1, updated_at = now()
          WHERE id = $1 RETURNING *`,
@@ -440,23 +541,27 @@ async function storeDefinition(
       )).rows[0];
     } else {
       if (byName) throw new NameTaken(`Another definition already has the name '${name}'.`);
+      const id = defId || randomUUID();
+      const version = await nextVersionFor(c, "contour_definition_version", "definition_id", id);
       obj = (await c.query<DefinitionRow>(
-        `INSERT INTO ${table} (id, name, description, version) VALUES ($1, $2, $3, 1) RETURNING *`,
-        [defId || randomUUID(), name, description],
+        `INSERT INTO ${table} (id, name, description, version) VALUES ($1, $2, $3, $4) RETURNING *`,
+        [id, name, description, version],
       )).rows[0];
     }
     await c.query(
       `UPDATE ${table} SET search_tsv = to_tsvector('english', $2) WHERE id = $1`,
       [obj.id, `${name} ${description}`],
     );
+    // Record History Is Kept: the version this write created, with its own provenance.
+    await appendDefinitionVersion(c, kind, obj, opts);
     return obj;
   });
 }
 
-export const storeRequirement = (id: string | null, name: string, description: string, changeNote?: string | null) =>
-  storeDefinition("contour_requirement", "Requirement", id, name, description, changeNote);
-export const storeGuardrail = (id: string | null, name: string, description: string, changeNote?: string | null) =>
-  storeDefinition("contour_guardrail", "Guardrail", id, name, description, changeNote);
+export const storeRequirement = (id: string | null, name: string, description: string, opts?: WriteOptions) =>
+  storeDefinition("contour_requirement", "Requirement", id, name, description, opts);
+export const storeGuardrail = (id: string | null, name: string, description: string, opts?: WriteOptions) =>
+  storeDefinition("contour_guardrail", "Guardrail", id, name, description, opts);
 
 async function retrieveDefinition(table: string, name: string): Promise<DefinitionRow> {
   const obj = (await query<DefinitionRow>(`SELECT * FROM ${table} WHERE name = $1`, [name])).rows[0];
@@ -475,17 +580,26 @@ async function isReferenced(c: PoolClient, field: string, name: string): Promise
   return r.rowCount! > 0;
 }
 
-async function deleteDefinition(table: string, field: string, name: string): Promise<boolean> {
+// Delete Requirement / Delete Guardrail: refused while referenced; otherwise a final version marked
+// deleted is appended before the row goes, so the definition's history outlives it.
+async function deleteDefinition(
+  table: string, kind: "Requirement" | "Guardrail", field: string, name: string, opts: WriteOptions = {},
+): Promise<boolean> {
   return withTransaction(async (c) => {
-    const obj = (await c.query(`SELECT id FROM ${table} WHERE name = $1`, [name])).rows[0];
+    await lockElementWrites(c);
+    const obj = (await c.query<DefinitionRow>(`SELECT * FROM ${table} WHERE name = $1`, [name])).rows[0];
     if (!obj) return false;
+    checkExpectedVersion(opts.expectedVersion, obj.version);
     if (await isReferenced(c, field, name)) throw new StillReferenced(`'${name}' is still referenced.`);
-    await c.query(`DELETE FROM ${table} WHERE name = $1`, [name]);
+    await appendDefinitionVersion(c, kind, { ...obj, version: obj.version + 1 }, { ...opts, deleted: true });
+    await c.query(`DELETE FROM ${table} WHERE id = $1`, [obj.id]);
     return true;
   });
 }
-export const deleteRequirement = (name: string) => deleteDefinition("contour_requirement", "requirements", name);
-export const deleteGuardrail = (name: string) => deleteDefinition("contour_guardrail", "guardrails", name);
+export const deleteRequirement = (name: string, opts?: WriteOptions) =>
+  deleteDefinition("contour_requirement", "Requirement", "requirements", name, opts);
+export const deleteGuardrail = (name: string, opts?: WriteOptions) =>
+  deleteDefinition("contour_guardrail", "Guardrail", "guardrails", name, opts);
 
 // The elements whose record references a definition by name — i.e. whose record `field`
 // (`requirements` or `guardrails`) array contains `name`. Read-only; used by the View

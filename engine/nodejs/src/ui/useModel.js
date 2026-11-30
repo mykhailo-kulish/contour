@@ -13,7 +13,7 @@
 //   • a cross-System `uses` target hydrates its neighbour System on demand.
 // Every write goes back through the BFF to Contour; the hook invents nothing.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, CatalogUnavailable, Rejected } from "./api.js";
+import { api, CatalogUnavailable, Rejected, VersionConflict } from "./api.js";
 import {
   asList, readAlternatives, readResponse, readSchema, readShape, readSteps, statusOf,
 } from "./model.js";
@@ -414,6 +414,9 @@ export function useModel() {
       return newId;
     } catch (e) {
       if (e instanceof Rejected) setError("Rejected by Contour: " + e.violations.join("; "));
+      else if (e instanceof VersionConflict) {
+        setError(`Someone else saved this element after you opened it (it is now at version ${e.currentVersion}). Nothing was saved — reopen it to see their change, then apply yours again.`);
+      }
       else if (e instanceof CatalogUnavailable) setError("Catalog Unavailable — nothing was saved.");
       else setError(String(e.message || e));
       throw e;
