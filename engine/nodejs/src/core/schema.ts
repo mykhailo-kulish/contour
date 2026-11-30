@@ -124,6 +124,46 @@ CREATE TABLE IF NOT EXISTS contour_schema_migration (
   id         varchar(128) PRIMARY KEY,
   applied_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Change Sets (Data Objects: Contour Change Set, Contour Staged Change). A Change Set belongs to one
+-- System (Change Set Stays In One System); its staged changes are held here, apart from the
+-- model's current state, until it commits (Draft Changes Never Affect Current State). The System
+-- is not a foreign key, so a Change Set stays on record if its System is later removed.
+CREATE TABLE IF NOT EXISTS contour_change_set (
+  id             uuid PRIMARY KEY,
+  system_id      uuid NOT NULL,
+  title          varchar(512) NOT NULL,
+  ticket         varchar(128),
+  status         varchar(16) NOT NULL DEFAULT 'draft'
+                 CHECK (status IN ('draft', 'committed', 'implemented', 'abandoned')),
+  opened_by      varchar(64),
+  opened_at      timestamptz NOT NULL DEFAULT now(),
+  committed_at   timestamptz,
+  implemented_at timestamptz,
+  abandoned_at   timestamptz,
+  revision       varchar(128)
+);
+CREATE INDEX IF NOT EXISTS ix_change_set_system ON contour_change_set (system_id, opened_at DESC);
+
+-- One staged store or delete per target per Change Set; staging the same target again replaces the
+-- payload but keeps the version the first staging was based on, so a moved baseline is still seen.
+CREATE TABLE IF NOT EXISTS contour_staged_change (
+  change_set_id uuid NOT NULL REFERENCES contour_change_set(id) ON DELETE CASCADE,
+  target_kind   varchar(16) NOT NULL CHECK (target_kind IN ('Element', 'Requirement', 'Guardrail')),
+  target_id     uuid NOT NULL,
+  operation     varchar(8) NOT NULL CHECK (operation IN ('store', 'delete')),
+  base_version  integer NOT NULL,
+  payload       jsonb,
+  change_note   text,
+  seq           bigserial,
+  staged_at     timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (change_set_id, target_kind, target_id)
+);
+CREATE INDEX IF NOT EXISTS ix_staged_change_target ON contour_staged_change (target_kind, target_id);
+CREATE INDEX IF NOT EXISTS ix_element_version_change_set ON contour_element_version (change_set_id)
+  WHERE change_set_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_definition_version_change_set ON contour_definition_version (change_set_id)
+  WHERE change_set_id IS NOT NULL;
 `;
 
 // One-time backfill to the self-describing version rows above, for history written before them.

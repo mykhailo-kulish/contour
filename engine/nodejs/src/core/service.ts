@@ -61,7 +61,7 @@ export interface DefinitionRow {
 // The lock is released at COMMIT/ROLLBACK; reads never take it.
 const ELEMENT_WRITE_LOCK = 0x436f6e74; // "Cont"
 
-async function lockElementWrites(c: PoolClient): Promise<void> {
+export async function lockElementWrites(c: PoolClient): Promise<void> {
   await c.query("SELECT pg_advisory_xact_lock($1)", [ELEMENT_WRITE_LOCK]);
 }
 
@@ -87,7 +87,7 @@ async function appendElementVersion(
   v: { id: string; version: number; name: string; elementType: string; systemId: string | null },
   body: Record<string, unknown>,
   relationships: { verb: string; toElementId: string }[],
-  prov: { changeNote?: string | null; changedBy?: string | null; deleted?: boolean },
+  prov: { changeNote?: string | null; changedBy?: string | null; changeSetId?: string | null; deleted?: boolean },
 ): Promise<void> {
   const rels = [...relationships]
     .map((r) => ({ verb: r.verb, toElementId: r.toElementId }))
@@ -95,10 +95,10 @@ async function appendElementVersion(
   await c.query(
     `INSERT INTO contour_element_version
        (element_id, version, body, change_note, changed_by, authored_at,
-        name, element_type, system_id, relationships, deleted)
-     VALUES ($1, $2, $3::jsonb, $4, $5, now(), $6, $7, $8, $9::jsonb, $10)`,
+        name, element_type, system_id, relationships, deleted, change_set_id)
+     VALUES ($1, $2, $3::jsonb, $4, $5, now(), $6, $7, $8, $9::jsonb, $10, $11)`,
     [v.id, v.version, JSON.stringify(body), prov.changeNote ?? null, prov.changedBy ?? null,
-      v.name, v.elementType, v.systemId, JSON.stringify(rels), prov.deleted ?? false],
+      v.name, v.elementType, v.systemId, JSON.stringify(rels), prov.deleted ?? false, prov.changeSetId ?? null],
   );
 }
 
@@ -112,7 +112,7 @@ export async function storeElement(req: StoreElementRequest): Promise<ElementRow
 // One Store Element inside an existing transaction. `visited` carries the element ids already
 // (re-)stored in this transaction so the dependent-healing pass below cannot loop (a target heals
 // its dependents, and a dependent must never heal back to a target already stored this round).
-async function storeElementTx(
+export async function storeElementTx(
   c: PoolClient, req: StoreElementRequest, visited: Set<string>,
 ): Promise<ElementRow> {
     const existing = req.element.id
@@ -183,7 +183,7 @@ async function storeElementTx(
     await appendElementVersion(
       c,
       { id: el.id, version: el.version, name: el.name, elementType: el.element_type, systemId: el.system_id },
-      record, relationships, { changeNote: req.changeNote, changedBy: req.changedBy },
+      record, relationships, { changeNote: req.changeNote, changedBy: req.changedBy, changeSetId: req.changeSetId },
     );
 
     // Heal dependents (Ownership Relations Are Stored, both ways): an element stored *before* this
@@ -215,6 +215,7 @@ async function storeElementTx(
         // write that caused it (and, once Change Sets exist, its Change Set).
         changeNote: req.changeNote ?? "Reference healed: target element became available",
         changedBy: req.changedBy ?? null,
+        changeSetId: req.changeSetId ?? null,
       };
       if (!(await healChangesDependent(c, depReq))) {
         visited.add(depId);
@@ -280,7 +281,7 @@ export async function retrieveElement(elementId: string, version?: number | null
 }
 
 // One recorded version of an element (Contour Element Version row).
-interface VersionRow {
+export interface VersionRow {
   element_id: string;
   version: number;
   body: Record<string, unknown>;
@@ -298,7 +299,7 @@ interface VersionRow {
 // Summary (name, type, System) of a set of element ids — the live element when it exists, otherwise
 // the latest version that recorded it — so a past version's relationships and a removed element can
 // still be named. One query for the live ones, one for the rest.
-async function summarize(ids: string[]): Promise<Map<string, { name: string; elementType: string; systemId: string | null }>> {
+export async function summarize(ids: string[]): Promise<Map<string, { name: string; elementType: string; systemId: string | null }>> {
   const out = new Map<string, { name: string; elementType: string; systemId: string | null }>();
   const uniq = [...new Set(ids)];
   if (!uniq.length) return out;
@@ -518,6 +519,13 @@ export async function listElementVersions(elementId: string): Promise<ElementVer
 export async function deleteElement(elementId: string, opts: WriteOptions = {}): Promise<boolean> {
   return withTransaction(async (c) => {
     await lockElementWrites(c);
+    return deleteElementTx(c, elementId, opts);
+  });
+}
+
+// Delete Element inside an open transaction that already holds the element write lock.
+export async function deleteElementTx(c: PoolClient, elementId: string, opts: WriteOptions = {}): Promise<boolean> {
+  {
     const el = (await c.query<ElementRow>("SELECT * FROM contour_element WHERE id::text = $1", [elementId])).rows[0];
     if (!el) return false;
     checkExpectedVersion(opts.expectedVersion, el.version);
@@ -529,7 +537,7 @@ export async function deleteElement(elementId: string, opts: WriteOptions = {}):
       c,
       { id: el.id, version: el.version + 1, name: el.name, elementType: el.element_type, systemId: el.system_id },
       body, rels.map((r) => ({ verb: r.verb, toElementId: r.to_element_id })),
-      { changeNote: opts.changeNote, changedBy: opts.changedBy, deleted: true },
+      { changeNote: opts.changeNote, changedBy: opts.changedBy, changeSetId: opts.changeSetId, deleted: true },
     );
     await c.query(
       "DELETE FROM contour_relationship WHERE from_element_id = $1 OR to_element_id = $1",
@@ -538,7 +546,7 @@ export async function deleteElement(elementId: string, opts: WriteOptions = {}):
     await c.query("DELETE FROM contour_record WHERE element_id = $1", [el.id]);
     await c.query("DELETE FROM contour_element WHERE id = $1", [el.id]);
     return true;
-  });
+  }
 }
 
 // Diff Element: compare two stored revisions of one element — a System included, since a System is
@@ -601,9 +609,10 @@ async function appendDefinitionVersion(
 ): Promise<void> {
   await c.query(
     `INSERT INTO contour_definition_version
-       (definition_id, kind, version, description, change_note, changed_by, authored_at, name, deleted)
-     VALUES ($1, $2, $3, $4, $5, $6, now(), $7, $8)`,
-    [d.id, kind, d.version, d.description, prov.changeNote ?? null, prov.changedBy ?? null, d.name, prov.deleted ?? false],
+       (definition_id, kind, version, description, change_note, changed_by, authored_at, name, deleted, change_set_id)
+     VALUES ($1, $2, $3, $4, $5, $6, now(), $7, $8, $9)`,
+    [d.id, kind, d.version, d.description, prov.changeNote ?? null, prov.changedBy ?? null, d.name,
+      prov.deleted ?? false, prov.changeSetId ?? null],
   );
 }
 
@@ -619,6 +628,17 @@ async function storeDefinition(
   }
   return withTransaction(async (c) => {
     await lockElementWrites(c);
+    return storeDefinitionTx(c, table, kind, defId, name, description, opts);
+  });
+}
+
+// Store Requirement / Store Guardrail inside an open transaction that holds the write lock.
+export async function storeDefinitionTx(
+  c: PoolClient, table: string, kind: "Requirement" | "Guardrail", defId: string | null, name: string,
+  description: string, opts: WriteOptions = {},
+): Promise<DefinitionRow> {
+  if (!name?.trim() || !description?.trim()) throw new InvalidDefinition();
+  {
     const byName = (await c.query<DefinitionRow>(`SELECT * FROM ${table} WHERE name = $1`, [name])).rows[0] ?? null;
     const byId = defId ? (await c.query<DefinitionRow>(`SELECT * FROM ${table} WHERE id = $1`, [defId])).rows[0] ?? null : null;
     checkExpectedVersion(opts.expectedVersion, byId?.version ?? 0);
@@ -647,7 +667,7 @@ async function storeDefinition(
     // Record History Is Kept: the version this write created, with its own provenance.
     await appendDefinitionVersion(c, kind, obj, opts);
     return obj;
-  });
+  }
 }
 
 export const storeRequirement = (id: string | null, name: string, description: string, opts?: WriteOptions) =>
@@ -679,6 +699,15 @@ async function deleteDefinition(
 ): Promise<boolean> {
   return withTransaction(async (c) => {
     await lockElementWrites(c);
+    return deleteDefinitionTx(c, table, kind, field, name, opts);
+  });
+}
+
+// Delete Requirement / Delete Guardrail inside an open transaction that holds the write lock.
+export async function deleteDefinitionTx(
+  c: PoolClient, table: string, kind: "Requirement" | "Guardrail", field: string, name: string, opts: WriteOptions = {},
+): Promise<boolean> {
+  {
     const obj = (await c.query<DefinitionRow>(`SELECT * FROM ${table} WHERE name = $1`, [name])).rows[0];
     if (!obj) return false;
     checkExpectedVersion(opts.expectedVersion, obj.version);
@@ -686,7 +715,7 @@ async function deleteDefinition(
     await appendDefinitionVersion(c, kind, { ...obj, version: obj.version + 1 }, { ...opts, deleted: true });
     await c.query(`DELETE FROM ${table} WHERE id = $1`, [obj.id]);
     return true;
-  });
+  }
 }
 export const deleteRequirement = (name: string, opts?: WriteOptions) =>
   deleteDefinition("contour_requirement", "Requirement", "requirements", name, opts);
@@ -716,8 +745,8 @@ export const guardrailReferences = (name: string) => definitionReferences("guard
 // ---------------------------------------------------------------------------
 // Definition history (List Definition Versions, Diff Definition)
 // ---------------------------------------------------------------------------
-type DefKind = "Requirement" | "Guardrail";
-const DEF_TABLE: Record<DefKind, { table: string; field: "requirements" | "guardrails" }> = {
+export type DefKind = "Requirement" | "Guardrail";
+export const DEF_TABLE: Record<DefKind, { table: string; field: "requirements" | "guardrails" }> = {
   Requirement: { table: "contour_requirement", field: "requirements" },
   Guardrail: { table: "contour_guardrail", field: "guardrails" },
 };
@@ -772,7 +801,7 @@ export interface ImpactEntry { id: string; name: string; elementType: string; sy
 
 // Every element in every System whose record names one of these definitions (Definition Change
 // Shows Its Impact). Their records did not change, but what they answer to did. Read-only.
-async function definitionImpact(field: "requirements" | "guardrails", names: string[]): Promise<ImpactEntry[]> {
+export async function definitionImpact(field: "requirements" | "guardrails", names: string[]): Promise<ImpactEntry[]> {
   const rows = (await query<{ id: string; name: string; element_type: string; system_id: string | null; system_name: string }>(
     `SELECT DISTINCT e.id, e.name, e.element_type, e.system_id, s.name AS system_name
      FROM contour_record r

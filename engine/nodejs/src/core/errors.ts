@@ -43,3 +43,38 @@ export class VersionConflict extends Error {
     this.name = "VersionConflict";
   }
 }
+
+// Change Set outcomes (Open/Stage/Commit/Abandon/Mark Change Set).
+export class ChangeSetNotOpen extends Error {
+  constructor(message = "The Change Set is not a draft, so it takes no more changes.") {
+    super(message);
+    this.name = "ChangeSetNotOpen";
+  }
+}
+export class OutsideChangeSetSystem extends Error {
+  constructor(message = "The element belongs to a different System than the Change Set.") {
+    super(message);
+    this.name = "OutsideChangeSetSystem";
+  }
+}
+export class NotADraft extends Error {
+  constructor(public status: string) {
+    super(`The Change Set is ${status}, not a draft; nothing changed.`);
+    this.name = "NotADraft";
+  }
+}
+export class NotCommitted extends Error {
+  constructor(public status: string) {
+    super(`The Change Set is ${status}, not committed; nothing changed.`);
+    this.name = "NotCommitted";
+  }
+}
+export interface MovedTarget {
+  targetKind: string; id: string; name: string; baseVersion: number; currentVersion: number;
+}
+export class BaselineMoved extends Error {
+  constructor(public moved: MovedTarget[]) {
+    super(`${moved.length} target(s) changed since they were staged; nothing was committed.`);
+    this.name = "BaselineMoved";
+  }
+}

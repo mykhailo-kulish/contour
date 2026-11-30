@@ -4,10 +4,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import * as svc from "../core/service.js";
+import * as cs from "../core/changeSets.js";
 import { checkModel } from "../core/checkModel.js";
 import { exportGraph } from "../core/render.js";
 import {
-  ElementRejected, InvalidDefinition, NameTaken, NoSuchRevision, NotFound, StillReferenced, VersionConflict,
+  BaselineMoved, ChangeSetNotOpen, ElementRejected, InvalidDefinition, NameTaken, NoSuchRevision, NotADraft, NotCommitted,
+  NotFound, OutsideChangeSetSystem, StillReferenced, VersionConflict,
 } from "../core/errors.js";
 import type { ElementRow, DefinitionRow, RelationshipRow } from "../core/service.js";
 
@@ -274,6 +276,84 @@ export function buildMcpServer(): McpServer {
       try { return text({ outcome: "Exported", graph: await exportGraph(a.id) }); }
       catch (e) { if (e instanceof NotFound) return text({ outcome: "Not Found" }); throw e; }
     });
+
+  // --- Change Sets: draft a change to one System, review it before and after, commit it as one unit.
+  const changeSetFailure = (e: unknown) => {
+    if (e instanceof NotFound) return text({ outcome: "Not Found", detail: e.message });
+    if (e instanceof NotADraft) return text({ outcome: "Not A Draft", status: e.status, detail: e.message });
+    if (e instanceof NotCommitted) return text({ outcome: "Not Committed", status: e.status, detail: e.message });
+    throw e;
+  };
+
+  mcp.tool("open_change_set",
+    "Open a Change Set for one System: a named group of changes (to that System's elements and to the Requirement/Guardrail definitions they reference) that is staged apart from the model, reviewed with diff_change_set, and applied together by commit_change_set. Nothing staged is visible to any other read until it commits.",
+    { systemId: z.string(), title: z.string().min(1), ticket: z.string().optional() },
+    async (a) => {
+      try { return text({ outcome: "Opened", changeSet: await cs.openChangeSet({ ...a, openedBy: BY }) }); }
+      catch (e) { if (e instanceof NotFound) return text({ outcome: "System Not Found", detail: e.message }); throw e; }
+    });
+
+  mcp.tool("stage_change",
+    "Stage one change in an open Change Set: store or delete an element of its System (payload { name, elementType, record, relationships? } — the same shape store_element takes; omit id for a new element and one is assigned), or store/delete a Requirement or Guardrail (payload { name, description } / { name }). Validity is decided on the merged state at commit, so staged elements may reference each other. Staging the same target again replaces its payload. expectedVersion, when given, must be the target's current version.",
+    {
+      changeSetId: z.string(),
+      targetKind: z.enum(["Element", "Requirement", "Guardrail"]),
+      operation: z.enum(["store", "delete"]),
+      id: z.string().optional(),
+      payload: z.record(z.any()).optional(),
+      expectedVersion: z.number().int().min(0).optional().describe(EXPECTED_VERSION),
+      changeNote: z.string().optional(),
+    },
+    async (a) => {
+      try { return text({ outcome: "Staged", staged: await cs.stageChange(a) }); }
+      catch (e) {
+        if (e instanceof ChangeSetNotOpen) return text({ outcome: "Change Set Not Open", detail: e.message });
+        if (e instanceof OutsideChangeSetSystem) return text({ outcome: "Outside Change Set System", detail: e.message });
+        if (e instanceof VersionConflict) return conflict(e);
+        throw e;
+      }
+    });
+
+  mcp.tool("diff_change_set",
+    "Show what a Change Set changes, before and after, across everything it touches: per element and definition, the typed delta with code implications (a draft against current state; a committed one against the versions it replaced, elements it healed included and marked cascaded), and every element in every System referencing a changed definition (impact). Read-only.",
+    { id: z.string() },
+    async (a) => {
+      try { return text({ outcome: "Diffed", ...(await cs.diffChangeSet(a.id)) }); }
+      catch (e) { return changeSetFailure(e); }
+    });
+
+  mcp.tool("commit_change_set",
+    "Apply a draft Change Set as one unit: every staged change is written in one transaction (definitions, then elements, then deletions), each version tagged with the Change Set. Refused as a whole — the draft left as it was — when a target moved since it was staged (Baseline Moved, naming each), or when the merged result contradicts the metamodel or introduces a contradiction into the System (Rejected).",
+    { id: z.string() },
+    async (a) => {
+      try { return text({ outcome: "Committed", changeSet: await cs.commitChangeSet(a.id, { committedBy: BY }) }); }
+      catch (e) {
+        if (e instanceof BaselineMoved) return text({ outcome: "Baseline Moved", moved: e.moved, detail: e.message });
+        if (e instanceof ElementRejected) return text({ outcome: "Rejected", violations: e.violations });
+        return changeSetFailure(e);
+      }
+    });
+
+  mcp.tool("abandon_change_set",
+    "Drop a draft Change Set and everything staged in it. The model is untouched; the Change Set stays on record as abandoned.",
+    { id: z.string() },
+    async (a) => {
+      try { return text({ outcome: "Abandoned", changeSet: await cs.abandonChangeSet(a.id) }); }
+      catch (e) { return changeSetFailure(e); }
+    });
+
+  mcp.tool("mark_change_set_implemented",
+    "Record that the code for a committed Change Set has landed, optionally at which code revision.",
+    { id: z.string(), revision: z.string().optional() },
+    async (a) => {
+      try { return text({ outcome: "Marked", changeSet: await cs.markChangeSetImplemented(a.id, a.revision) }); }
+      catch (e) { return changeSetFailure(e); }
+    });
+
+  mcp.tool("list_change_sets",
+    "List a System's Change Sets, newest first — title, ticket, status, who opened it — and, for drafts, the targets they stage (an advisory that someone is already changing them).",
+    { systemId: z.string(), status: z.enum(["draft", "committed", "implemented", "abandoned"]).optional() },
+    async (a) => text({ outcome: "Listed", items: await cs.listChangeSets(a.systemId, a.status) }));
 
   return mcp;
 }

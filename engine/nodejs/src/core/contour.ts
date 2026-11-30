@@ -59,6 +59,8 @@ export interface StoreElementRequest {
   // The version the caller read (Stale Writes Are Refused). 0 means "the element is new". Omitted:
   // no check, last writer wins.
   expectedVersion?: number | null;
+  // Set only by Commit Change Set: the Change Set the write (and every dependent it heals) belongs to.
+  changeSetId?: string | null;
 }
 
 // Options a delete or a definition write accepts — same provenance and stale-write check.
@@ -66,6 +68,7 @@ export interface WriteOptions {
   changeNote?: string | null;
   changedBy?: string | null;
   expectedVersion?: number | null;
+  changeSetId?: string | null;
 }
 
 // The System an element belongs to — its scope for name uniqueness and name resolution. A System
