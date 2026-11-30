@@ -276,3 +276,21 @@ test("previewing a Change Set that is no longer a draft shows it as committed", 
   assert.equal(p.changes[0].name, "Settle");
   await assert.rejects(cs.previewChangeSet(randomUUID()), (e: unknown) => e instanceof errors.NotFound);
 });
+
+test("a contradiction the System already had does not block an unrelated commit", { skip }, async () => {
+  const sys = await newSystem();
+  // Validation refuses to store a contradiction, so seed one directly — the shape of a model stored
+  // before a rule existed: an Event whose name is not past tense.
+  const legacy = randomUUID();
+  await svc.pool.query(
+    "INSERT INTO contour_element (id, name, version, system_id, element_type) VALUES ($1, 'Ship Order', 1, $2, 'Event')",
+    [legacy, sys.id]);
+  await svc.pool.query("INSERT INTO contour_record (id, element_id, body) VALUES ($1, $2, '{}'::jsonb)", [randomUUID(), legacy]);
+
+  const set = await cs.openChangeSet({ systemId: sys.id, title: "unrelated" });
+  await stageEl(set.id, { name: "Invoice", elementType: "Function", record: { description: "i", result: "Invoiced" } });
+  const p = await cs.previewChangeSet(set.id);
+  assert.equal(p.wouldCommit, true);
+  assert.deepEqual(p.contradictions, [], "only contradictions the Change Set introduces are reported");
+  assert.equal((await cs.commitChangeSet(set.id)).status, "committed");
+});
