@@ -87,13 +87,7 @@ System:
       requirements:
         - Runs Against Local Or Remote Database
       x-notes:
-        pendingChange:
-          summary: Change Set and version-flow Functions, Data Objects and Event (phases 1-4) (phase 1
-            implemented in 369a4b0); phase 2 implemented in 1305549; phase 3 implemented in 3c788db
-          recordedAt: 2026-11-27
-          status: pending
-          phase: 4
-        revision: 3c788db
+        revision: 912567d
   interfaces:
     - name: Contour MCP Server
       description: Model Context Protocol access for AI Agents, reading and storing Contour specifications
@@ -491,13 +485,6 @@ System:
       rationale:
         - AI Agent needs
         - Reaches The System As Tools
-      x-notes:
-        pendingChange:
-          summary: Version-flow tools and fields; Change Set tools in phases 3 and 4 (phase 1 implemented in
-            369a4b0); phase 2 implemented in 1305549; phase 3 implemented in 3c788db
-          recordedAt: 2026-11-27
-          status: pending
-          phase: 4
     - name: Meanings UI
       view: Business view
       serves: Modeler
@@ -727,12 +714,6 @@ System:
         chrome)."
       requirements:
         - Shareable View URL
-      x-notes:
-        pendingChange:
-          summary: Element history and Change Set review views; element history implemented in 1305549
-          recordedAt: 2026-11-27
-          status: pending
-          phase: 4
   functions:
     - name: Abandon Change Set
       description: Drops a draft Change Set and everything staged in it; the model is untouched and the
@@ -1244,12 +1225,6 @@ System:
         - Concurrent Writes Never Deadlock
       guardrails:
         - Read-only function
-      x-notes:
-        pendingChange:
-          summary: New Function
-          recordedAt: 2026-11-27
-          status: pending
-          phase: 4
     - name: Read Element
       steps:
         - calls: Retrieve Element
@@ -1447,12 +1422,6 @@ System:
         - Actionable By Developers
       guardrails:
         - Presents The Model It Never Invents
-      x-notes:
-        pendingChange:
-          summary: New Function
-          recordedAt: 2026-11-27
-          status: pending
-          phase: 4
     - name: Save Element
       description: Writes one element the Modeler has edited back to the core — its name, description and
         kind-specific body (a Function's steps and outcomes, a Data Object's or Event's schema, the
@@ -1948,13 +1917,6 @@ Actor:
       - Diff Definition
     requirements:
       - Reaches The System As Tools
-    x-notes:
-      pendingChange:
-        summary: Uses the version-flow and Change Set Functions (phase 1 implemented in 369a4b0); phase 2
-          implemented in 1305549; phase 3 implemented in 3c788db
-        recordedAt: 2026-11-27
-        status: pending
-        phase: 4
   - name: Modeler
     description: A person who works with Contour specifications — an architect, developer or analyst —
       browsing, reading and editing them in a web browser. Reaches the model through the built-in
@@ -1974,12 +1936,6 @@ Actor:
       - Works In A Browser
       - Readable By Business Users
       - Actionable By Developers
-    x-notes:
-      pendingChange:
-        summary: Uses element history and Change Set review; element history implemented in 1305549
-        recordedAt: 2026-11-27
-        status: pending
-        phase: 4
 Requirement:
   - name: Actionable By Developers
     description: A developer can see a described change expressed against the model and get the
