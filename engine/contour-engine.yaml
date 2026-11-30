@@ -88,10 +88,12 @@ System:
         - Runs Against Local Or Remote Database
       x-notes:
         pendingChange:
-          summary: Change Set and version-flow Functions, Data Objects and Event (phases 1-4)
+          summary: Change Set and version-flow Functions, Data Objects and Event (phases 1-4) (phase 1
+            implemented in 369a4b0)
           recordedAt: 2026-11-27
           status: pending
-          phase: 1
+          phase: 2
+        revision: 369a4b0
   interfaces:
     - name: Contour MCP Server
       description: Model Context Protocol access for AI Agents, reading and storing Contour specifications
@@ -491,10 +493,11 @@ System:
         - Reaches The System As Tools
       x-notes:
         pendingChange:
-          summary: Version-flow tools and fields; Change Set tools in phases 3 and 4
+          summary: Version-flow tools and fields; Change Set tools in phases 3 and 4 (phase 1 implemented in
+            369a4b0)
           recordedAt: 2026-11-27
           status: pending
-          phase: 1
+          phase: 2
     - name: Meanings UI
       view: Business view
       serves: Modeler
@@ -904,12 +907,6 @@ System:
         another, nothing is removed.
       guardrails:
         - History Is Append Only
-      x-notes:
-        pendingChange:
-          summary: Tombstone version on delete; history no longer removed with the element; expectedVersion
-          recordedAt: 2026-11-27
-          status: pending
-          phase: 1
     - name: Delete Guardrail
       description: Removes one Guardrail definition and announces the removal.
       steps:
@@ -934,12 +931,6 @@ System:
         marked deleted is appended to Contour Definition Version before the Guardrail is removed, so
         its history outlives it. When the caller names the version it read and the Guardrail is at
         another, nothing is removed. The write runs under the engine-wide write lock.
-      x-notes:
-        pendingChange:
-          summary: Tombstone on delete, expectedVersion, write lock
-          recordedAt: 2026-11-27
-          status: pending
-          phase: 1
     - name: Delete Requirement
       description: Removes one Requirement definition and announces the removal.
       steps:
@@ -965,12 +956,6 @@ System:
         removed, so its history outlives it. When the caller names the version it read and the
         Requirement is at another, nothing is removed. The write runs under the engine-wide write
         lock.
-      x-notes:
-        pendingChange:
-          summary: Tombstone on delete, expectedVersion, write lock
-          recordedAt: 2026-11-27
-          status: pending
-          phase: 1
     - name: Diff Change Set
       description: "Shows what a Change Set changes, before and after, across everything it touches: for
         each element and definition, the typed delta with its code implications, and for each
@@ -1546,12 +1531,6 @@ System:
         - Stale Writes Are Refused
       guardrails:
         - Writes Go Through Contour
-      x-notes:
-        pendingChange:
-          summary: Console sends the version the element was opened at; refuses stale saves
-          recordedAt: 2026-11-27
-          status: pending
-          phase: 1
     - name: Search Guardrails
       description: Finds Guardrail definitions by free text over their name and description.
       steps:
@@ -1672,13 +1651,6 @@ System:
         - Validation Precedes Persistence
         - Gaps Never Block A Write
         - History Is Append Only
-      x-notes:
-        pendingChange:
-          summary: expectedVersion, own-version provenance, complete version rows, healed dependents tagged
-            with Change Set
-          recordedAt: 2026-11-27
-          status: pending
-          phase: 1
     - name: Store Guardrail
       description: Accepts one Guardrail definition — id, name and description — validates it, persists
         it, and announces the change.
@@ -1706,12 +1678,6 @@ System:
         - Concurrent Writes Never Deadlock
       guardrails:
         - History Is Append Only
-      x-notes:
-        pendingChange:
-          summary: expectedVersion, own-version provenance and change note, write lock
-          recordedAt: 2026-11-27
-          status: pending
-          phase: 1
     - name: Store Requirement
       description: Accepts one Requirement definition — id, name and description — validates it, persists
         it, and announces the change.
@@ -1739,12 +1705,6 @@ System:
         - Concurrent Writes Never Deadlock
       guardrails:
         - History Is Append Only
-      x-notes:
-        pendingChange:
-          summary: expectedVersion, own-version provenance and change note, write lock
-          recordedAt: 2026-11-27
-          status: pending
-          phase: 1
     - name: Validate Element
       description: Checks one submitted element and its outgoing relationships against the Contour
         metamodel and against already-persisted state.
@@ -1841,18 +1801,12 @@ System:
         description: string
         definitionId: uuid
         authoredAt: date-time
-        name: string
+        name: string?
         changedBy: enum(Contour Console, Contour MCP Server)?
         changeSetId: uuid?
         deleted: boolean
       guardrails:
         - Proper field indexes
-      x-notes:
-        pendingChange:
-          summary: Every version stored with name, author and Change Set; tombstone on delete
-          recordedAt: 2026-11-27
-          status: pending
-          phase: 1
     - name: Contour Element
       description: "One stored Contour element — a System, Component, Interface, Function, Event, Data
         Object or Actor — persisted and retrieved individually rather than as part of a whole-System
@@ -1883,21 +1837,14 @@ System:
         elementId: uuid
         changeNote: string?
         authoredAt: date-time
-        name: string
-        elementType: Contour Element.elementType
+        name: string?
+        elementType: Contour Element.elementType?
         systemId: uuid?
-        relationships: Contour Relationship { verb, toElementId }[]
+        relationships: Contour Relationship { verb, toElementId }[]?
         changeSetId: uuid?
         deleted: boolean
       guardrails:
         - Proper field indexes
-      x-notes:
-        pendingChange:
-          summary: Every version stored with its own provenance, name, type, System and relationships;
-            tombstone on delete
-          recordedAt: 2026-11-27
-          status: pending
-          phase: 1
     - name: Contour Guardrail
       description: One stored Guardrail definition (Section 3.6), referenced by name from the elements it
         bounds.
@@ -2069,10 +2016,10 @@ Actor:
       - Reaches The System As Tools
     x-notes:
       pendingChange:
-        summary: Uses the version-flow and Change Set Functions
+        summary: Uses the version-flow and Change Set Functions (phase 1 implemented in 369a4b0)
         recordedAt: 2026-11-27
         status: pending
-        phase: 1
+        phase: 2
   - name: Modeler
     description: A person who works with Contour specifications — an architect, developer or analyst —
       browsing, reading and editing them in a web browser. Reaches the model through the built-in
