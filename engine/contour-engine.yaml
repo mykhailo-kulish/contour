@@ -657,8 +657,16 @@ System:
           selected one are not highlighted. A single click (press and release without dragging) is
           what selects a node or, on empty canvas, clears the selection; clicking the selected node
           again also clears it. Zoom, pan, full screen and highlight are presentation over the graph
-          the engine already returned — they re-derive no structure and make no further engine
-          call."
+          the engine already returned — they re-derive no structure and make no further engine call.
+          For a stored element (not a Requirement/Guardrail definition) a third tab beside Form and
+          Diagram, History, is View Element History: it lists the element's versions newest first —
+          version number, when, who wrote it and its change note, with a removed element's final
+          version marked as the removal — and compares two of them, by default the latest with the
+          one before, the Modeler picking any other pair. Each change is shown by what it touched (a
+          record field, a renamed name, a moved System, an added or removed relationship, a single
+          step), whether it was added, removed or changed, its value and what it means for the code.
+          The tab is shareable like the others (?v=history) and read-only: it makes no write and
+          offers no restore."
         designSystem:
           font: Roboto (400/500/700), system-ui fallback; monospace (ui-monospace, Menlo, Consolas) for the
             schema notation preview

@@ -11,7 +11,7 @@ import {
 import { reconcileReferences, findDependents } from "./references.js";
 import { recordSearchText } from "./searchText.js";
 import { validateElement } from "./validation.js";
-import { diffBodies, type Change } from "./diff.js";
+import { diffBodies, diffElementMeta, type Change } from "./diff.js";
 
 export interface ElementRow {
   id: string;
@@ -263,11 +263,12 @@ const RELATIONSHIP_SELECT = `
   JOIN contour_element f ON f.id = r.from_element_id
   JOIN contour_element t ON t.id = r.to_element_id`;
 
-export async function retrieveElement(elementId: string): Promise<{
+export async function retrieveElement(elementId: string, version?: number | null): Promise<{
   element: ElementRow;
   record: RecordRow | null;
   relationships: RelationshipRow[];
 }> {
+  if (version != null) return retrieveElementAt(elementId, version);
   const el = (await query<ElementRow>("SELECT * FROM contour_element WHERE id::text = $1", [elementId])).rows[0];
   if (!el) throw new NotFound(`No element has id ${elementId}`);
   const record = (await query<RecordRow>("SELECT * FROM contour_record WHERE element_id = $1", [el.id])).rows[0] ?? null;
@@ -276,6 +277,96 @@ export async function retrieveElement(elementId: string): Promise<{
     [el.id],
   )).rows;
   return { element: el, record, relationships };
+}
+
+// One recorded version of an element (Contour Element Version row).
+interface VersionRow {
+  element_id: string;
+  version: number;
+  body: Record<string, unknown>;
+  name: string | null;
+  element_type: string | null;
+  system_id: string | null;
+  relationships: { verb: string; toElementId: string }[] | null;
+  deleted: boolean;
+  change_note: string | null;
+  changed_by: string | null;
+  authored_at: Date | null;
+  created_at: Date;
+}
+
+// Summary (name, type, System) of a set of element ids — the live element when it exists, otherwise
+// the latest version that recorded it — so a past version's relationships and a removed element can
+// still be named. One query for the live ones, one for the rest.
+async function summarize(ids: string[]): Promise<Map<string, { name: string; elementType: string; systemId: string | null }>> {
+  const out = new Map<string, { name: string; elementType: string; systemId: string | null }>();
+  const uniq = [...new Set(ids)];
+  if (!uniq.length) return out;
+  for (const e of (await query<ElementRow>(
+    "SELECT id, name, element_type, system_id FROM contour_element WHERE id = ANY($1::uuid[])", [uniq])).rows) {
+    out.set(e.id, { name: e.name, elementType: e.element_type, systemId: e.system_id });
+  }
+  const rest = uniq.filter((i) => !out.has(i));
+  if (rest.length) {
+    for (const v of (await query<{ element_id: string; name: string; element_type: string; system_id: string | null }>(
+      `SELECT DISTINCT ON (element_id) element_id, name, element_type, system_id
+       FROM contour_element_version WHERE element_id = ANY($1::uuid[]) AND name IS NOT NULL
+       ORDER BY element_id, version DESC`, [rest])).rows) {
+      out.set(v.element_id, { name: v.name, elementType: v.element_type, systemId: v.system_id });
+    }
+  }
+  return out;
+}
+
+// The recorded versions of an element (any id it ever had), or NotFound when it never existed.
+async function versionsOf(elementId: string): Promise<{ live: ElementRow | null; latest: number }> {
+  const live = (await query<ElementRow>("SELECT * FROM contour_element WHERE id::text = $1", [elementId])).rows[0] ?? null;
+  const max = (await query<{ v: number | null }>(
+    "SELECT MAX(version)::int AS v FROM contour_element_version WHERE element_id::text = $1", [elementId])).rows[0].v;
+  if (!live && max == null) throw new NotFound(`No element has id ${elementId}`);
+  return { live, latest: max ?? live!.version };
+}
+
+async function versionRow(elementId: string, version: number): Promise<VersionRow> {
+  const row = (await query<VersionRow>(
+    "SELECT * FROM contour_element_version WHERE element_id::text = $1 AND version = $2", [elementId, version])).rows[0];
+  if (!row) throw new NoSuchRevision(`Element ${elementId} has no version ${version}`);
+  return row;
+}
+
+// Retrieve Element at a version: the element as it was, from Contour Element Version — its body,
+// and its outgoing relationships when that version recorded them. A version written before
+// versions were complete has no name/type/System of its own; the element's current (or last
+// known) ones stand in, since an element's id never changes type.
+async function retrieveElementAt(elementId: string, version: number): Promise<{
+  element: ElementRow; record: RecordRow | null; relationships: RelationshipRow[];
+}> {
+  const { live } = await versionsOf(elementId);
+  const row = await versionRow(elementId, version);
+  const rels = row.relationships ?? [];
+  const names = await summarize([row.element_id, ...rels.map((r) => r.toElementId)]);
+  const self = names.get(row.element_id);
+  const element: ElementRow = {
+    id: row.element_id,
+    name: row.name ?? self?.name ?? "",
+    version: row.version,
+    system_id: row.name != null ? row.system_id : (self?.systemId ?? null),
+    element_type: row.element_type ?? self?.elementType ?? "",
+    created_at: live?.created_at ?? row.created_at,
+    updated_at: row.authored_at ?? row.created_at,
+  };
+  return {
+    element,
+    record: { id: "", element_id: row.element_id, body: row.body },
+    relationships: rels.map((r) => {
+      const t = names.get(r.toElementId);
+      return {
+        id: "", from_element_id: row.element_id, to_element_id: r.toElementId, verb: r.verb,
+        from_name: element.name, from_type: element.element_type, from_system_id: element.system_id,
+        to_name: t?.name ?? "", to_type: t?.elementType ?? "", to_system_id: t?.systemId ?? null,
+      };
+    }),
+  };
 }
 
 // Retrieve Elements: the batch form of Retrieve Element — the full records
@@ -394,6 +485,7 @@ export async function retrieveSystemScope(systemId: string): Promise<{
 // provenance of the write that created it (Every Version Carries Its Own Provenance). Read-only.
 export interface ElementVersionRow {
   version: number;
+  name: string | null;
   current: boolean;
   deleted: boolean;
   changeNote: string | null;
@@ -406,16 +498,16 @@ export interface ElementVersionRow {
 export async function listElementVersions(elementId: string): Promise<ElementVersionRow[]> {
   const el = (await query<ElementRow>("SELECT * FROM contour_element WHERE id::text = $1", [elementId])).rows[0];
   const rows = (await query<{
-    version: number; deleted: boolean; change_note: string | null; changed_by: string | null;
+    version: number; name: string | null; deleted: boolean; change_note: string | null; changed_by: string | null;
     change_set_id: string | null; authored_at: Date | null;
   }>(
-    `SELECT version, deleted, change_note, changed_by, change_set_id, authored_at
+    `SELECT version, name, deleted, change_note, changed_by, change_set_id, authored_at
      FROM contour_element_version WHERE element_id::text = $1 ORDER BY version DESC`,
     [elementId],
   )).rows;
   if (!el && rows.length === 0) throw new NotFound(`No element has id ${elementId}`);
   return rows.map((s) => ({
-    version: s.version, current: !!el && s.version === el.version, deleted: s.deleted,
+    version: s.version, name: s.name, current: !!el && s.version === el.version, deleted: s.deleted,
     changeNote: s.change_note, changedBy: s.changed_by, changeSetId: s.change_set_id, createdAt: s.authored_at,
   }));
 }
@@ -463,37 +555,37 @@ export interface DiffElementResult {
 }
 
 export async function diffElement(
-  elementId: string, fromVersion: number, toVersion: number,
+  elementId: string, fromVersion?: number | null, toVersion?: number | null,
 ): Promise<DiffElementResult> {
-  const el = (await query<ElementRow>("SELECT * FROM contour_element WHERE id::text = $1", [elementId])).rows[0];
-  if (!el) throw new NotFound(`No element has id ${elementId}`);
+  // Both sides come from Contour Element Version, where every version — the current one and a
+  // removed element's final one included — is kept. Omitted: to = the latest, from = the one before.
+  const { live, latest } = await versionsOf(elementId);
+  const to = toVersion ?? latest;
+  const from = fromVersion ?? to - 1;
+  const [a, b] = [await versionRow(elementId, from), await versionRow(elementId, to)];
+  const rels = (r: VersionRow) => r.relationships ?? [];
+  const names = await summarize([a.element_id, ...rels(a).map((r) => r.toElementId), ...rels(b).map((r) => r.toElementId)]);
+  const self = names.get(a.element_id);
+  const elementType = b.element_type ?? a.element_type ?? self?.elementType ?? "";
 
-  // The live record is the current version; any earlier version is a history snapshot.
-  const live = (await query<{ body: Record<string, unknown> }>(
-    "SELECT body FROM contour_record WHERE element_id = $1", [el.id],
-  )).rows[0];
-
-  const bodyAt = async (v: number): Promise<Record<string, unknown>> => {
-    if (v === el.version) {
-      if (!live) throw new NoSuchRevision(`Element ${elementId} has no stored record`);
-      return live.body;
-    }
-    const snap = (await query<{ body: Record<string, unknown> }>(
-      "SELECT body FROM contour_element_version WHERE element_id = $1 AND version = $2", [el.id, v],
-    )).rows[0];
-    if (!snap) throw new NoSuchRevision(`Element ${elementId} has no version ${v}`);
-    return snap.body;
-  };
-
-  const fromBody = await bodyAt(fromVersion);
-  const toBody = await bodyAt(toVersion);
+  const changes = diffBodies(elementType, a.body, b.body);
+  changes.push(...diffElementMeta(
+    { name: a.name, elementType: a.element_type, systemId: a.system_id, relationships: a.relationships, deleted: a.deleted },
+    { name: b.name, elementType: b.element_type, systemId: b.system_id, relationships: b.relationships, deleted: b.deleted },
+    (id) => names.get(id)?.name ?? id,
+  ));
   return {
-    element: { id: el.id, name: el.name, elementType: el.element_type, systemId: el.system_id },
-    from: fromVersion,
-    to: toVersion,
-    fromBody,
-    toBody,
-    changes: diffBodies(el.element_type, fromBody, toBody),
+    element: {
+      id: a.element_id,
+      name: live?.name ?? b.name ?? a.name ?? self?.name ?? "",
+      elementType,
+      systemId: live ? live.system_id : (b.name != null ? b.system_id : self?.systemId ?? null),
+    },
+    from,
+    to,
+    fromBody: a.body,
+    toBody: b.body,
+    changes,
   };
 }
 
@@ -620,6 +712,116 @@ async function definitionReferences(
 }
 export const requirementReferences = (name: string) => definitionReferences("requirements", name);
 export const guardrailReferences = (name: string) => definitionReferences("guardrails", name);
+
+// ---------------------------------------------------------------------------
+// Definition history (List Definition Versions, Diff Definition)
+// ---------------------------------------------------------------------------
+type DefKind = "Requirement" | "Guardrail";
+const DEF_TABLE: Record<DefKind, { table: string; field: "requirements" | "guardrails" }> = {
+  Requirement: { table: "contour_requirement", field: "requirements" },
+  Guardrail: { table: "contour_guardrail", field: "guardrails" },
+};
+function defKind(kind: string): DefKind {
+  if (kind === "Requirement" || kind === "Guardrail") return kind;
+  throw new NotFound(`No definition kind '${kind}'`);
+}
+
+// The definition id a name refers to: the live definition, or — when it was removed or renamed
+// away — the one whose most recent version carried the name.
+async function definitionIdByName(kind: DefKind, name: string): Promise<string> {
+  const live = (await query<{ id: string }>(`SELECT id FROM ${DEF_TABLE[kind].table} WHERE name = $1`, [name])).rows[0];
+  if (live) return live.id;
+  const past = (await query<{ definition_id: string }>(
+    `SELECT definition_id FROM contour_definition_version WHERE kind = $1 AND name = $2
+     ORDER BY authored_at DESC NULLS LAST, version DESC LIMIT 1`, [kind, name])).rows[0];
+  if (!past) throw new NotFound(`No ${kind} named '${name}', and none ever was`);
+  return past.definition_id;
+}
+
+export interface DefinitionVersionRow {
+  version: number;
+  name: string | null;
+  description: string;
+  current: boolean;
+  deleted: boolean;
+  changeNote: string | null;
+  changedBy: string | null;
+  changeSetId: string | null;
+  createdAt: Date | null;
+}
+
+export async function listDefinitionVersions(kind: string, name: string): Promise<DefinitionVersionRow[]> {
+  const k = defKind(kind);
+  const id = await definitionIdByName(k, name);
+  const live = (await query<DefinitionRow>(`SELECT * FROM ${DEF_TABLE[k].table} WHERE id = $1`, [id])).rows[0];
+  const rows = (await query<{
+    version: number; name: string | null; description: string; deleted: boolean; change_note: string | null;
+    changed_by: string | null; change_set_id: string | null; authored_at: Date | null;
+  }>(
+    `SELECT version, name, description, deleted, change_note, changed_by, change_set_id, authored_at
+     FROM contour_definition_version WHERE definition_id = $1 ORDER BY version DESC`, [id])).rows;
+  if (!rows.length) throw new NotFound(`No ${k} named '${name}' has recorded versions`);
+  return rows.map((r) => ({
+    version: r.version, name: r.name, description: r.description, current: !!live && live.version === r.version,
+    deleted: r.deleted, changeNote: r.change_note, changedBy: r.changed_by, changeSetId: r.change_set_id,
+    createdAt: r.authored_at,
+  }));
+}
+
+export interface ImpactEntry { id: string; name: string; elementType: string; systemId: string | null; systemName: string }
+
+// Every element in every System whose record names one of these definitions (Definition Change
+// Shows Its Impact). Their records did not change, but what they answer to did. Read-only.
+async function definitionImpact(field: "requirements" | "guardrails", names: string[]): Promise<ImpactEntry[]> {
+  const rows = (await query<{ id: string; name: string; element_type: string; system_id: string | null; system_name: string }>(
+    `SELECT DISTINCT e.id, e.name, e.element_type, e.system_id, s.name AS system_name
+     FROM contour_record r
+     JOIN contour_element e ON e.id = r.element_id
+     JOIN contour_element s ON s.id = COALESCE(e.system_id, e.id)
+     WHERE jsonb_typeof(r.body -> $1) = 'array' AND (r.body -> $1) ?| $2::text[]
+     ORDER BY s.name, e.element_type, e.name`,
+    [field, names],
+  )).rows;
+  return rows.map((e) => ({ id: e.id, name: e.name, elementType: e.element_type, systemId: e.system_id, systemName: e.system_name }));
+}
+
+export interface DiffDefinitionResult {
+  kind: DefKind;
+  id: string;
+  from: number;
+  to: number;
+  fromName: string | null;
+  toName: string | null;
+  fromDescription: string;
+  toDescription: string;
+  impact: ImpactEntry[];
+}
+
+export async function diffDefinition(
+  kind: string, name: string, fromVersion?: number | null, toVersion?: number | null,
+): Promise<DiffDefinitionResult> {
+  const k = defKind(kind);
+  const id = await definitionIdByName(k, name);
+  const latest = (await query<{ v: number | null }>(
+    "SELECT MAX(version)::int AS v FROM contour_definition_version WHERE definition_id = $1", [id])).rows[0].v;
+  if (latest == null) throw new NotFound(`No ${k} named '${name}' has recorded versions`);
+  const to = toVersion ?? latest;
+  const from = fromVersion ?? to - 1;
+  const at = async (v: number) => {
+    const r = (await query<{ name: string | null; description: string }>(
+      "SELECT name, description FROM contour_definition_version WHERE definition_id = $1 AND version = $2", [id, v])).rows[0];
+    if (!r) throw new NoSuchRevision(`${k} '${name}' has no version ${v}`);
+    return r;
+  };
+  const [a, b] = [await at(from), await at(to)];
+  // Elements reference a definition by name: whoever names either side's name is affected.
+  const names = [...new Set([a.name, b.name, name].filter((n): n is string => !!n))];
+  return {
+    kind: k, id, from, to, fromName: a.name, toName: b.name,
+    fromDescription: a.description, toDescription: b.description,
+    impact: await definitionImpact(DEF_TABLE[k].field, names),
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Search Functions

@@ -8,7 +8,7 @@
 //   /s/<systemId>/e/<elementId>            → an element of that System selected
 //   /d/req/<defId>  |  /d/gr/<defId>       → a Requirement/Guardrail definition
 //   ?g=component                           → the System's Functions grouped By Component (default: actor, omitted)
-//   ?v=diagram                             → the center pane shows the Diagram (default: form, omitted)
+//   ?v=diagram | ?v=history                → the center pane shows the Diagram or the History (default: form, omitted)
 //
 // Elements are referenced by id so a link survives renames. Grouping and pane
 // are only meaningful for an element view, so they are dropped otherwise.
@@ -18,7 +18,7 @@ export function buildUrl(view) {
   if (!view) return "/";
   const q = [];
   if (view.grouping === "component") q.push("g=component");
-  if (view.pane === "diagram") q.push("v=diagram");
+  if (view.pane === "diagram" || view.pane === "history") q.push(`v=${view.pane}`);
   const qs = q.length ? "?" + q.join("&") : "";
   if (view.defKind && view.defId) {
     return `/d/${view.defKind}/${encodeURIComponent(view.defId)}${qs}`;
@@ -39,7 +39,7 @@ export function parseUrl(loc = window.location) {
   const parts = (loc.pathname || "/").split("/").filter(Boolean);
   const params = new URLSearchParams(loc.search || "");
   const grouping = params.get("g") === "component" ? "component" : "actor";
-  const pane = params.get("v") === "diagram" ? "diagram" : "form";
+  const pane = ["diagram", "history"].includes(params.get("v")) ? params.get("v") : "form";
 
   if (parts[0] === "d" && (parts[1] === "req" || parts[1] === "gr") && parts[2]) {
     return { defKind: parts[1], defId: decodeURIComponent(parts[2]), grouping, pane };

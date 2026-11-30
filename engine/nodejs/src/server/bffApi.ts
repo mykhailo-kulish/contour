@@ -17,7 +17,7 @@ import * as svc from "../core/service.js";
 import { checkModel } from "../core/checkModel.js";
 import { exportGraph } from "../core/render.js";
 import {
-  ElementRejected, InvalidDefinition, NameTaken, NotFound, VersionConflict,
+  ElementRejected, InvalidDefinition, NameTaken, NoSuchRevision, NotFound, VersionConflict,
 } from "../core/errors.js";
 import type { ElementRow, DefinitionRow, RelationshipRow, RecordRow } from "../core/service.js";
 
@@ -36,6 +36,7 @@ const recordDto = (record: RecordRow | null) =>
 // Translate a core failure into the HTTP shape the Console UI expects.
 function fail(reply: FastifyReply, e: unknown) {
   if (e instanceof NotFound) return reply.code(404).send({ outcome: "Not Found" });
+  if (e instanceof NoSuchRevision) return reply.code(404).send({ outcome: "No Such Revision" });
   if (e instanceof ElementRejected) return reply.code(422).send({ outcome: "Rejected", violations: e.violations });
   if (e instanceof InvalidDefinition) return reply.code(422).send({ outcome: "Rejected", violations: [e.message] });
   if (e instanceof NameTaken) return reply.code(422).send({ outcome: "Rejected", violations: [e.message] });
@@ -177,6 +178,26 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
     try {
       const stored = await svc.storeElement(saveRequest(req.body));
       return { outcome: "Saved", element: el(stored) };
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
+
+  // --- View Element History -> List Element Versions / Diff Element ---
+  // Read-only: the versions of one element, and the typed delta between two of them.
+  app.get("/bff/elements/:id/versions", async (req, reply) => {
+    try {
+      const items = await svc.listElementVersions((req.params as { id: string }).id);
+      return { items };
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
+  app.get("/bff/elements/:id/diff", async (req, reply) => {
+    try {
+      const q = req.query as Record<string, string>;
+      const num = (v?: string) => (v && /^\d+$/.test(v) ? Number(v) : undefined);
+      return await svc.diffElement((req.params as { id: string }).id, num(q.from), num(q.to));
     } catch (e) {
       return fail(reply, e);
     }

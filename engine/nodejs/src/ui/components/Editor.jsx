@@ -11,6 +11,7 @@ import { InterfaceEditor } from "./InterfaceEditor.jsx";
 import { SchemaEditor } from "./SchemaEditor.jsx";
 import { ReqGuardPanel } from "./ReqGuardPanel.jsx";
 import { DiagramView } from "./DiagramView.jsx";
+import { HistoryView } from "./HistoryView.jsx";
 import { AddButton } from "./primitives.jsx";
 import { writeSteps, writeAlternatives, writeSchema, writeBinding, writeExposes, fmtType } from "../model.js";
 
@@ -153,7 +154,7 @@ export function Editor({
 
       {hasDiagram && (
         <div style={{ display: "flex", gap: 2, alignSelf: "flex-start", background: C.panel, border: `1px solid ${C.line}`, borderRadius: 4, padding: 2 }}>
-          {[["form", "Form"], ["diagram", "Diagram"]].map(([v, label]) => (
+          {[["form", "Form"], ["diagram", "Diagram"], ["history", "History"]].map(([v, label]) => (
             <button
               key={v}
               type="button"
@@ -172,6 +173,8 @@ export function Editor({
       )}
 
       {view === "diagram" && hasDiagram && <DiagramView element={buf} />}
+
+      {view === "history" && hasDiagram && <HistoryView elementId={buf.id} version={buf.version} />}
 
       {view === "form" && (
       <>

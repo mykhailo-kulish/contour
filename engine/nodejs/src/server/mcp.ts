@@ -21,6 +21,10 @@ const rel = (r: RelationshipRow) => ({
 });
 const def = (d: DefinitionRow) => ({ id: d.id, name: d.name, description: d.description, version: d.version });
 const text = (obj: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(obj, null, 2) }] });
+const versionDto = (v: svc.ElementVersionRow | svc.DefinitionVersionRow) => ({
+  version: v.version, name: v.name, current: v.current, deleted: v.deleted, changeNote: v.changeNote,
+  changedBy: v.changedBy, authoredAt: v.createdAt, changeSetId: v.changeSetId,
+});
 
 // Provenance and the stale-write check every write tool shares.
 const BY = "Contour MCP Server";
@@ -73,11 +77,12 @@ export function buildMcpServer(): McpServer {
       }
     });
 
-  mcp.tool("retrieve_element", "Return one stored element by id — its record plus immediate relationships.",
-    { id: z.string() },
+  mcp.tool("retrieve_element",
+    "Return one stored element by id — its record plus immediate relationships. With version, the element as it was at that version (its body and the outgoing relationships that version recorded), a removed element's included.",
+    { id: z.string(), version: z.number().int().min(1).optional() },
     async (a) => {
       try {
-        const { element, record, relationships } = await svc.retrieveElement(a.id);
+        const { element, record, relationships } = await svc.retrieveElement(a.id, a.version);
         return text({
           outcome: "Found", element: el(element),
           record: record ? { id: record.id, elementId: record.element_id, body: record.body } : null,
@@ -85,6 +90,40 @@ export function buildMcpServer(): McpServer {
         });
       } catch (e) {
         if (e instanceof NotFound) return text({ outcome: "Not Found", detail: String(e.message) });
+        if (e instanceof NoSuchRevision) return text({ outcome: "No Such Revision", detail: e.message });
+        throw e;
+      }
+    });
+
+  mcp.tool("list_element_versions",
+    "List every version of one element, newest first — version, name, change note, who wrote it, when, its Change Set and whether it is the removal. A removed element's history is still listed. Pick two versions to compare with diff_element.",
+    { id: z.string() },
+    async (a) => {
+      try { return text({ outcome: "Listed", items: (await svc.listElementVersions(a.id)).map(versionDto) }); }
+      catch (e) { if (e instanceof NotFound) return text({ outcome: "Not Found", detail: e.message }); throw e; }
+    });
+
+  mcp.tool("list_definition_versions",
+    "List every version of one Requirement or Guardrail by name, newest first — its name and description then, change note, who wrote it, when and whether it is the removal.",
+    { kind: z.enum(["Requirement", "Guardrail"]), name: z.string() },
+    async (a) => {
+      try {
+        const items = (await svc.listDefinitionVersions(a.kind, a.name)).map((v) => ({ ...versionDto(v), description: v.description }));
+        return text({ outcome: "Listed", items });
+      } catch (e) { if (e instanceof NotFound) return text({ outcome: "Not Found", detail: e.message }); throw e; }
+    });
+
+  mcp.tool("diff_definition",
+    "Compare two versions of one Requirement or Guardrail: old and new name and text, plus every element in every System that references it (impact) — their records did not change, but what they must satisfy did. Omitted toVersion = latest, omitted fromVersion = the one before.",
+    {
+      kind: z.enum(["Requirement", "Guardrail"]), name: z.string(),
+      fromVersion: z.number().int().min(1).optional(), toVersion: z.number().int().min(1).optional(),
+    },
+    async (a) => {
+      try { return text({ outcome: "Diffed", ...(await svc.diffDefinition(a.kind, a.name, a.fromVersion, a.toVersion)) }); }
+      catch (e) {
+        if (e instanceof NotFound) return text({ outcome: "Not Found", detail: e.message });
+        if (e instanceof NoSuchRevision) return text({ outcome: "No Such Revision", detail: e.message });
         throw e;
       }
     });
@@ -121,8 +160,8 @@ export function buildMcpServer(): McpServer {
     });
 
   mcp.tool("diff_element",
-    "Compare two stored revisions of one element (a System included) and return a typed, field-keyed delta — what changed in the record keyed by its own fields and relationship verbs, each change carrying a code implication — plus the from/to bodies. Read-only; use the version integers from an element's history.",
-    { id: z.string(), fromVersion: z.number(), toVersion: z.number() },
+    "Compare two stored versions of one element (a System included, a removed element too) and return a typed, field-keyed delta — what changed in the record keyed by its own fields and relationship verbs, steps compared step by step, plus changes to the element's name, type, System, outgoing relationships and removal — each change carrying a code implication, with the from/to bodies. Omitted toVersion = latest, omitted fromVersion = the one before. Read-only.",
+    { id: z.string(), fromVersion: z.number().int().min(1).optional(), toVersion: z.number().int().min(1).optional() },
     async (a) => {
       try {
         const d = await svc.diffElement(a.id, a.fromVersion, a.toVersion);

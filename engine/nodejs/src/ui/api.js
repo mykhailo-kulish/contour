@@ -66,6 +66,15 @@ export const api = {
   // Read Element (Diagram View) — the neutral node/edge graph for one element,
   // rendered client-side with Mermaid. Unwraps the BFF's { graph } envelope.
   graph: (id) => call("GET", `/graph/${encodeURIComponent(id)}`).then((r) => (r && r.graph) || null),
+  // View Element History — an element's versions (newest first), and the typed
+  // delta between two of them (omitted: latest vs the one before).
+  versions: (id) => call("GET", `/elements/${encodeURIComponent(id)}/versions`).then((r) => (r && r.items) || []),
+  diff: (id, from, to) => {
+    const q = new URLSearchParams();
+    if (from != null) q.append("from", from);
+    if (to != null) q.append("to", to);
+    return call("GET", `/elements/${encodeURIComponent(id)}/diff?${q.toString()}`);
+  },
   // Search Requirements / Guardrails — the definitions available to attach.
   requirements: (query) => call("GET", `/requirements?query=${encodeURIComponent(query || "")}`),
   guardrails: (query) => call("GET", `/guardrails?query=${encodeURIComponent(query || "")}`),
