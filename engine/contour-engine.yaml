@@ -445,8 +445,8 @@ System:
           responses:
             Listed:
               body:
-                items: Contour Element Version { version, name, changeNote, changedBy, authoredAt, changeSetId,
-                  deleted }[1..]
+                items: "Contour Element Version { version, name, changeNote, changedBy, authoredAt, changeSetId,
+                  deleted }[1..] — each with changeSetTitle: Contour Change Set.title?"
               code: result
             Not Found: error
         List Definition Versions:
@@ -652,15 +652,18 @@ System:
           one before, the Modeler picking any other pair. Each change is shown by what it touched (a
           record field, a renamed name, a moved System, an added or removed relationship, a single
           step), whether it was added, removed or changed, its value and what it means for the code.
-          The tab is shareable like the others (?v=history) and read-only: it makes no write and
-          offers no restore. On a System, a further tab, Changes, is Review Change Set: it lists the
-          System's Change Sets newest first — title, ticket, status, who opened it and, for a draft,
-          what it stages — and opening one shows it before and after: each touched element and
-          definition with what changed, its value and what it means for the code, any element healed
-          by a commit marked as cascaded, the elements in every System that reference a changed
-          definition, and for a draft whether it would commit — the contradictions it would
-          introduce and the gaps it would open. Shareable as ?v=changes. Read-only: the Console
-          neither stages, commits nor abandons; those go through the Contour MCP Server."
+          A version written by a committed Change Set is labelled with it — 'via Change Set' and the
+          Change Set's title — and the label links to the System's Changes tab with that Change Set
+          open (shareable as ?v=changes&cs=<id>), so the version is read as part of the whole change
+          it belonged to. The tab is shareable like the others (?v=history) and read-only: it makes
+          no write and offers no restore. On a System, a further tab, Changes, is Review Change Set:
+          it lists the System's Change Sets newest first — title, ticket, status, who opened it and,
+          for a draft, what it stages — and opening one shows it before and after: each touched
+          element and definition with what changed, its value and what it means for the code, any
+          element healed by a commit marked as cascaded, the elements in every System that reference
+          a changed definition, and for a draft whether it would commit — the contradictions it
+          would introduce and the gaps it would open. Shareable as ?v=changes. Read-only: the
+          Console neither stages, commits nor abandons; those go through the Contour MCP Server."
         designSystem:
           font: Roboto (400/500/700), system-ui fallback; monospace (ui-monospace, Menlo, Consolas) for the
             schema notation preview
@@ -1119,11 +1122,12 @@ System:
         - Read-only function
     - name: List Element Versions
       description: Lists every version of one element, newest first, each with its change note, who wrote
-        it, when, the Change Set it belonged to and whether it is the removal. The reader picks two
-        to compare.
+        it, when, the Change Set it belonged to (its id and title) and whether it is the removal.
+        The reader picks two to compare.
       steps:
         - reads: Contour Element
         - reads: Contour Element Version
+        - reads: Contour Change Set
       result: Listed
       alternatives:
         Not Found: No element has this id, and none ever did.

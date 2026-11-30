@@ -5,7 +5,7 @@
 // as cascaded, the elements in every System that reference a changed definition, and for a draft
 // whether it would commit — moved targets, refused writes, contradictions it would introduce and
 // gaps it would open. The Console neither stages, commits nor abandons (those go through MCP).
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { C, MONO } from "../theme.js";
 import { api, NotFound } from "../api.js";
 import { Muted, SectionHead } from "./primitives.jsx";
@@ -22,21 +22,32 @@ function Chip({ color, children }) {
   );
 }
 
-export function ChangeSetsView({ systemId }) {
+// `openId`/`onOpenId` make the open Change Set part of the shareable view (?v=changes&cs=<id>);
+// uncontrolled when not given.
+export function ChangeSetsView({ systemId, openId: openProp, onOpenId }) {
   const [items, setItems] = useState(null);
-  const [openId, setOpenId] = useState(null);
+  const [openState, setOpenState] = useState(null);
+  const openId = onOpenId ? openProp ?? null : openState;
+  const setOpenId = onOpenId || setOpenState;
+  const openRef = useRef(null);
   const [error, setError] = useState(null);
 
   useEffect(() => {
     let live = true;
-    setItems(null); setOpenId(null); setError(null);
+    setItems(null); setError(null);
     api.changeSets(systemId).then((xs) => live && setItems(xs))
       .catch(() => live && setError("Change Sets are unavailable right now."));
     return () => { live = false; };
   }, [systemId]);
 
+  // A linked Change Set (from a version's label) is scrolled into view once the list is there.
+  useEffect(() => {
+    if (items && openId && openRef.current) openRef.current.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [items, openId]);
+
   if (error) return <Muted>{error}</Muted>;
   if (!items) return <Muted>Loading Change Sets…</Muted>;
+  const missing = openId && !items.some((x) => x.changeSet.id === openId);
   if (!items.length) {
     return <Muted>No Change Sets for this System yet. They are opened, staged and committed through the Contour MCP Server.</Muted>;
   }
@@ -44,9 +55,10 @@ export function ChangeSetsView({ systemId }) {
   return (
     <section style={{ display: "flex", flexDirection: "column", gap: 18 }} aria-label="Change Sets">
       <SectionHead title="Change Sets" hint="Newest first. Open one to see it before and after." />
+      {missing && <Muted>The linked Change Set does not belong to this System or no longer exists.</Muted>}
       <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 6 }}>
         {items.map(({ changeSet: s, targets }) => (
-          <li key={s.id}>
+          <li key={s.id} ref={openId === s.id ? openRef : null}>
             <button
               type="button"
               onClick={() => setOpenId(openId === s.id ? null : s.id)}

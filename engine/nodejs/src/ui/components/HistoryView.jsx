@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { C, MONO, selectStyle } from "../theme.js";
 import { api, NotFound } from "../api.js";
 import { Muted, SectionHead } from "./primitives.jsx";
+import { buildUrl } from "../url.js";
 
 const KIND_COLOR = { added: C.green, removed: C.red, changed: C.amber };
 const KIND_BG = { added: C.greenBg, removed: C.redBg, changed: C.amberBg };
@@ -38,7 +39,7 @@ function versionLabel(v) {
 
 export { KIND_COLOR, KIND_BG, when };
 
-export function HistoryView({ elementId, version }) {
+export function HistoryView({ elementId, version, systemId, onGoTo }) {
   const [versions, setVersions] = useState(null);
   const [pick, setPick] = useState({ from: null, to: null });
   const [diff, setDiff] = useState(null);
@@ -88,6 +89,9 @@ export function HistoryView({ elementId, version }) {
             <span style={{ flex: 1, fontSize: 14 }}>
               {v.deleted && <strong style={{ color: C.red, marginRight: 6 }}>Removed.</strong>}
               {v.changeNote || <span style={{ color: C.textFaint }}>no change note</span>}
+              {v.changeSetId && (
+                <ChangeSetLabel id={v.changeSetId} title={v.changeSetTitle} systemId={systemId} onGoTo={onGoTo} />
+              )}
             </span>
             {v.current && <span style={{ fontSize: 12, color: C.green }}>current</span>}
           </li>
@@ -118,6 +122,32 @@ export function HistoryView({ elementId, version }) {
         </>
       )}
     </section>
+  );
+}
+
+// "via Change Set: <title>" — links to the System's Changes tab with that Change Set open, so the
+// version is read as part of the whole change it belonged to.
+function ChangeSetLabel({ id, title, systemId, onGoTo }) {
+  const view = { systemId, elementId: systemId, pane: "changes", changeSet: id };
+  const text = title || "untitled Change Set";
+  const style = { display: "block", marginTop: 4, fontSize: 13, color: C.purple };
+  if (!systemId || !onGoTo) return <span style={style}>via Change Set: {text}</span>;
+  return (
+    <span style={style}>
+      via Change Set:{" "}
+      <a
+        href={buildUrl(view)}
+        onClick={(e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; // let the browser open a new tab
+          e.preventDefault();
+          onGoTo(view);
+        }}
+        style={{ color: C.purple, textDecoration: "underline" }}
+        title="Open this Change Set in the System's Changes tab"
+      >
+        {text}
+      </a>
+    </span>
   );
 }
 

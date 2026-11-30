@@ -5,12 +5,12 @@
 // Requirements and Guardrails. Name resolution, status and Check Model are
 // scoped per System. Meanings stores and validates nothing itself — the top
 // bar's "Check model" is Contour's authoritative verdict for the System in view.
-import { useMemo, useState, useEffect, useRef } from "react";
+import { useCallback, useMemo, useState, useEffect, useRef } from "react";
 import { api, Rejected } from "./api.js";
 import { C } from "./theme.js";
 import { useModel } from "./useModel.js";
 import { issues, dataTouched } from "./model.js";
-import { parseUrl, writeUrl, selFromView } from "./url.js";
+import { buildUrl, parseUrl, writeUrl, selFromView } from "./url.js";
 import { TopBar } from "./components/TopBar.jsx";
 import { Tree } from "./components/Tree.jsx";
 import { Inspector } from "./components/Inspector.jsx";
@@ -24,6 +24,7 @@ export function App() {
   const [open, setOpen] = useState({});          // expand state: key -> bool (sys:/actor:/comp:/grp:)
   const [groupBy, setGroupBy] = useState({});    // systemId -> "actor" | "component" (default actor)
   const [pane, setPane] = useState("form");      // center pane: "form" | "diagram" | "history" | "changes" (part of the shareable view)
+  const [openChangeSet, setOpenChangeSet] = useState(null); // Changes tab: the Change Set shown open (part of the shareable view)
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);   // transient "Link copied" feedback
   // Shareable View URL (requirement: Shareable View URL). The view parsed from
@@ -56,6 +57,7 @@ export function App() {
       restoringRef.current = true;
       if (v.grouping === "component" && v.systemId) setGrouping(v.systemId, "component");
       if (v.pane) setPane(v.pane);
+      setOpenChangeSet(v.changeSet || null);
       const target = selFromView(v);
       // Resolve to the nearest valid view: the asked element, else its System,
       // else the first System — never an error (requirement: degrade gracefully).
@@ -93,8 +95,16 @@ export function App() {
     const view = { systemId, elementId: current.id, grouping };
     // The pane only matters for an element that has a diagram — or, for any element, its History.
     if (current.id !== systemId || pane === "history" || pane === "changes") view.pane = pane;
+    if (pane === "changes" && current.id === systemId && openChangeSet) view.changeSet = openChangeSet;
     return view;
-  }, [current, groupBy, pane]);
+  }, [current, groupBy, pane, openChangeSet]);
+
+  // Follow a link to another view (e.g. a version's Change Set): a new history entry, applied
+  // the way Back/Forward applies one.
+  const goTo = useCallback((view) => {
+    window.history.pushState({ view }, "", buildUrl(view));
+    window.dispatchEvent(new PopStateEvent("popstate", { state: { view } }));
+  }, []);
 
   // Keep the address bar in step with the view, in place (no reload). A plain
   // selection/grouping/pane change replaces history; the Back button is handled
@@ -109,9 +119,12 @@ export function App() {
     const onPop = () => {
       const v = parseUrl();
       if (v) {
-        restoringRef.current = true;
+        // Only a change of selection consumes the "restoring" guard; a view of the element already
+        // open (e.g. a System's History → its Changes tab) must not leave it set.
+        restoringRef.current = selFromView(v) !== prevSelRef.current;
         if (v.grouping === "component" && v.systemId) setGrouping(v.systemId, "component");
         setPane(v.pane || "form");
+        setOpenChangeSet(v.changeSet || null);
         const target = selFromView(v);
         if (target && allById[target]) { selectAndReveal(target, v.grouping); return; }
         if (v.systemId && allById[v.systemId]) { selectAndReveal(v.systemId, v.grouping); return; }
@@ -130,6 +143,7 @@ export function App() {
     prevSelRef.current = sel;
     if (restoringRef.current) { restoringRef.current = false; return; }
     setPane("form");
+    setOpenChangeSet(null);
   }, [sel]);
 
   // Elements of one System, keyed by id (the scope for the editor/inspector).
@@ -564,6 +578,9 @@ export function App() {
             systemNameById={systemNameById}
             view={pane}
             onView={setPane}
+            openChangeSet={openChangeSet}
+            onOpenChangeSet={setOpenChangeSet}
+            onGoTo={goTo}
           />
         )}
 

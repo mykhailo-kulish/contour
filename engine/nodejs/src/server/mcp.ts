@@ -26,6 +26,7 @@ const text = (obj: unknown) => ({ content: [{ type: "text" as const, text: JSON.
 const versionDto = (v: svc.ElementVersionRow | svc.DefinitionVersionRow) => ({
   version: v.version, name: v.name, current: v.current, deleted: v.deleted, changeNote: v.changeNote,
   changedBy: v.changedBy, authoredAt: v.createdAt, changeSetId: v.changeSetId,
+  ...("changeSetTitle" in v ? { changeSetTitle: v.changeSetTitle } : {}),
 });
 
 // Provenance and the stale-write check every write tool shares.

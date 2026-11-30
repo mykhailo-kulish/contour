@@ -492,6 +492,7 @@ export interface ElementVersionRow {
   changeNote: string | null;
   changedBy: string | null;
   changeSetId: string | null;
+  changeSetTitle: string | null;
   // When this version came into being; null for an early version whose time was never recorded.
   createdAt: Date | null;
 }
@@ -500,16 +501,19 @@ export async function listElementVersions(elementId: string): Promise<ElementVer
   const el = (await query<ElementRow>("SELECT * FROM contour_element WHERE id::text = $1", [elementId])).rows[0];
   const rows = (await query<{
     version: number; name: string | null; deleted: boolean; change_note: string | null; changed_by: string | null;
-    change_set_id: string | null; authored_at: Date | null;
+    change_set_id: string | null; change_set_title: string | null; authored_at: Date | null;
   }>(
-    `SELECT version, name, deleted, change_note, changed_by, change_set_id, authored_at
-     FROM contour_element_version WHERE element_id::text = $1 ORDER BY version DESC`,
+    `SELECT v.version, v.name, v.deleted, v.change_note, v.changed_by, v.change_set_id, cs.title AS change_set_title,
+            v.authored_at
+     FROM contour_element_version v LEFT JOIN contour_change_set cs ON cs.id = v.change_set_id
+     WHERE v.element_id::text = $1 ORDER BY v.version DESC`,
     [elementId],
   )).rows;
   if (!el && rows.length === 0) throw new NotFound(`No element has id ${elementId}`);
   return rows.map((s) => ({
     version: s.version, name: s.name, current: !!el && s.version === el.version, deleted: s.deleted,
-    changeNote: s.change_note, changedBy: s.changed_by, changeSetId: s.change_set_id, createdAt: s.authored_at,
+    changeNote: s.change_note, changedBy: s.changed_by, changeSetId: s.change_set_id,
+    changeSetTitle: s.change_set_title, createdAt: s.authored_at,
   }));
 }
 

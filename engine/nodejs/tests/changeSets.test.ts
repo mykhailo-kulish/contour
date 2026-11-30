@@ -74,6 +74,7 @@ test("staged changes stay out of the model until commit, then land together and 
   assert.ok(tagged.some((v) => v.element_id === fn.targetId) && tagged.some((v) => v.element_id === comp.targetId));
   const fnVersions = await svc.listElementVersions(fn.targetId);
   assert.equal(fnVersions[0].changeSetId, set.id);
+  assert.equal(fnVersions[0].changeSetTitle, "Add ordering", "a version names the Change Set it belonged to");
   assert.equal(fnVersions[0].changeNote, "new function");
   assert.equal(fnVersions[0].changedBy, "tester");
 

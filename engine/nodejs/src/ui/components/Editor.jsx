@@ -107,7 +107,7 @@ function UsesList({ uses, elementsById, status, onOpen, onNewFunction }) {
 export function Editor({
   element, world, elementsById, counts, reqOptions, grOptions,
   status, onOpen, onSave, onDefine, onNewFunction, saving, componentOfFunction, systemNameById,
-  view: viewProp, onView,
+  view: viewProp, onView, openChangeSet, onOpenChangeSet, onGoTo,
 }) {
   const [buf, setBuf] = useState(element);
   const [dirty, setDirty] = useState(false);
@@ -175,9 +175,9 @@ export function Editor({
 
       {view === "diagram" && hasDiagram && <DiagramView element={buf} />}
 
-      {view === "history" && hasDiagram && <HistoryView elementId={buf.id} version={buf.version} />}
+      {view === "history" && hasDiagram && <HistoryView elementId={buf.id} version={buf.version} systemId={buf.systemId} onGoTo={onGoTo} />}
 
-      {view === "changes" && kind === "System" && buf.id && <ChangeSetsView systemId={buf.id} />}
+      {view === "changes" && kind === "System" && buf.id && <ChangeSetsView systemId={buf.id} openId={openChangeSet} onOpenId={onOpenChangeSet} />}
 
       {view === "form" && (
       <>
