@@ -173,11 +173,11 @@ export function Editor({
         </div>
       )}
 
-      {view === "diagram" && hasDiagram && <DiagramView element={buf} />}
+      {view === "diagram" && hasDiagram && <DiagramView element={buf} changeSetId={openChangeSet} onChangeSet={onOpenChangeSet} />}
 
       {view === "history" && hasDiagram && <HistoryView elementId={buf.id} version={buf.version} systemId={buf.systemId} onGoTo={onGoTo} />}
 
-      {view === "changes" && kind === "System" && buf.id && <ChangeSetsView systemId={buf.id} openId={openChangeSet} onOpenId={onOpenChangeSet} />}
+      {view === "changes" && kind === "System" && buf.id && <ChangeSetsView systemId={buf.id} openId={openChangeSet} onOpenId={onOpenChangeSet} onGoTo={onGoTo} />}
 
       {view === "form" && (
       <>

@@ -131,17 +131,21 @@ System:
         Export Graph:
           request:
             id: uuid
+            changeSetId: uuid?
           operation: export_graph
           responses:
             Exported:
               body:
                 graph:
-                  edges: "{ from: uuid, to: uuid, verb: Contour Relationship.verb, label: string, ordinal: integer?
-                    }[]"
+                  edges: "{ from: uuid, to: uuid, verb: Contour Relationship.verb, label: string, ordinal: integer?,
+                    change: enum(added, removed)? }[]"
                   nodes: "{ id: uuid, elementType: Contour Element.elementType, name: string, systemId: uuid?,
-                    summary: string? }[]"
+                    summary: string?, change: enum(added, removed, changed)? }[]"
+                  changeSet: "{ id: uuid, title: string, status: Contour Change Set.status }?"
+                  movedSince: integer?
               code: result
             Not Found: error
+            No Such Change Set: error
         Store Element:
           request:
             record: Contour Record.body
@@ -416,6 +420,7 @@ System:
           request:
             systemId: uuid
             status: Contour Change Set.status?
+            elementIds: uuid[]?
           operation: list_change_sets
           responses:
             Listed:
@@ -485,6 +490,11 @@ System:
       rationale:
         - AI Agent needs
         - Reaches The System As Tools
+      x-notes:
+        pendingChange:
+          summary: "Diagram history mode: Change Set marks on the graph"
+          recordedAt: 2026-11-30
+          status: pending
     - name: Meanings UI
       view: Business view
       serves: Modeler
@@ -663,7 +673,13 @@ System:
           element healed by a commit marked as cascaded, the elements in every System that reference
           a changed definition, and for a draft whether it would commit — the contradictions it
           would introduce and the gaps it would open. Shareable as ?v=changes. Read-only: the
-          Console neither stages, commits nor abandons; those go through the Contour MCP Server."
+          Console neither stages, commits nor abandons; those go through the Contour MCP Server. In
+          the Diagram View, history mode is chosen from a Change Set selector above the diagram
+          ('History: off' by default); it is shareable as ?v=diagram&cs=<id>. Marks use the existing
+          tokens — green (added), red (removed), amber (changed) as node outline and edge colour —
+          plus a '+ ' or '− ' label prefix, dashed lines for removed relationships and a legend, so
+          nothing relies on colour alone. Selection highlight, zoom, pan and full screen work the
+          same in history mode."
         designSystem:
           font: Roboto (400/500/700), system-ui fallback; monospace (ui-monospace, Menlo, Consolas) for the
             schema notation preview
@@ -717,6 +733,11 @@ System:
         chrome)."
       requirements:
         - Shareable View URL
+      x-notes:
+        pendingChange:
+          summary: "Diagram history mode: Change Set marks on the graph"
+          recordedAt: 2026-11-30
+          status: pending
   functions:
     - name: Abandon Change Set
       description: Drops a draft Change Set and everything staged in it; the model is untouched and the
@@ -1057,9 +1078,13 @@ System:
         - reads: Contour Element
         - reads: Contour Relationship
         - reads: Contour Record
+        - reads: Contour Change Set
+        - reads: Contour Staged Change
+        - reads: Contour Element Version
       result: Exported
       alternatives:
         Not Found: No element has this id.
+        No Such Change Set: No Change Set has this id.
       behavior: "Looks the element up by id and branches on its type. For a System: every element scoped
         to the System becomes a node and every relationship among them becomes an edge, with the
         half-open neighbour Systems its edges reach; allocation (groups, performs, owns) is carried
@@ -1082,29 +1107,56 @@ System:
         relationship verbs in Contour's own vocabulary and assigns no shapes, colours or layout —
         notation is the consumer's (§4); the ordinal is a stored-state fact (the step's index in the
         record), not notation. Everything in the graph derives from stored state; a reference that
-        resolves to nothing is simply absent, never an error."
+        resolves to nothing is simply absent, never an error. Given a Change Set, the same
+        projection is built and marked with that Change Set's delta (Diagram Shows A Change Set's
+        Delta): each element it touched is added (its first version is in the Change Set), removed
+        (its last version in the Change Set is the removal) or changed; each relationship is added
+        or removed by comparing the element's recorded relationships before and after the Change
+        Set, an element's incoming relationships lost with its removal included. Removed elements
+        and relationships that touch the projection are put back from their recorded versions,
+        marked removed. For a committed Change Set the projection is the current model, and the
+        graph also says how many touched elements have changed since. For a draft, the staged
+        changes are applied exactly as Commit Change Set would, in a transaction that is always
+        rolled back under the engine-wide write lock, and the projection is built over that merged
+        state, so the graph shows what committing would do. The marks are stored-state facts, not
+        notation: colour and line style are the consumer's."
       requirements:
         - Graph Carries Contour Semantics
         - Nodes Carry Their Own Summary
         - Function View Is Step-Ordered And Depth-Resolved
+        - Diagram Shows A Change Set's Delta
+        - Change Marks Derive From Recorded Versions
+        - Concurrent Writes Never Deadlock
       guardrails:
         - Read-only function
         - Graph Export Is One-Way And Lossy
         - Graph Derives Only From Stored State
         - Gaps Never Block An Export
         - Draft Never Read As Current
+      x-notes:
+        pendingChange:
+          summary: "Diagram history mode: Change Set marks on the graph"
+          recordedAt: 2026-11-30
+          status: pending
     - name: List Change Sets
       description: Lists a System's Change Sets, newest first, with the ticket, status and who opened
         each, and, for drafts, which targets they stage, as an advisory that someone is already
-        changing them.
+        changing them. Given a set of elements, only the Change Sets that touched — or, for a draft,
+        stage — any of them are listed.
       steps:
         - reads: Contour Change Set
         - reads: Contour Staged Change
+        - reads: Contour Element Version
       result: Listed
       requirements:
         - Draft Changes Never Affect Current State
       guardrails:
         - Read-only function
+      x-notes:
+        pendingChange:
+          summary: "Diagram history mode: Change Set marks on the graph"
+          recordedAt: 2026-11-30
+          status: pending
     - name: List Definition Versions
       description: Lists every version of one Requirement or Guardrail, newest first, each with its change
         note, who wrote it, when and the Change Set it belonged to.
@@ -1238,6 +1290,8 @@ System:
         - calls: Export Graph
           becomes:
             Not Found: No Such Element
+            No Such Change Set: No Such Change Set
+        - calls: List Change Sets
       result: Read
       behavior: "Runs whenever the Modeler selects an element in the tree, a breadcrumb or a reference
         chip. Opening an element loads its full record and relationships, then hydrates its
@@ -1261,7 +1315,14 @@ System:
         one, such as a Function's callers) are not highlighted. Selecting the node again, or the
         empty canvas, clears the highlight. Zoom, pan, full screen and in-diagram selection are
         presentation over the already-fetched graph — they re-derive no structure, add no model
-        content, and make no further call to the engine."
+        content, and make no further call to the engine. The Diagram View has a history mode: a
+        Change Set selector offers the System's Change Sets that touched something in the diagram,
+        newest first, drafts included. Choosing one redraws the element's graph with that Change
+        Set's marks — added elements and relationships in green, removed ones in red (put back where
+        they were, removed relationships dashed), changed elements in amber, each also prefixed + or
+        − in its label so the mark never depends on colour alone — with a legend, a note that a
+        draft is shown as it would land, and, for a committed Change Set, how many touched elements
+        have changed since. Turning history mode off redraws the plain graph."
       guardrails:
         - Presents The Model It Never Invents
       description: Loads one element's full record and relationships into the Modeler's editor form — the
@@ -1273,11 +1334,19 @@ System:
         No Such Element:
           when: No element has this id.
           effects: []
+        No Such Change Set:
+          when: The Change Set chosen for the Diagram View no longer exists; the diagram is shown without
+            change marks.
       requirements:
         - Readable By Business Users
         - Works In A Browser
         - Nothing is saved until Save button is pressed
         - Elements Load In Bounded Queries
+      x-notes:
+        pendingChange:
+          summary: "Diagram history mode: Change Set marks on the graph"
+          recordedAt: 2026-11-30
+          status: pending
     - name: Resolve Guardrails
       description: Returns the Guardrail definitions whose names are in a given set, in one bounded query
         (name = ANY(names)) — for a caller that already knows which definitions a model references
@@ -1419,13 +1488,19 @@ System:
         No Such Change Set: No Change Set has this id.
       behavior: "Read-only: lists the System's Change Sets, then shows the chosen one through Preview
         Change Set. The Console reviews a Change Set here but does not stage, commit or abandon it;
-        those are reached through the Contour MCP Server."
+        those are reached through the Contour MCP Server. Each Change Set offers Show in diagram,
+        which opens the System's Diagram View in history mode with that Change Set chosen."
       requirements:
         - Readable By Business Users
         - Works In A Browser
         - Actionable By Developers
       guardrails:
         - Presents The Model It Never Invents
+      x-notes:
+        pendingChange:
+          summary: "Diagram history mode: Change Set marks on the graph"
+          recordedAt: 2026-11-30
+          status: pending
     - name: Save Element
       description: Writes one element the Modeler has edited back to the core — its name, description and
         kind-specific body (a Function's steps and outcomes, a Data Object's or Event's schema, the
@@ -1949,6 +2024,12 @@ Requirement:
     description: An element the engine re-stores as a side effect of a committed write, such as a
       dependent healed because its target now exists, is versioned with the same Change Set as the
       write that caused it, even when it belongs to another System.
+  - name: Change Marks Derive From Recorded Versions
+    description: "A change mark comes only from stored state: for a committed Change Set, from the
+      versions it wrote and the version before each; for a draft, from its staged changes applied
+      exactly as Commit would, in a transaction that is always rolled back. A mark is never
+      inferred, and when a touched element has changed again since the Change Set, the graph says
+      how many have, rather than presenting the current model as the state at that time."
   - name: Change Set Commits Atomically
     description: A Change Set's staged changes are all applied or none is, in one step under the
       engine-wide write lock. A reader never sees a Change Set half applied.
@@ -1999,6 +2080,12 @@ Requirement:
       exposing Interface and a test; a changed performs may split a calls edge; an added requirement
       or guardrail reference becomes an obligation to grade against — so the delta reads as a change
       agent's task list, not just a record of what differs.
+  - name: Diagram Shows A Change Set's Delta
+    description: With a Change Set chosen, the graph marks every element and relationship within its
+      projection that the Change Set added, removed or changed as added, removed or changed.
+      Elements and relationships it removed are put back into the graph from their recorded
+      versions, so a reader sees where they were. Nothing the Change Set did not touch is marked,
+      and without a Change Set the graph is exactly as before.
   - name: Draft Changes Never Affect Current State
     description: A change staged in a Change Set is invisible to every read of the model until its
       Change Set commits. Only the Change Set's own preview shows it.

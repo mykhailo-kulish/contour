@@ -95,7 +95,7 @@ export function App() {
     const view = { systemId, elementId: current.id, grouping };
     // The pane only matters for an element that has a diagram — or, for any element, its History.
     if (current.id !== systemId || pane === "history" || pane === "changes") view.pane = pane;
-    if (pane === "changes" && current.id === systemId && openChangeSet) view.changeSet = openChangeSet;
+    if (openChangeSet && ((pane === "changes" && current.id === systemId) || pane === "diagram")) view.changeSet = openChangeSet;
     return view;
   }, [current, groupBy, pane, openChangeSet]);
 

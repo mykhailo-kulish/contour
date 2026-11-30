@@ -65,13 +65,15 @@ export const api = {
   elements: (ids) => call("POST", `/elements/batch`, { ids }),
   // Read Element (Diagram View) — the neutral node/edge graph for one element,
   // rendered client-side with Mermaid. Unwraps the BFF's { graph } envelope.
-  graph: (id) => call("GET", `/graph/${encodeURIComponent(id)}`).then((r) => (r && r.graph) || null),
+  // With a Change Set: the graph marked with its delta (history mode).
+  graph: (id, cs) => call("GET", `/graph/${encodeURIComponent(id)}${cs ? `?cs=${encodeURIComponent(cs)}` : ""}`).then((r) => (r && r.graph) || null),
   // View Element History — an element's versions (newest first), and the typed
   // delta between two of them (omitted: latest vs the one before).
   versions: (id) => call("GET", `/elements/${encodeURIComponent(id)}/versions`).then((r) => (r && r.items) || []),
   // Review Change Set — a System's Change Sets, and one of them before/after (a draft also says
   // whether it would commit and why not).
-  changeSets: (systemId) => call("GET", `/systems/${encodeURIComponent(systemId)}/change-sets`).then((r) => (r && r.items) || []),
+  // With elementIds: only those that touched (or, a draft, stage) any of them.
+  changeSets: (systemId, elementIds) => call("GET", `/systems/${encodeURIComponent(systemId)}/change-sets${elementIds && elementIds.length ? `?elements=${elementIds.map(encodeURIComponent).join(",")}` : ""}`).then((r) => (r && r.items) || []),
   changeSet: (id) => call("GET", `/change-sets/${encodeURIComponent(id)}`),
   diff: (id, from, to) => {
     const q = new URLSearchParams();

@@ -24,7 +24,7 @@ function Chip({ color, children }) {
 
 // `openId`/`onOpenId` make the open Change Set part of the shareable view (?v=changes&cs=<id>);
 // uncontrolled when not given.
-export function ChangeSetsView({ systemId, openId: openProp, onOpenId }) {
+export function ChangeSetsView({ systemId, openId: openProp, onOpenId, onGoTo }) {
   const [items, setItems] = useState(null);
   const [openState, setOpenState] = useState(null);
   const openId = onOpenId ? openProp ?? null : openState;
@@ -42,7 +42,7 @@ export function ChangeSetsView({ systemId, openId: openProp, onOpenId }) {
 
   // A linked Change Set (from a version's label) is scrolled into view once the list is there.
   useEffect(() => {
-    if (items && openId && openRef.current) openRef.current.scrollIntoView({ block: "start", behavior: "smooth" });
+    if (items && openId && openRef.current) openRef.current.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [items, openId]);
 
   if (error) return <Muted>{error}</Muted>;
@@ -82,7 +82,23 @@ export function ChangeSetsView({ systemId, openId: openProp, onOpenId }) {
                 Changing: {targets.map((t) => t.name).join(", ")}
               </Muted>
             )}
-            {openId === s.id && <Review id={s.id} />}
+            {openId === s.id && (
+              <>
+                {onGoTo && (
+                  <button
+                    type="button"
+                    onClick={() => onGoTo({ systemId, elementId: systemId, pane: "diagram", changeSet: s.id })}
+                    style={{
+                      marginTop: 8, background: "transparent", border: `1px solid ${C.accentLine}`, color: C.accent,
+                      borderRadius: 4, padding: "6px 12px", fontSize: 13, cursor: "pointer",
+                    }}
+                  >
+                    Show in diagram
+                  </button>
+                )}
+                <Review id={s.id} />
+              </>
+            )}
           </li>
         ))}
       </ul>

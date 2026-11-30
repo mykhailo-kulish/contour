@@ -78,3 +78,9 @@ export class BaselineMoved extends Error {
     this.name = "BaselineMoved";
   }
 }
+export class NoSuchChangeSet extends Error {
+  constructor(message = "No Change Set has this id.") {
+    super(message);
+    this.name = "NoSuchChangeSet";
+  }
+}

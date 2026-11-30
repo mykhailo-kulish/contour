@@ -11,7 +11,7 @@
 // Name Their Change Set).
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
-import { query, withTransaction } from "./db.js";
+import { query, runOnClient, withTransaction } from "./db.js";
 import { ALL_ELEMENT_TYPES, ElementType, type ElementType as ElementTypeT } from "./contour.js";
 import {
   BaselineMoved, ChangeSetNotOpen, ElementRejected, InvalidDefinition, NameTaken, NotADraft, NotCommitted,
@@ -176,10 +176,18 @@ export interface ChangeSetListItem {
   targets: { targetKind: TargetKind; id: string; name: string; operation: Operation }[];
 }
 
-export async function listChangeSets(systemId: string, status?: ChangeSetStatus | null): Promise<ChangeSetListItem[]> {
+// Given `elementIds`, only the Change Sets that touched any of them — wrote a version of it, or
+// (a draft) stage it — are listed.
+export async function listChangeSets(
+  systemId: string, status?: ChangeSetStatus | null, elementIds?: string[] | null,
+): Promise<ChangeSetListItem[]> {
+  const ids = elementIds ? elementIds.filter((x) => /^[0-9a-f-]{36}$/i.test(x)) : null;
   const sets = (await query<ChangeSetRow>(
-    `SELECT * FROM contour_change_set WHERE system_id::text = $1 AND ($2::text IS NULL OR status = $2)
-     ORDER BY opened_at DESC`, [systemId, status ?? null])).rows;
+    `SELECT * FROM contour_change_set cs WHERE system_id::text = $1 AND ($2::text IS NULL OR status = $2)
+       AND ($3::uuid[] IS NULL
+            OR EXISTS (SELECT 1 FROM contour_element_version v WHERE v.change_set_id = cs.id AND v.element_id = ANY($3::uuid[]))
+            OR EXISTS (SELECT 1 FROM contour_staged_change sc WHERE sc.change_set_id = cs.id AND sc.target_id = ANY($3::uuid[])))
+     ORDER BY opened_at DESC`, [systemId, status ?? null, ids])).rows;
   const drafts = sets.filter((s) => s.status === "draft").map((s) => s.id);
   const staged = drafts.length ? (await query<StagedRow>(
     "SELECT * FROM contour_staged_change WHERE change_set_id = ANY($1::uuid[]) ORDER BY seq", [drafts])).rows : [];
@@ -495,6 +503,26 @@ export interface ChangeSetPreview extends ChangeSetDiff {
 }
 
 class PreviewRollback extends Error {}
+
+// Run `fn` over a draft Change Set applied exactly as Commit would (each version tagged with it),
+// in a transaction that is always rolled back, under the write lock like any write. Nothing is
+// kept; `fn` reads the merged state through the client (runOnClient makes query() use it).
+export async function withDraftApplied<T>(id: string, fn: (c: PoolClient) => Promise<T>): Promise<T> {
+  let out: { value: T } | null = null;
+  try {
+    await withTransaction(async (c) => {
+      await lockElementWrites(c);
+      const cs = await loadChangeSet(c, id);
+      if (cs.status !== "draft") throw new NotADraft(cs.status);
+      await applyStaged(c, cs, await stagedOf(c, cs.id), { stopAtFirst: false });
+      out = { value: await runOnClient(c, () => fn(c)) };
+      throw new PreviewRollback();
+    });
+  } catch (e) {
+    if (!(e instanceof PreviewRollback)) throw e;
+  }
+  return (out as unknown as { value: T }).value;
+}
 
 // Applies a draft exactly as Commit would, in a transaction that is always rolled back, under the
 // write lock like any write; reports every refusal instead of raising it. Nothing is kept

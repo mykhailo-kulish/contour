@@ -1,5 +1,6 @@
 // PostgreSQL connection pool and a tiny query helper.
 import { execFile } from "node:child_process";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { promisify } from "node:util";
 import pg from "pg";
 
@@ -69,10 +70,21 @@ function poolConfig(): pg.PoolConfig {
 
 export const pool = new Pool(poolConfig());
 
+// A transaction client the read helpers below use instead of the pool, for code run inside
+// `runOnClient` — so a read-only projection (Export Graph, Check Model) can be built over the
+// uncommitted state of an open transaction without threading a client through every function.
+const scopedClient = new AsyncLocalStorage<pg.PoolClient>();
+
+export function runOnClient<T>(client: pg.PoolClient, fn: () => Promise<T>): Promise<T> {
+  return scopedClient.run(client, fn);
+}
+
 export async function query<T extends pg.QueryResultRow = pg.QueryResultRow>(
   text: string,
   params: unknown[] = [],
 ): Promise<pg.QueryResult<T>> {
+  const client = scopedClient.getStore();
+  if (client) return client.query<T>(text, params as never[]);
   return pool.query<T>(text, params as never[]);
 }
 

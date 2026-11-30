@@ -7,7 +7,8 @@
 //   /s/<systemId>                          → a System selected
 //   /s/<systemId>/e/<elementId>            → an element of that System selected
 //   /d/req/<defId>  |  /d/gr/<defId>       → a Requirement/Guardrail definition
-//   &cs=<changeSetId>                      → with ?v=changes on a System: that Change Set open
+//   &cs=<changeSetId>                      → with ?v=changes on a System: that Change Set open;
+//                                            with ?v=diagram: history mode for that Change Set
 //   ?g=component                           → the System's Functions grouped By Component (default: actor, omitted)
 //   ?v=diagram | ?v=history | ?v=changes   → the center pane shows the Diagram, the History, or (a System) its Change Sets (default: form, omitted)
 //
@@ -20,7 +21,7 @@ export function buildUrl(view) {
   const q = [];
   if (view.grouping === "component") q.push("g=component");
   if (["diagram", "history", "changes"].includes(view.pane)) q.push(`v=${view.pane}`);
-  if (view.pane === "changes" && view.changeSet) q.push(`cs=${encodeURIComponent(view.changeSet)}`);
+  if ((view.pane === "changes" || view.pane === "diagram") && view.changeSet) q.push(`cs=${encodeURIComponent(view.changeSet)}`);
   const qs = q.length ? "?" + q.join("&") : "";
   if (view.defKind && view.defId) {
     return `/d/${view.defKind}/${encodeURIComponent(view.defId)}${qs}`;
@@ -42,7 +43,7 @@ export function parseUrl(loc = window.location) {
   const params = new URLSearchParams(loc.search || "");
   const grouping = params.get("g") === "component" ? "component" : "actor";
   const pane = ["diagram", "history", "changes"].includes(params.get("v")) ? params.get("v") : "form";
-  const changeSet = pane === "changes" ? params.get("cs") || null : null;
+  const changeSet = pane === "changes" || pane === "diagram" ? params.get("cs") || null : null;
 
   if (parts[0] === "d" && (parts[1] === "req" || parts[1] === "gr") && parts[2]) {
     return { defKind: parts[1], defId: decodeURIComponent(parts[2]), grouping, pane };
@@ -50,7 +51,7 @@ export function parseUrl(loc = window.location) {
   if (parts[0] === "s" && parts[1]) {
     const systemId = decodeURIComponent(parts[1]);
     if (parts[2] === "e" && parts[3]) {
-      return { systemId, elementId: decodeURIComponent(parts[3]), grouping, pane };
+      return { systemId, elementId: decodeURIComponent(parts[3]), grouping, pane, changeSet };
     }
     return { systemId, elementId: systemId, grouping, pane, changeSet };
   }

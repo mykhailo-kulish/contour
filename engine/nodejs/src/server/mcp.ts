@@ -7,9 +7,10 @@ import * as svc from "../core/service.js";
 import * as cs from "../core/changeSets.js";
 import { checkModel } from "../core/checkModel.js";
 import { exportGraph } from "../core/render.js";
+import { exportGraphWithChanges } from "../core/graphHistory.js";
 import {
   BaselineMoved, ChangeSetNotOpen, ElementRejected, InvalidDefinition, NameTaken, NoSuchRevision, NotADraft, NotCommitted,
-  NotFound, OutsideChangeSetSystem, StillReferenced, VersionConflict,
+  NoSuchChangeSet, NotFound, OutsideChangeSetSystem, StillReferenced, VersionConflict,
 } from "../core/errors.js";
 import type { ElementRow, DefinitionRow, RelationshipRow } from "../core/service.js";
 
@@ -271,11 +272,17 @@ export function buildMcpServer(): McpServer {
     { names: z.array(z.string()) },
     async (a) => text({ outcome: "Resolved", items: (await svc.resolveGuardrails(a.names)).map(def) }));
 
-  mcp.tool("export_graph", "Export one stored element as a neutral graph (nodes + edges in Contour's own vocabulary, no notation): a System id yields the whole-System graph, any other element id yields a graph scoped to that element and its relationships. One-way and lossy (Contour §4) — a consumer turns the graph into views; the engine draws nothing.",
-    { id: z.string() },
+  mcp.tool("export_graph", "Export one stored element as a neutral graph (nodes + edges in Contour's own vocabulary, no notation): a System id yields the whole-System graph, any other element id yields a graph scoped to that element and its relationships. One-way and lossy (Contour §4) — a consumer turns the graph into views; the engine draws nothing. With changeSetId, the same projection marked with that Change Set's delta: nodes and edges it added or removed carry change: added | removed (removed ones put back from their recorded versions), elements it changed carry change: changed; a draft is shown as it would land; a committed one also reports movedSince — how many touched elements have changed since.",
+    { id: z.string(), changeSetId: z.string().optional() },
     async (a) => {
-      try { return text({ outcome: "Exported", graph: await exportGraph(a.id) }); }
-      catch (e) { if (e instanceof NotFound) return text({ outcome: "Not Found" }); throw e; }
+      try {
+        const graph = a.changeSetId ? await exportGraphWithChanges(a.id, a.changeSetId) : await exportGraph(a.id);
+        return text({ outcome: "Exported", graph });
+      } catch (e) {
+        if (e instanceof NotFound) return text({ outcome: "Not Found" });
+        if (e instanceof NoSuchChangeSet) return text({ outcome: "No Such Change Set", detail: e.message });
+        throw e;
+      }
     });
 
   // --- Change Sets: draft a change to one System, review it before and after, commit it as one unit.
@@ -360,9 +367,9 @@ export function buildMcpServer(): McpServer {
     });
 
   mcp.tool("list_change_sets",
-    "List a System's Change Sets, newest first — title, ticket, status, who opened it — and, for drafts, the targets they stage (an advisory that someone is already changing them).",
-    { systemId: z.string(), status: z.enum(["draft", "committed", "implemented", "abandoned"]).optional() },
-    async (a) => text({ outcome: "Listed", items: await cs.listChangeSets(a.systemId, a.status) }));
+    "List a System's Change Sets, newest first — title, ticket, status, who opened it — and, for drafts, the targets they stage (an advisory that someone is already changing them). With elementIds, only those that touched (or, a draft, stage) any of these elements.",
+    { systemId: z.string(), status: z.enum(["draft", "committed", "implemented", "abandoned"]).optional(), elementIds: z.array(z.string()).optional() },
+    async (a) => text({ outcome: "Listed", items: await cs.listChangeSets(a.systemId, a.status, a.elementIds) }));
 
   return mcp;
 }

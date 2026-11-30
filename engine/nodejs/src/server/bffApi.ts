@@ -17,8 +17,9 @@ import * as svc from "../core/service.js";
 import * as cs from "../core/changeSets.js";
 import { checkModel } from "../core/checkModel.js";
 import { exportGraph } from "../core/render.js";
+import { exportGraphWithChanges } from "../core/graphHistory.js";
 import {
-  ElementRejected, InvalidDefinition, NameTaken, NoSuchRevision, NotFound, VersionConflict,
+  ElementRejected, InvalidDefinition, NameTaken, NoSuchChangeSet, NoSuchRevision, NotFound, VersionConflict,
 } from "../core/errors.js";
 import type { ElementRow, DefinitionRow, RelationshipRow, RecordRow } from "../core/service.js";
 
@@ -38,6 +39,7 @@ const recordDto = (record: RecordRow | null) =>
 function fail(reply: FastifyReply, e: unknown) {
   if (e instanceof NotFound) return reply.code(404).send({ outcome: "Not Found" });
   if (e instanceof NoSuchRevision) return reply.code(404).send({ outcome: "No Such Revision" });
+  if (e instanceof NoSuchChangeSet) return reply.code(404).send({ outcome: "No Such Change Set" });
   if (e instanceof ElementRejected) return reply.code(422).send({ outcome: "Rejected", violations: e.violations });
   if (e instanceof InvalidDefinition) return reply.code(422).send({ outcome: "Rejected", violations: [e.message] });
   if (e instanceof NameTaken) return reply.code(422).send({ outcome: "Rejected", violations: [e.message] });
@@ -119,7 +121,9 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
   // step-ordered, depth-resolved Function View. The Console draws it with Mermaid.
   app.get("/bff/graph/:id", async (req, reply) => {
     try {
-      return { graph: await exportGraph((req.params as { id: string }).id) };
+      const id = (req.params as { id: string }).id;
+      const csId = (req.query as Record<string, string>).cs;
+      return { graph: csId ? await exportGraphWithChanges(id, csId) : await exportGraph(id) };
     } catch (e) {
       return fail(reply, e);
     }
@@ -207,7 +211,9 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
   // --- Review Change Set -> List Change Sets / Preview Change Set (read-only) ---
   app.get("/bff/systems/:id/change-sets", async (req, reply) => {
     try {
-      return { items: await cs.listChangeSets((req.params as { id: string }).id) };
+      const q = req.query as Record<string, string>;
+      const ids = q.elements ? q.elements.split(",").filter(Boolean) : null;
+      return { items: await cs.listChangeSets((req.params as { id: string }).id, null, ids) };
     } catch (e) {
       return fail(reply, e);
     }
