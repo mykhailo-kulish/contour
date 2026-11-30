@@ -36,6 +36,8 @@ function versionLabel(v) {
   return `v${v.version}${tags ? ` (${tags})` : ""} — ${when(v.createdAt)}`;
 }
 
+export { KIND_COLOR, KIND_BG, when };
+
 export function HistoryView({ elementId, version }) {
   const [versions, setVersions] = useState(null);
   const [pick, setPick] = useState({ from: null, to: null });
@@ -127,7 +129,17 @@ function ChangeList({ diff, toNote }) {
         {diff.changes.length} change{diff.changes.length === 1 ? "" : "s"} from v{diff.from} to v{diff.to}
         {toNote ? ` — “${toNote}”` : ""}
       </Muted>
-      {diff.changes.map((c, i) => (
+      <ChangeCards changes={diff.changes} />
+    </div>
+  );
+}
+
+// One card per change: what it touched, added/removed/changed, its value and its code implication.
+// Shared with the Change Set review.
+export function ChangeCards({ changes }) {
+  return (
+    <>
+      {changes.map((c, i) => (
         <article key={i} style={{ background: C.panel, border: `1px solid ${C.line}`, borderRadius: 4, padding: "10px 14px" }}>
           <header style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 6 }}>
             <span style={{
@@ -147,6 +159,6 @@ function ChangeList({ diff, toNote }) {
           <p style={{ margin: 0, fontSize: 13, color: C.textDim }}>{c.implication}</p>
         </article>
       ))}
-    </div>
+    </>
   );
 }

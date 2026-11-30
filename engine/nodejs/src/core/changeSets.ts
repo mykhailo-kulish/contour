@@ -369,80 +369,157 @@ const STORE_ORDER: string[] = [
   ElementType.Component, ElementType.Interface, ElementType.Actor,
 ];
 
+// What applying a Change Set's staged changes over the current model found.
+interface ApplyReport {
+  moved: MovedTarget[];
+  // Writes the metamodel or persisted state refused, each prefixed with the staged target's name.
+  rejected: string[];
+  // Contradictions the Change Set would introduce into its System — not those it already had.
+  introduced: { rule: string; finding: string }[];
+  // Gaps it would open, likewise.
+  opened: { rule: string; finding: string; topDown: string; bottomUp: string }[];
+}
+
+// Apply every staged change inside the caller's transaction (which holds the write lock), in
+// dependency order: definitions, then elements, then deletions — each through the ordinary write,
+// versioned with the Change Set. `stopAtFirst` is Commit (the first refusal ends it); otherwise
+// (Preview) each change runs in its own savepoint and every refusal is collected.
+async function applyStaged(
+  c: PoolClient, cs: ChangeSetRow, staged: StagedRow[],
+  opts: { committedBy?: string | null; stopAtFirst: boolean },
+): Promise<ApplyReport> {
+  const report: ApplyReport = { moved: [], rejected: [], introduced: [], opened: [] };
+
+  // Commit Refuses Moved Baselines: every target is still at the version it was staged against.
+  for (const s of staged) {
+    const table = s.target_kind === "Element" ? "contour_element" : DEF_TABLE[s.target_kind as DefKind].table;
+    const cur = (await c.query<{ version: number; name: string }>(
+      `SELECT version, name FROM ${table} WHERE id = $1`, [s.target_id])).rows[0];
+    const currentVersion = cur?.version ?? 0;
+    if (currentVersion !== s.base_version) report.moved.push({
+      targetKind: s.target_kind, id: s.target_id, name: String(s.payload?.name ?? cur?.name ?? s.target_id),
+      baseVersion: s.base_version, currentVersion,
+    });
+  }
+  if (report.moved.length && opts.stopAtFirst) return report;
+
+  const before = await checkModel(cs.system_id, c);
+  const prov = (s: StagedRow) => ({ changeNote: s.change_note ?? cs.title, changedBy: opts.committedBy ?? null, changeSetId: cs.id });
+  const label = (s: StagedRow) => String(s.payload?.name ?? s.target_id);
+
+  const defs = staged.filter((s) => s.target_kind !== "Element");
+  const els = staged.filter((s) => s.target_kind === "Element");
+  const ordered = [
+    ...defs.filter((d) => d.operation === "store"),
+    ...els.filter((s) => s.operation === "store").sort((a, b) =>
+      STORE_ORDER.indexOf(String(a.payload?.elementType)) - STORE_ORDER.indexOf(String(b.payload?.elementType))
+      || Number(a.seq) - Number(b.seq)),
+    ...els.filter((e) => e.operation === "delete"),
+    ...defs.filter((d) => d.operation === "delete"),
+  ];
+
+  const applyOne = async (s: StagedRow) => {
+    const p = s.payload ?? {};
+    if (s.target_kind === "Element") {
+      if (s.operation === "delete") { await deleteElementTx(c, s.target_id, prov(s)); return; }
+      await storeElementTx(c, {
+        element: { id: s.target_id, name: String(p.name), elementType: p.elementType as ElementTypeT, systemId: (p.systemId as string | null) ?? null },
+        record: (p.record ?? {}) as Record<string, unknown>,
+        relationships: (p.relationships ?? []) as never,
+        ...prov(s),
+      }, new Set<string>());
+      return;
+    }
+    const k = s.target_kind as DefKind;
+    if (s.operation === "delete") await deleteDefinitionTx(c, DEF_TABLE[k].table, k, DEF_TABLE[k].field, String(p.name), prov(s));
+    else await storeDefinitionTx(c, DEF_TABLE[k].table, k, s.target_id, String(p.name), String(p.description), prov(s));
+  };
+  const refusal = (e: unknown): string[] | null => {
+    if (e instanceof ElementRejected) return e.violations;
+    if (e instanceof InvalidDefinition || e instanceof NameTaken || e instanceof StillReferenced) return [e.message];
+    return null;
+  };
+
+  for (const s of ordered) {
+    if (!opts.stopAtFirst) await c.query("SAVEPOINT staged_change");
+    try {
+      await applyOne(s);
+      if (!opts.stopAtFirst) await c.query("RELEASE SAVEPOINT staged_change");
+    } catch (e) {
+      const why = refusal(e);
+      if (!why) throw e;
+      report.rejected.push(...why.map((v) => `${label(s)}: ${v}`));
+      if (opts.stopAtFirst) return report;
+      await c.query("ROLLBACK TO SAVEPOINT staged_change");
+    }
+  }
+
+  const after = await checkModel(cs.system_id, c);
+  const key = (x: { rule: string; finding: string }) => `${x.rule}\u0000${x.finding}`;
+  const had = new Set(before.contradictions.map(key));
+  const hadGap = new Set(before.gaps.map(key));
+  report.introduced = after.contradictions.filter((x) => !had.has(key(x)));
+  report.opened = after.gaps.filter((x) => !hadGap.has(key(x)));
+  return report;
+}
+
+const stagedOf = async (c: PoolClient, csId: string) => (await c.query<StagedRow>(
+  "SELECT * FROM contour_staged_change WHERE change_set_id = $1 ORDER BY seq", [csId])).rows;
+
 export async function commitChangeSet(id: string, opts: { committedBy?: string | null } = {}): Promise<ChangeSet> {
   return withTransaction(async (c) => {
     await lockElementWrites(c);
     const cs = await loadChangeSet(c, id, true);
     if (cs.status !== "draft") throw new NotADraft(cs.status);
-    const staged = (await c.query<StagedRow>(
-      "SELECT * FROM contour_staged_change WHERE change_set_id = $1 ORDER BY seq", [cs.id])).rows;
-
-    // Commit Refuses Moved Baselines: every target is still at the version it was staged against.
-    const moved: MovedTarget[] = [];
-    for (const s of staged) {
-      const table = s.target_kind === "Element" ? "contour_element" : DEF_TABLE[s.target_kind as DefKind].table;
-      const cur = (await c.query<{ version: number; name: string }>(
-        `SELECT version, name FROM ${table} WHERE id = $1`, [s.target_id])).rows[0];
-      const currentVersion = cur?.version ?? 0;
-      if (currentVersion !== s.base_version) moved.push({
-        targetKind: s.target_kind, id: s.target_id, name: String(s.payload?.name ?? cur?.name ?? s.target_id),
-        baseVersion: s.base_version, currentVersion,
-      });
-    }
-    if (moved.length) throw new BaselineMoved(moved);
-
-    const before = await checkModel(cs.system_id, c);
-    const prov = (s: StagedRow) => ({ changeNote: s.change_note ?? cs.title, changedBy: opts.committedBy ?? null, changeSetId: cs.id });
-    const label = (s: StagedRow) => String(s.payload?.name ?? s.target_id);
-    const rejected = (s: StagedRow, why: string[]) => new ElementRejected(why.map((v) => `${label(s)}: ${v}`));
-
-    const defs = staged.filter((s) => s.target_kind !== "Element");
-    const els = staged.filter((s) => s.target_kind === "Element");
-    const storedEls = els.filter((s) => s.operation === "store").sort((a, b) =>
-      STORE_ORDER.indexOf(String(a.payload?.elementType)) - STORE_ORDER.indexOf(String(b.payload?.elementType))
-      || Number(a.seq) - Number(b.seq));
-
-    let at: StagedRow | null = null; // the staged change being applied, to name it in a rejection
-    try {
-      for (const s of defs.filter((d) => d.operation === "store")) {
-        at = s;
-        const k = s.target_kind as DefKind;
-        await storeDefinitionTx(c, DEF_TABLE[k].table, k, s.target_id, String(s.payload?.name), String(s.payload?.description), prov(s));
-      }
-      for (const s of storedEls) {
-        at = s;
-        const p = s.payload ?? {};
-        await storeElementTx(c, {
-          element: { id: s.target_id, name: String(p.name), elementType: p.elementType as ElementTypeT, systemId: (p.systemId as string | null) ?? null },
-          record: (p.record ?? {}) as Record<string, unknown>,
-          relationships: (p.relationships ?? []) as never,
-          ...prov(s),
-        }, new Set<string>());
-      }
-      for (const s of els.filter((e) => e.operation === "delete")) { at = s; await deleteElementTx(c, s.target_id, prov(s)); }
-      for (const s of defs.filter((d) => d.operation === "delete")) {
-        at = s;
-        const k = s.target_kind as DefKind;
-        await deleteDefinitionTx(c, DEF_TABLE[k].table, k, DEF_TABLE[k].field, String(s.payload?.name), prov(s));
-      }
-    } catch (e) {
-      // Any refusal rolls the whole transaction back; the draft stays as it was.
-      if (at && e instanceof ElementRejected) throw rejected(at, e.violations);
-      if (at && (e instanceof InvalidDefinition || e instanceof NameTaken || e instanceof StillReferenced))
-        throw rejected(at, [e.message]);
-      throw e;
-    }
-
-    // Contradictions the Change Set introduces — not those the System already had — reject it.
-    const key = (x: { rule: string; finding: string }) => `${x.rule}\u0000${x.finding}`;
-    const had = new Set(before.contradictions.map(key));
-    const introduced = (await checkModel(cs.system_id, c)).contradictions.filter((x) => !had.has(key(x)));
-    if (introduced.length) throw new ElementRejected(introduced.map((x) => `[${x.rule}] ${x.finding}`));
-
+    // Any refusal throws, which rolls the whole transaction back; the draft stays as it was.
+    const r = await applyStaged(c, cs, await stagedOf(c, cs.id), { ...opts, stopAtFirst: true });
+    if (r.moved.length) throw new BaselineMoved(r.moved);
+    if (r.rejected.length) throw new ElementRejected(r.rejected);
+    if (r.introduced.length) throw new ElementRejected(r.introduced.map((x) => `[${x.rule}] ${x.finding}`));
     const row = (await c.query<ChangeSetRow>(
       "UPDATE contour_change_set SET status = 'committed', committed_at = now() WHERE id = $1 RETURNING *", [cs.id])).rows[0];
     return dto(row);
   });
+}
+
+// ---------------------------------------------------------------------------
+// Preview Change Set
+// ---------------------------------------------------------------------------
+export interface ChangeSetPreview extends ChangeSetDiff {
+  // For a draft: whether Commit would succeed now, and every reason it would not.
+  wouldCommit: boolean | null;
+  moved: MovedTarget[];
+  rejected: string[];
+  contradictions: { rule: string; finding: string }[];
+  gaps: { rule: string; finding: string; topDown: string; bottomUp: string }[];
+}
+
+class PreviewRollback extends Error {}
+
+// Applies a draft exactly as Commit would, in a transaction that is always rolled back, under the
+// write lock like any write; reports every refusal instead of raising it. Nothing is kept
+// (Guardrail: Read-only function). A Change Set that is no longer a draft is shown as Diff Change
+// Set shows it.
+export async function previewChangeSet(id: string): Promise<ChangeSetPreview> {
+  const diff = await diffChangeSet(id);
+  if (!diff.draft) return { ...diff, wouldCommit: null, moved: [], rejected: [], contradictions: [], gaps: [] };
+  let report: ApplyReport | null = null;
+  try {
+    await withTransaction(async (c) => {
+      await lockElementWrites(c);
+      const cs = await loadChangeSet(c, id);
+      report = await applyStaged(c, cs, await stagedOf(c, cs.id), { stopAtFirst: false });
+      throw new PreviewRollback();
+    });
+  } catch (e) {
+    if (!(e instanceof PreviewRollback)) throw e;
+  }
+  const r = report as unknown as ApplyReport;
+  return {
+    ...diff,
+    wouldCommit: !r.moved.length && !r.rejected.length && !r.introduced.length,
+    moved: r.moved, rejected: r.rejected, contradictions: r.introduced, gaps: r.opened,
+  };
 }
 
 // ---------------------------------------------------------------------------

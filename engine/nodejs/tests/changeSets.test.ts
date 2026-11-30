@@ -221,3 +221,58 @@ test("an element healed by the commit is versioned with the Change Set and shown
   assert.equal(healed?.cascaded, true);
   assert.ok(healed?.changes.some((c) => c.field === "relationships" && c.kind === "added"));
 });
+
+// --- Preview Change Set (Requirements: Preview Validates The Merged State, Draft Changes Never
+// Affect Current State; Guardrail: Read-only function).
+
+test("a preview applies the draft as commit would, keeps nothing and says it would commit", { skip }, async () => {
+  const sys = await newSystem();
+  const set = await cs.openChangeSet({ systemId: sys.id, title: "preview me" });
+  const fn = await stageEl(set.id, { name: "Quote", elementType: "Function", record: { description: "q", result: "Quoted" } });
+
+  const p = await cs.previewChangeSet(set.id);
+  assert.equal(p.draft, true);
+  assert.equal(p.wouldCommit, true);
+  assert.deepEqual([p.moved, p.rejected, p.contradictions], [[], [], []]);
+  assert.ok(p.gaps.some((g) => g.finding.includes("Quote")), "a Function no Component performs is a gap it would open");
+  assert.equal(p.changes[0].name, "Quote");
+
+  assert.equal((await svc.retrieveElements([fn.targetId])).length, 0, "nothing kept");
+  assert.equal((await svc.pool.query("SELECT 1 FROM contour_element_version WHERE element_id = $1", [fn.targetId])).rowCount, 0);
+  assert.equal((await cs.listChangeSets(sys.id))[0].changeSet.status, "draft");
+  assert.equal((await cs.commitChangeSet(set.id)).status, "committed", "and commit then agrees");
+});
+
+test("a preview names every reason the commit would be refused at once", { skip }, async () => {
+  const sys = await newSystem();
+  const fn = await svc.storeElement({
+    element: { name: "Bill", elementType: T("Function"), systemId: sys.id }, record: { description: "v1", result: "Billed" },
+  });
+  const set = await cs.openChangeSet({ systemId: sys.id, title: "two problems" });
+  await stageEl(set.id, { name: "Bill", elementType: "Function", record: { description: "cs", result: "Billed" } }, fn.id);
+  await stageEl(set.id, { name: "Send Invoice", elementType: "Event", record: { description: "not past tense" } });
+  await stageEl(set.id, { name: "Collect", elementType: "Function", record: { description: "ok", result: "Collected" } });
+  await svc.storeElement({
+    element: { id: fn.id, name: "Bill", elementType: T("Function"), systemId: sys.id }, record: { description: "direct", result: "Billed" },
+  });
+
+  const p = await cs.previewChangeSet(set.id);
+  assert.equal(p.wouldCommit, false);
+  assert.deepEqual(p.moved.map((m) => [m.name, m.baseVersion, m.currentVersion]), [["Bill", 1, 2]]);
+  assert.ok(p.rejected.some((v) => v.startsWith("Send Invoice:")));
+  assert.ok(p.gaps.some((g) => g.finding.includes("Collect")), "the changes that would apply are still checked");
+  const [now] = await svc.retrieveElements([fn.id]);
+  assert.equal(now.record?.body.description, "direct", "nothing kept");
+  await assert.rejects(cs.commitChangeSet(set.id), (e: unknown) => e instanceof errors.BaselineMoved);
+});
+
+test("previewing a Change Set that is no longer a draft shows it as committed", { skip }, async () => {
+  const sys = await newSystem();
+  const set = await cs.openChangeSet({ systemId: sys.id, title: "done" });
+  await stageEl(set.id, { name: "Settle", elementType: "Function", record: { description: "s", result: "Settled" } });
+  await cs.commitChangeSet(set.id);
+  const p = await cs.previewChangeSet(set.id);
+  assert.deepEqual([p.draft, p.wouldCommit], [false, null]);
+  assert.equal(p.changes[0].name, "Settle");
+  await assert.rejects(cs.previewChangeSet(randomUUID()), (e: unknown) => e instanceof errors.NotFound);
+});

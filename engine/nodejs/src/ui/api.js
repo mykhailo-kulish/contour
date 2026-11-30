@@ -69,6 +69,10 @@ export const api = {
   // View Element History — an element's versions (newest first), and the typed
   // delta between two of them (omitted: latest vs the one before).
   versions: (id) => call("GET", `/elements/${encodeURIComponent(id)}/versions`).then((r) => (r && r.items) || []),
+  // Review Change Set — a System's Change Sets, and one of them before/after (a draft also says
+  // whether it would commit and why not).
+  changeSets: (systemId) => call("GET", `/systems/${encodeURIComponent(systemId)}/change-sets`).then((r) => (r && r.items) || []),
+  changeSet: (id) => call("GET", `/change-sets/${encodeURIComponent(id)}`),
   diff: (id, from, to) => {
     const q = new URLSearchParams();
     if (from != null) q.append("from", from);

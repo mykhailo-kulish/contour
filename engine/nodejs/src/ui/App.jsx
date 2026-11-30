@@ -23,7 +23,7 @@ export function App() {
   const [sel, setSel] = useState(null);          // selected element id (incl. def pseudo-ids)
   const [open, setOpen] = useState({});          // expand state: key -> bool (sys:/actor:/comp:/grp:)
   const [groupBy, setGroupBy] = useState({});    // systemId -> "actor" | "component" (default actor)
-  const [pane, setPane] = useState("form");      // center pane: "form" | "diagram" | "history" (part of the shareable view)
+  const [pane, setPane] = useState("form");      // center pane: "form" | "diagram" | "history" | "changes" (part of the shareable view)
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);   // transient "Link copied" feedback
   // Shareable View URL (requirement: Shareable View URL). The view parsed from
@@ -92,7 +92,7 @@ export function App() {
     const grouping = groupBy[systemId] || "actor";
     const view = { systemId, elementId: current.id, grouping };
     // The pane only matters for an element that has a diagram — or, for any element, its History.
-    if (current.id !== systemId || pane === "history") view.pane = pane;
+    if (current.id !== systemId || pane === "history" || pane === "changes") view.pane = pane;
     return view;
   }, [current, groupBy, pane]);
 

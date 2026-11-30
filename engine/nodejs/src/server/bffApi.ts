@@ -14,6 +14,7 @@
 // unreachable here and kept only for transport parity).
 import type { FastifyInstance, FastifyReply } from "fastify";
 import * as svc from "../core/service.js";
+import * as cs from "../core/changeSets.js";
 import { checkModel } from "../core/checkModel.js";
 import { exportGraph } from "../core/render.js";
 import {
@@ -198,6 +199,22 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
       const q = req.query as Record<string, string>;
       const num = (v?: string) => (v && /^\d+$/.test(v) ? Number(v) : undefined);
       return await svc.diffElement((req.params as { id: string }).id, num(q.from), num(q.to));
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
+
+  // --- Review Change Set -> List Change Sets / Preview Change Set (read-only) ---
+  app.get("/bff/systems/:id/change-sets", async (req, reply) => {
+    try {
+      return { items: await cs.listChangeSets((req.params as { id: string }).id) };
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
+  app.get("/bff/change-sets/:id", async (req, reply) => {
+    try {
+      return await cs.previewChangeSet((req.params as { id: string }).id);
     } catch (e) {
       return fail(reply, e);
     }

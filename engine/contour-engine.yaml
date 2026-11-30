@@ -666,7 +666,14 @@ System:
           record field, a renamed name, a moved System, an added or removed relationship, a single
           step), whether it was added, removed or changed, its value and what it means for the code.
           The tab is shareable like the others (?v=history) and read-only: it makes no write and
-          offers no restore."
+          offers no restore. On a System, a further tab, Changes, is Review Change Set: it lists the
+          System's Change Sets newest first — title, ticket, status, who opened it and, for a draft,
+          what it stages — and opening one shows it before and after: each touched element and
+          definition with what changed, its value and what it means for the code, any element healed
+          by a commit marked as cascaded, the elements in every System that reference a changed
+          definition, and for a draft whether it would commit — the contradictions it would
+          introduce and the gaps it would open. Shareable as ?v=changes. Read-only: the Console
+          neither stages, commits nor abandons; those go through the Contour MCP Server."
         designSystem:
           font: Roboto (400/500/700), system-ui fallback; monospace (ui-monospace, Menlo, Consolas) for the
             schema notation preview
@@ -1221,15 +1228,20 @@ System:
       alternatives:
         Not Found: No Change Set has this id.
       behavior: Applies the staged changes in the order Commit Change Set would (definitions, then
-        elements, then deletions) inside a transaction that is always rolled back, so each element
-        is validated as it would be stored over the changes before it. It then runs Check Model on
-        the System over that state and reports the contradictions the Change Set would introduce,
+        elements, then deletions) inside a transaction that is always rolled back, under the
+        engine-wide write lock like any write (so it cannot deadlock with one), so each element is
+        validated as it would be stored over the changes before it. It then runs Check Model on the
+        System over that state and reports the contradictions the Change Set would introduce,
         separately from the System's existing ones, and the gaps it would open. Returns the Diff
-        Change Set delta alongside, labelled as a draft.
+        Change Set delta alongside, labelled as a draft. A refusal Commit would make — a moved
+        baseline, a contradiction, a write the metamodel rejects — is reported, not raised, and
+        every staged change is still tried, so the preview names all of them at once. A Change Set
+        that is no longer a draft is shown as Diff Change Set shows it.
       requirements:
         - Preview Validates The Merged State
         - Draft Changes Never Affect Current State
         - Definition Change Shows Its Impact
+        - Concurrent Writes Never Deadlock
       guardrails:
         - Read-only function
       x-notes:
@@ -1419,14 +1431,16 @@ System:
         definition looks like now and what it would become, which other elements are affected by a
         changed definition, and whether the model would still hold together."
       steps:
+        - calls: List Change Sets
         - calls: Preview Change Set
           becomes:
             Not Found: No Such Change Set
       result: Reviewed
       alternatives:
         No Such Change Set: No Change Set has this id.
-      behavior: "Read-only: the Console reviews a Change Set here but does not commit or abandon it; those
-        are reached through the Contour MCP Server."
+      behavior: "Read-only: lists the System's Change Sets, then shows the chosen one through Preview
+        Change Set. The Console reviews a Change Set here but does not stage, commit or abandon it;
+        those are reached through the Contour MCP Server."
       requirements:
         - Readable By Business Users
         - Works In A Browser

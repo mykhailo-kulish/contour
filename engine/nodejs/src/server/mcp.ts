@@ -322,6 +322,14 @@ export function buildMcpServer(): McpServer {
       catch (e) { return changeSetFailure(e); }
     });
 
+  mcp.tool("preview_change_set",
+    "Show a draft Change Set as it would land, without applying anything: the diff_change_set before/after and impact, plus whether commit_change_set would succeed now (wouldCommit) and every reason it would not — targets that moved (moved), writes the metamodel would refuse (rejected), contradictions it would introduce into the System (contradictions) — and the gaps it would open. A Change Set that is no longer a draft is shown as diff_change_set shows it. Read-only.",
+    { id: z.string() },
+    async (a) => {
+      try { return text({ outcome: "Previewed", ...(await cs.previewChangeSet(a.id)) }); }
+      catch (e) { return changeSetFailure(e); }
+    });
+
   mcp.tool("commit_change_set",
     "Apply a draft Change Set as one unit: every staged change is written in one transaction (definitions, then elements, then deletions), each version tagged with the Change Set. Refused as a whole — the draft left as it was — when a target moved since it was staged (Baseline Moved, naming each), or when the merged result contradicts the metamodel or introduces a contradiction into the System (Rejected).",
     { id: z.string() },
