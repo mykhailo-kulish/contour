@@ -70,6 +70,14 @@ function poolConfig(): pg.PoolConfig {
 
 export const pool = new Pool(poolConfig());
 
+// An idle pooled connection can die underneath us — the network drops, the laptop sleeps, the
+// managed database fails over. pg reports that as an 'error' event on the pool; with no listener
+// Node treats it as unhandled and the whole engine exits. The dead client is already discarded by
+// the pool, and the next query opens a fresh connection (with a fresh IAM token), so log and go on.
+pool.on("error", (err) => {
+  console.error(JSON.stringify({ level: 40, msg: "idle database connection lost; it will be replaced", error: String(err?.message ?? err) }));
+});
+
 // A transaction client the read helpers below use instead of the pool, for code run inside
 // `runOnClient` — so a read-only projection (Export Graph, Check Model) can be built over the
 // uncommitted state of an open transaction without threading a client through every function.
