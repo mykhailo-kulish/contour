@@ -3,35 +3,46 @@
 // This is NOT a modeled Interface and NOT a public REST API — it is the
 // transport of the built-in Console (the Meanings UI, now the engine's own
 // Console) over the one core (core/service). It calls exactly the same engine
-// Functions the MCP Server and the old /ui-api binding call, in-process. There
-// is no service hop: the Console's Functions (Explore Models, Open Model, Read
-// Element, Save Element, Check Model in View, Define Requirement or Guardrail)
-// are performed here, each calling the core Functions directly.
+// Functions the MCP Server calls, in-process. There is no service hop: the
+// Console's Functions (Explore Models, Open Model, Read Element, Save Element,
+// Check Model in View, Define Requirement or Guardrail, Start Change Set, Commit
+// Change Set In View, Revert Change Set In View, View Element History, Review
+// Change Set) are performed here, each calling the core Functions directly.
+//
+// Projection: every read takes an optional `cs` (a Change Set id) and reads
+// through that Change Set (core/projection: a draft overlaid, a committed one
+// marked). Writes: with `changeSetId` in the body, Save stages into that Change
+// Set; without, it writes directly to the baseline.
 //
 // The route shapes and error contract match what the Console UI (src/ui/api.js)
-// expects: 404 -> NotFound, 422 { violations } -> Rejected, 503 -> Catalog
-// Unavailable (an in-process core has no "unreachable", so 503 is effectively
-// unreachable here and kept only for transport parity).
-import type { FastifyInstance, FastifyReply } from "fastify";
+// expects: 404 -> NotFound, 409 -> Version Conflict, 422 { violations } ->
+// Rejected, 503 -> Catalog Unavailable.
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import * as svc from "../core/service.js";
 import * as cs from "../core/changeSets.js";
+import * as proj from "../core/projection.js";
 import { checkModel } from "../core/checkModel.js";
 import { exportGraph } from "../core/render.js";
 import { exportGraphWithChanges } from "../core/graphHistory.js";
 import {
-  ElementRejected, InvalidDefinition, NameTaken, NoSuchChangeSet, NoSuchRevision, NotFound, VersionConflict,
+  BaselineMoved, ChangeSetNotOpen, ElementRejected, InvalidDefinition, NameTaken, NoSuchChangeSet, NoSuchRevision,
+  NotADraft, NotFound, OutsideChangeSetSystem, VersionConflict,
 } from "../core/errors.js";
 import type { ElementRow, DefinitionRow, RelationshipRow, RecordRow } from "../core/service.js";
 
-const el = (e: ElementRow) => ({
+type Marked<T> = T & { change?: string };
+const el = (e: Marked<ElementRow>) => ({
   id: e.id, name: e.name, version: e.version, systemId: e.system_id, elementType: e.element_type,
+  ...(e.change ? { change: e.change } : {}),
 });
 const rel = (r: RelationshipRow) => ({
   id: r.id, fromElementId: r.from_element_id, toElementId: r.to_element_id, verb: r.verb,
   from: { id: r.from_element_id, name: r.from_name, elementType: r.from_type, systemId: r.from_system_id },
   to: { id: r.to_element_id, name: r.to_name, elementType: r.to_type, systemId: r.to_system_id },
 });
-const def = (d: DefinitionRow) => ({ id: d.id, name: d.name, description: d.description, version: d.version });
+const def = (d: Marked<DefinitionRow>) => ({
+  id: d.id, name: d.name, description: d.description, version: d.version, ...(d.change ? { change: d.change } : {}),
+});
 const recordDto = (record: RecordRow | null) =>
   record ? { id: record.id, elementId: record.element_id, body: record.body } : null;
 
@@ -46,19 +57,53 @@ function fail(reply: FastifyReply, e: unknown) {
   if (e instanceof VersionConflict) {
     return reply.code(409).send({ outcome: "Version Conflict", currentVersion: e.currentVersion });
   }
+  if (e instanceof BaselineMoved) return reply.code(409).send({ outcome: "Baseline Moved", moved: e.moved });
+  if (e instanceof ChangeSetNotOpen || e instanceof OutsideChangeSetSystem || e instanceof NotADraft) {
+    return reply.code(409).send({ outcome: "Change Set Not Open", detail: e.message });
+  }
   throw e;
 }
 
-// Save Element's write: the editor's element, record and the version it was opened at (Stale Writes
-// Are Refused). Provenance is set here, never taken from the browser.
-function saveRequest(body: unknown) {
-  const b = (body ?? {}) as Record<string, unknown>;
+// Console Writes Name Their Modeler: the self-declared name the Console sends (x-contour-modeler),
+// recorded as "<name> via Contour Console". Until proper authentication it labels, it does not prove.
+function modeler(req: FastifyRequest): string {
+  const raw = String(req.headers["x-contour-modeler"] ?? "");
+  let name = "";
+  try { name = decodeURIComponent(raw); } catch { name = raw; }
+  name = name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 40);
+  return name ? `${name} via Contour Console` : "Contour Console";
+}
+
+const csOf = (req: FastifyRequest): string | null => {
+  const q = (req.query as Record<string, string>)?.cs;
+  const b = (req.body as Record<string, unknown> | undefined)?.cs;
+  const v = typeof q === "string" && q ? q : typeof b === "string" && b ? b : null;
+  return v;
+};
+
+// Save Element's direct write: the editor's element, record and the version it was opened at
+// (Stale Writes Are Refused). Provenance is set here, never taken from the browser body.
+function saveRequest(req: FastifyRequest) {
+  const b = (req.body ?? {}) as Record<string, unknown>;
   return {
     element: b.element, record: b.record, relationships: b.relationships,
     expectedVersion: typeof b.expectedVersion === "number" ? b.expectedVersion : undefined,
     changeNote: typeof b.changeNote === "string" ? b.changeNote : undefined,
-    changedBy: "Contour Console",
+    changedBy: modeler(req),
   } as never;
+}
+
+// Save Element while a Change Set is active: stage the element into it instead.
+async function stageElement(req: FastifyRequest, changeSetId: string, body: unknown = req.body) {
+  const b = (body ?? {}) as { element?: { id?: string; name?: string; elementType?: string }; record?: unknown; expectedVersion?: number };
+  const e = b.element ?? {};
+  const staged = await cs.stageChange({
+    changeSetId, targetKind: "Element", operation: "store", id: e.id || null,
+    payload: { name: e.name, elementType: e.elementType, record: b.record ?? {} },
+    expectedVersion: typeof b.expectedVersion === "number" ? b.expectedVersion : null,
+    stagedBy: modeler(req),
+  });
+  return { outcome: "Staged", element: { id: staged.targetId, name: e.name, version: staged.baseVersion, elementType: e.elementType, change: staged.baseVersion === 0 ? "added" : "changed" } };
 }
 
 export async function registerBffApi(app: FastifyInstance): Promise<void> {
@@ -76,13 +121,13 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
     }
   });
 
-  // --- Open Model -> Retrieve System Scope ---
-  // The System plus a light index of every element in its scope (summary + the
-  // uses/requirements/guardrails reference lists the tree nests by; no bodies,
-  // no relationships). Tree Loads Without Per-Element Fetches.
+  // --- Open Model -> Retrieve System Scope (through the selected Change Set, if any) ---
   app.get("/bff/model/:systemId", async (req, reply) => {
     try {
-      const { system, elements } = await svc.retrieveSystemScope((req.params as { systemId: string }).systemId);
+      const systemId = (req.params as { systemId: string }).systemId;
+      const c = csOf(req);
+      if (c) return await proj.retrieveSystemScopeThrough(systemId, c);
+      const { system, elements } = await svc.retrieveSystemScope(systemId);
       return { system, elements };
     } catch (e) {
       return fail(reply, e);
@@ -90,10 +135,11 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
   });
 
   // --- Read Element -> Retrieve Element ---
-  // One element's full record and relationships, to populate the editor form.
   app.get("/bff/elements/:id", async (req, reply) => {
     try {
-      const { element, record, relationships } = await svc.retrieveElement((req.params as { id: string }).id);
+      const id = (req.params as { id: string }).id;
+      const c = csOf(req);
+      const { element, record, relationships } = c ? await proj.retrieveElementThrough(id, c) : await svc.retrieveElement(id);
       return { element: el(element), record: recordDto(record), relationships: relationships.map(rel) };
     } catch (e) {
       return fail(reply, e);
@@ -101,13 +147,11 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
   });
 
   // --- Read Element -> Retrieve Elements (cross-reference hydration) ---
-  // The full records of a set of elements in one batch call, to hydrate an
-  // opened element's cross-reference set for the inspector (Elements Load In
-  // Bounded Queries) — not one request per neighbour.
   app.post("/bff/elements/batch", async (req, reply) => {
     try {
       const ids = ((req.body as { ids?: string[] })?.ids) || [];
-      const got = await svc.retrieveElements(ids);
+      const c = csOf(req);
+      const got = c ? await proj.retrieveElementsThrough(ids, c) : await svc.retrieveElements(ids);
       return got.map((g) => ({
         element: el(g.element), record: recordDto(g.record), relationships: g.relationships.map(rel),
       }));
@@ -117,13 +161,11 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
   });
 
   // --- Read Element -> Export Graph (Diagram View) ---
-  // The neutral node/edge graph for one element; a Function yields the
-  // step-ordered, depth-resolved Function View. The Console draws it with Mermaid.
   app.get("/bff/graph/:id", async (req, reply) => {
     try {
       const id = (req.params as { id: string }).id;
-      const csId = (req.query as Record<string, string>).cs;
-      return { graph: csId ? await exportGraphWithChanges(id, csId) : await exportGraph(id) };
+      const c = csOf(req);
+      return { graph: c ? await exportGraphWithChanges(id, c) : await exportGraph(id) };
     } catch (e) {
       return fail(reply, e);
     }
@@ -147,14 +189,12 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
     }
   });
 
-  // --- Open Model -> Resolve Requirements / Resolve Guardrails ---
-  // Batch-resolve the definitions the tree references by exact name, in one
-  // query each (Definitions Resolve In One Query) — so opening a model issues a
-  // fixed, small number of requests instead of one Search per distinct name.
+  // --- Open Model -> Resolve Requirements / Resolve Guardrails (through a Change Set, if any) ---
   app.post("/bff/requirements/resolve", async (req, reply) => {
     try {
       const names = ((req.body as { names?: string[] })?.names) || [];
-      return (await svc.resolveRequirements(names)).map(def);
+      const c = csOf(req);
+      return (c ? await proj.resolveRequirementsThrough(names, c) : await svc.resolveRequirements(names)).map(def);
     } catch (e) {
       return fail(reply, e);
     }
@@ -162,34 +202,28 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
   app.post("/bff/guardrails/resolve", async (req, reply) => {
     try {
       const names = ((req.body as { names?: string[] })?.names) || [];
-      return (await svc.resolveGuardrails(names)).map(def);
+      const c = csOf(req);
+      return (c ? await proj.resolveGuardrailsThrough(names, c) : await svc.resolveGuardrails(names)).map(def);
     } catch (e) {
       return fail(reply, e);
     }
   });
 
-  // --- Save Element -> Store Element (create; a new element has no id) ---
-  app.post("/bff/elements", async (req, reply) => {
+  // --- Save Element: direct (Store Element), or staged into the active Change Set (Stage Change) ---
+  const save = async (req: FastifyRequest, reply: FastifyReply) => {
     try {
-      const stored = await svc.storeElement(saveRequest(req.body));
+      const changeSetId = (req.body as Record<string, unknown>)?.changeSetId;
+      if (typeof changeSetId === "string" && changeSetId) return await stageElement(req, changeSetId);
+      const stored = await svc.storeElement(saveRequest(req));
       return { outcome: "Saved", element: el(stored) };
     } catch (e) {
       return fail(reply, e);
     }
-  });
-
-  // --- Save Element -> Store Element (update: body carries element.id) ---
-  app.post("/bff/elements/:id", async (req, reply) => {
-    try {
-      const stored = await svc.storeElement(saveRequest(req.body));
-      return { outcome: "Saved", element: el(stored) };
-    } catch (e) {
-      return fail(reply, e);
-    }
-  });
+  };
+  app.post("/bff/elements", save);
+  app.post("/bff/elements/:id", save);
 
   // --- View Element History -> List Element Versions / Diff Element ---
-  // Read-only: the versions of one element, and the typed delta between two of them.
   app.get("/bff/elements/:id/versions", async (req, reply) => {
     try {
       const items = await svc.listElementVersions((req.params as { id: string }).id);
@@ -208,12 +242,13 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
     }
   });
 
-  // --- Review Change Set -> List Change Sets / Preview Change Set (read-only) ---
+  // --- Review Change Set -> List Change Sets / Preview Change Set ---
   app.get("/bff/systems/:id/change-sets", async (req, reply) => {
     try {
       const q = req.query as Record<string, string>;
       const ids = q.elements ? q.elements.split(",").filter(Boolean) : null;
-      return { items: await cs.listChangeSets((req.params as { id: string }).id, null, ids) };
+      const items = await cs.listChangeSets((req.params as { id: string }).id, null, ids);
+      return { items: items.filter((x) => x.changeSet.status !== "abandoned") };
     } catch (e) {
       return fail(reply, e);
     }
@@ -225,35 +260,103 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
       return fail(reply, e);
     }
   });
+  // A Change Set's summary (title, status, System, how many changes it stages) — cheap, no diff.
+  app.get("/bff/change-sets/:id/summary", async (req, reply) => {
+    try {
+      return await cs.changeSetSummary((req.params as { id: string }).id);
+    } catch (e) {
+      return fail(reply, e instanceof NotFound ? new NoSuchChangeSet() : e);
+    }
+  });
 
-  // --- Check Model in View -> Check Model ---
+  // --- Start Change Set -> Open Change Set (+ Stage Change for the edit in hand) ---
+  app.post("/bff/change-sets", async (req, reply) => {
+    try {
+      const b = (req.body ?? {}) as { systemId?: string; title?: string; ticket?: string; first?: Record<string, unknown> };
+      if (!b.title?.trim()) return reply.code(422).send({ outcome: "Rejected", violations: ["A Change Set needs a title."] });
+      const opened = await cs.openChangeSet({ systemId: String(b.systemId), title: b.title, ticket: b.ticket, openedBy: modeler(req) });
+      let first: unknown = null;
+      let firstConflict: number | null = null;
+      if (b.first) {
+        try {
+          first = await stageElement(req, opened.id, b.first);
+        } catch (e) {
+          if (!(e instanceof VersionConflict)) throw e;
+          firstConflict = e.currentVersion; // Start Change Set's Version Conflict: open and active, edit not staged
+        }
+      }
+      return { outcome: "Started", changeSet: opened, first, ...(firstConflict != null ? { firstConflict } : {}) };
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
+
+  // --- Commit Change Set In View -> Commit Change Set ---
+  app.post("/bff/change-sets/:id/commit", async (req, reply) => {
+    try {
+      const done = await cs.commitChangeSet((req.params as { id: string }).id, { committedBy: modeler(req) });
+      return { outcome: "Committed", changeSet: done };
+    } catch (e) {
+      if (e instanceof NotFound) return fail(reply, new NoSuchChangeSet());
+      return fail(reply, e);
+    }
+  });
+
+  // --- Revert Change Set In View -> Delete Change Set (the Console asks for confirmation first) ---
+  app.delete("/bff/change-sets/:id", async (req, reply) => {
+    try {
+      await cs.deleteChangeSet((req.params as { id: string }).id);
+      return { outcome: "Reverted" };
+    } catch (e) {
+      if (e instanceof NotFound) return fail(reply, new NoSuchChangeSet());
+      return fail(reply, e);
+    }
+  });
+
+  // --- Check Model in View -> Check Model, or (an open draft selected) Preview Change Set ---
   app.get("/bff/check/:systemId", async (req, reply) => {
     try {
       const systemId = (req.params as { systemId: string }).systemId;
       if (!(await svc.systemExists(systemId))) return reply.code(404).send({ outcome: "No Such System" });
+      const c = csOf(req);
+      if (c) {
+        const s = await cs.changeSetSummary(c).catch(() => { throw new NoSuchChangeSet(); });
+        if (s.status === "draft" && s.systemId === systemId) {
+          // The draft's verdict: what committing it would introduce, and the gaps it would open.
+          const p = await cs.previewChangeSet(c);
+          const contradictions = [
+            ...p.moved.map((m) => ({ rule: "baseline moved", finding: `${m.name} changed since it was staged (v${m.baseVersion} → v${m.currentVersion}).` })),
+            ...p.rejected.map((r) => ({ rule: "rejected", finding: r })),
+            ...p.contradictions,
+          ];
+          return { contradictions, gaps: p.gaps, draft: { id: c, wouldCommit: p.wouldCommit } };
+        }
+      }
       return await checkModel(systemId);
     } catch (e) {
       return fail(reply, e);
     }
   });
 
-  // --- Define Requirement or Guardrail -> Store Requirement / Store Guardrail ---
-  app.put("/bff/requirements/:id", async (req, reply) => {
+  // --- Define Requirement or Guardrail -> Store Requirement / Store Guardrail, or Stage Change ---
+  const define = (kind: "Requirement" | "Guardrail") => async (req: FastifyRequest, reply: FastifyReply) => {
     try {
-      const body = req.body as { name: string; description: string };
-      const r = await svc.storeRequirement((req.params as { id: string }).id, body.name, body.description, { changedBy: "Contour Console" });
-      return { outcome: "Defined", definition: def(r) };
+      const id = (req.params as { id: string }).id;
+      const body = req.body as { name: string; description: string; changeSetId?: string };
+      if (body.changeSetId) {
+        const staged = await cs.stageChange({
+          changeSetId: body.changeSetId, targetKind: kind, operation: "store", id,
+          payload: { name: body.name, description: body.description }, stagedBy: modeler(req),
+        });
+        return { outcome: "Staged", definition: { id: staged.targetId, name: body.name, description: body.description, version: staged.baseVersion } };
+      }
+      const store = kind === "Requirement" ? svc.storeRequirement : svc.storeGuardrail;
+      const d = await store(id, body.name, body.description, { changedBy: modeler(req) });
+      return { outcome: "Defined", definition: def(d) };
     } catch (e) {
       return fail(reply, e);
     }
-  });
-  app.put("/bff/guardrails/:id", async (req, reply) => {
-    try {
-      const body = req.body as { name: string; description: string };
-      const g = await svc.storeGuardrail((req.params as { id: string }).id, body.name, body.description, { changedBy: "Contour Console" });
-      return { outcome: "Defined", definition: def(g) };
-    } catch (e) {
-      return fail(reply, e);
-    }
-  });
+  };
+  app.put("/bff/requirements/:id", define("Requirement"));
+  app.put("/bff/guardrails/:id", define("Guardrail"));
 }

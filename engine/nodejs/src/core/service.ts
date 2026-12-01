@@ -428,7 +428,7 @@ export interface ScopeEntry {
 // A record-body field normalized to a list of names. The tree's reference lists may be stored as
 // a string, an array, or (an Interface's exposes) an object keyed by name — mirror the UI's own
 // normalization so the engine and the client agree on what resolves.
-function nameList(v: unknown): string[] {
+export function nameList(v: unknown): string[] {
   if (v == null) return [];
   if (Array.isArray(v)) return v.map(String);
   if (typeof v === "string") return [v];

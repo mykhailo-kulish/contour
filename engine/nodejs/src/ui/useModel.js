@@ -13,7 +13,7 @@
 //   • a cross-System `uses` target hydrates its neighbour System on demand.
 // Every write goes back through the BFF to Contour; the hook invents nothing.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, CatalogUnavailable, Rejected, VersionConflict } from "./api.js";
+import { api, BaselineMoved, CatalogUnavailable, ChangeSetClosed, NotFound, Rejected, VersionConflict } from "./api.js";
 import {
   asList, readAlternatives, readResponse, readSchema, readShape, readSteps, statusOf,
 } from "./model.js";
@@ -91,6 +91,8 @@ function toEl(full) {
     // A System's own scope is itself; every other element's scope is its System.
     systemId: element.systemId ?? (kind === "System" ? element.id : null),
     version: element.version,
+    // The selected Change Set's mark for this element (added / removed / changed), if any.
+    change: element.change || null,
     hydrated: !!full.record,
     body,
     relationships: full.relationships || [],
@@ -128,6 +130,7 @@ function toScopeEl(entry, systemId) {
     name: entry.name,
     kind,
     systemId: kind === "System" ? entry.id : systemId,
+    change: entry.change || null,
     hydrated: false,
     body: {},
     relationships: [],
@@ -152,8 +155,34 @@ function toScopeEl(entry, systemId) {
   };
 }
 
-export function useModel() {
+// `projectionId`: the Change Set the Console is viewing (null = the current baseline). Reads go
+// through it (a draft overlaid, a committed one marked); while it is an open draft, writes stage
+// into it (Requirement: A Draft Is Read Where It Is Worked On).
+export function useModel(projectionId = null) {
   const [elements, setElements] = useState(null); // id -> el (summaries, overlaid with hydrated full records)
+  // The selected Change Set's summary { id, systemId, status, title, ticket, staged }, or null.
+  const [projection, setProjection] = useState(null);
+  const [projectionMissing, setProjectionMissing] = useState(false);
+  const projRef = useRef(null);
+  useEffect(() => { projRef.current = projection; }, [projection]);
+  const refreshProjection = useCallback(async () => {
+    if (!projectionId) { setProjection(null); setProjectionMissing(false); return null; }
+    try {
+      const p = await api.changeSetSummary(projectionId);
+      const usable = p && p.status !== "abandoned" ? p : null;
+      setProjection(usable); setProjectionMissing(!usable);
+      return usable;
+    } catch (e) {
+      setProjection(null); setProjectionMissing(e instanceof NotFound);
+      return null;
+    }
+  }, [projectionId]);
+  useEffect(() => { refreshProjection(); }, [refreshProjection]);
+  // The Change Set a read goes through: always the selected one (reads of elements outside its
+  // System come back unmarked); a System's scope only when it is that Change Set's System.
+  const csRead = () => projRef.current?.id || null;
+  const csFor = (systemId) => (projRef.current && projRef.current.systemId === systemId ? projRef.current.id : null);
+  const draftId = () => (projRef.current && projRef.current.status === "draft" ? projRef.current.id : null);
   const [systemIds, setSystemIds] = useState([]); // System element ids, in listing order
   const [reqDefs, setReqDefs] = useState([]); // [{id,name,description}]
   const [grDefs, setGrDefs] = useState([]);
@@ -195,8 +224,8 @@ export function useModel() {
       return (Array.isArray(hits) ? hits : []).filter((d) => d && typeof d.name === "string");
     };
     const [reqs, grs] = await Promise.all([
-      resolve(reqNames, api.resolveRequirements),
-      resolve(grNames, api.resolveGuardrails),
+      resolve(reqNames, (names) => api.resolveRequirements(names, csRead())),
+      resolve(grNames, (names) => api.resolveGuardrails(names, csRead())),
     ]);
     setReqDefs((prev) => mergeDefs(prev, reqs));
     setGrDefs((prev) => mergeDefs(prev, grs));
@@ -213,7 +242,7 @@ export function useModel() {
       // fetches (Tree Loads Without Per-Element Fetches).
       const scoped = await Promise.all(
         systems.map((s) =>
-          api.model(s.id)
+          api.model(s.id, csFor(s.id))
             .then((c) => ({ systemId: s.id, system: c.system, items: c.elements || [] }))
             .catch(() => ({ systemId: s.id, system: null, items: [] }))),
       );
@@ -228,14 +257,21 @@ export function useModel() {
       // come straight from the light scope, so this needs no full records).
       resolveDefs(Object.values(map));
       setSystemIds(systems.map((s) => s.id));
+      // Records already open stay open: re-read them (through the selection) in one batch call, so a
+      // change of projection or a staged save does not empty the editor.
+      const reopen = Object.values(elementsRef.current || {}).filter((e) => e.hydrated && map[e.id]).map((e) => e.id);
       setElements(map);
+      if (reopen.length) {
+        api.elements(reopen, csRead()).then((xs) => mergeEls(xs.map(toEl))).catch(() => {});
+      }
     } catch (e) {
       setElements({});
       setError(e instanceof CatalogUnavailable ? "Catalog Unavailable — Contour couldn't be reached." : String(e.message || e));
     }
-  }, [resolveDefs]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resolveDefs, projection?.id, projection?.status]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (!projectionId || projection || projectionMissing) load(); }, [load, projectionId, projection, projectionMissing]);
 
   // Hydrate one System: fetch the full record of every element scoped to it,
   // merge them in, resolve its referenced definitions, and mark it hydrated.
@@ -249,7 +285,7 @@ export function useModel() {
       .filter((id) => !cur[id] || !cur[id].hydrated);
     if (!want.length) return [];
     try {
-      const fulls = (await api.elements(want)).map(toEl);
+      const fulls = (await api.elements(want, csRead())).map(toEl);
       mergeEls(fulls);
       resolveDefs(fulls);
       return fulls;
@@ -279,7 +315,7 @@ export function useModel() {
   // Re-fetch one element's full record (on select / after an edit elsewhere).
   const refetchElement = useCallback(async (id) => {
     if (!id) return;
-    try { const el = await api.element(id).then(toEl); mergeEls([el]); }
+    try { const el = await api.element(id, csRead()).then(toEl); mergeEls([el]); }
     catch { /* leave as-is */ }
   }, [mergeEls]);
 
@@ -397,9 +433,38 @@ export function useModel() {
     if (neighbourIds.size) await hydrateElements([...neighbourIds]);
   }, [hydrateElements]);
 
+  // Show a write failure the way the Modeler can act on it.
+  const writeError = useCallback((e) => {
+    if (e instanceof Rejected) setError("Rejected by Contour: " + e.violations.join("; "));
+    else if (e instanceof VersionConflict) {
+      setError(`Someone else saved this element after you opened it (it is now at version ${e.currentVersion}). Nothing was saved — reopen it to see their change, then apply yours again.`);
+    } else if (e instanceof ChangeSetClosed) setError("The active Change Set was committed or reverted meanwhile; nothing was staged.");
+    else if (e instanceof CatalogUnavailable) setError("Catalog Unavailable — nothing was saved.");
+    else setError(String(e.message || e));
+  }, []);
+
+  // Place a new element: directly, or staged into the active Change Set.
+  const place = useCallback(async (payload) => {
+    const cs = draftId();
+    const res = await api.place(cs ? { ...payload, changeSetId: cs } : payload);
+    if (cs) refreshProjection();
+    return res;
+  }, [refreshProjection]);
+
   const save = useCallback(async (payload) => {
     try {
       const existing = payload.element.id;
+      const cs = draftId();
+      if (cs) {
+        // Save while a Change Set is active: stage into it, then re-read through it.
+        const res = await api.save(existing || "new", { ...payload, changeSetId: cs });
+        const newId = res?.element?.id || existing || null;
+        await load();
+        if (newId) await refetchElement(newId);
+        refreshProjection();
+        setError(null);
+        return newId;
+      }
       const res = existing ? await api.save(existing, payload) : await api.place(payload);
       const newId = res?.element?.id || existing || null;
       // A brand-new element (no prior id) or a System create can add a node to
@@ -413,29 +478,55 @@ export function useModel() {
       setError(null);
       return newId;
     } catch (e) {
-      if (e instanceof Rejected) setError("Rejected by Contour: " + e.violations.join("; "));
-      else if (e instanceof VersionConflict) {
-        setError(`Someone else saved this element after you opened it (it is now at version ${e.currentVersion}). Nothing was saved — reopen it to see their change, then apply yours again.`);
-      }
-      else if (e instanceof CatalogUnavailable) setError("Catalog Unavailable — nothing was saved.");
-      else setError(String(e.message || e));
+      writeError(e);
       throw e;
     }
-  }, [rehydrateElement, load]);
+  }, [rehydrateElement, load, refetchElement, refreshProjection, writeError]);
+
+  // Start a new Change Set from the Save menu, with the edit in hand as its first change. Returns
+  // the new Change Set's id (the caller makes it the projection).
+  const startChangeSet = useCallback(async ({ systemId, title, ticket, first }) => {
+    try {
+      const res = await api.startChangeSet({ systemId, title, ticket, first });
+      if (res.firstConflict != null) {
+        setError(`The Change Set is open, but this edit was not staged: someone saved the element after you opened it (now version ${res.firstConflict}).`);
+      } else setError(null);
+      return res.changeSet.id;
+    } catch (e) { writeError(e); throw e; }
+  }, [writeError]);
+
+  // Commit / revert the active Change Set. Return true when it is gone (the caller returns to the baseline).
+  const commitProjection = useCallback(async () => {
+    const p = projRef.current; if (!p) return false;
+    try { await api.commitChangeSet(p.id); setError(null); return true; }
+    catch (e) {
+      if (e instanceof BaselineMoved) {
+        setError("Not committed — changed on the baseline since they were staged: " + e.moved.map((x) => `${x.name} (v${x.baseVersion} → v${x.currentVersion})`).join(", ") + ". Re-open each, save it again into this Change Set, then commit.");
+      } else writeError(e);
+      return false;
+    }
+  }, [writeError]);
+  const revertProjection = useCallback(async () => {
+    const p = projRef.current; if (!p) return false;
+    try { await api.revertChangeSet(p.id); setError(null); return true; }
+    catch (e) { writeError(e); return false; }
+  }, [writeError]);
 
   const defineReq = useCallback(async (id, name, description) => {
-    try { await api.defineRequirement(id, { name, description }); setReqDefs((p) => mergeDefs(p, [{ id, name, description }])); setError(null); }
+    const cs = draftId();
+    try { await api.defineRequirement(id, { name, description, ...(cs ? { changeSetId: cs } : {}) }); setReqDefs((p) => mergeDefs(p, [{ id, name, description, ...(cs ? { change: "changed" } : {}) }])); if (cs) refreshProjection(); setError(null); }
     catch (e) { setError(e instanceof Rejected ? e.violations.join("; ") : String(e.message || e)); throw e; }
-  }, []);
+  }, [refreshProjection]);
   const defineGr = useCallback(async (id, name, description) => {
-    try { await api.defineGuardrail(id, { name, description }); setGrDefs((p) => mergeDefs(p, [{ id, name, description }])); setError(null); }
+    const cs = draftId();
+    try { await api.defineGuardrail(id, { name, description, ...(cs ? { changeSetId: cs } : {}) }); setGrDefs((p) => mergeDefs(p, [{ id, name, description, ...(cs ? { change: "changed" } : {}) }])); if (cs) refreshProjection(); setError(null); }
     catch (e) { setError(e instanceof Rejected ? e.violations.join("; ") : String(e.message || e)); throw e; }
-  }, []);
+  }, [refreshProjection]);
 
   const runCheck = useCallback(async (systemId) => {
     if (!systemId) return;
     try {
-      const res = await api.check(systemId);
+      const res = await api.check(systemId, csFor(systemId));
       setCheck((c) => ({ ...c, [systemId]: res }));
       setError(null);
     } catch (e) {
@@ -446,7 +537,8 @@ export function useModel() {
   return {
     elements, systemIds, world, defs, reqDefs, grDefs, error, setError,
     check, runCheck, status, scopeOf, componentOfFunction,
-    refetchElement, hydrateCrossRefs, hydrateFunctionTargets, hydrateKindOf, reload: load, save, defineReq, defineGr,
+    refetchElement, hydrateCrossRefs, hydrateFunctionTargets, hydrateKindOf, reload: load, save, place, defineReq, defineGr,
+    projection, projectionMissing, refreshProjection, startChangeSet, commitProjection, revertProjection,
   };
 }
 

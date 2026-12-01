@@ -104,10 +104,16 @@ function UsesList({ uses, elementsById, status, onOpen, onNewFunction }) {
   );
 }
 
+const CHANGE_COLOR = { added: C.green, removed: C.red, changed: C.amber };
+const CHANGE_TEXT = { added: "+ Added", removed: "− Removed", changed: "~ Changed" };
+
 export function Editor({
   element, world, elementsById, counts, reqOptions, grOptions,
   status, onOpen, onSave, onDefine, onNewFunction, saving, componentOfFunction, systemNameById,
   view: viewProp, onView, openChangeSet, onOpenChangeSet, onGoTo,
+  // Projection: `readOnly` for a committed Change Set (or an element it removed); `draftTitle` while a
+  // Change Set is active (Save stages into it); `onStartChangeSet(payload|null)` opens a new one.
+  readOnly = false, readOnlyReason = "", draftTitle = null, onStartChangeSet,
 }) {
   const [buf, setBuf] = useState(element);
   const [dirty, setDirty] = useState(false);
@@ -119,7 +125,8 @@ export function Editor({
   // Reseed when the selected element changes (by id) or reloads (by version).
   // Reset to the form view whenever a different element is opened — unless the
   // view is controlled by App (which decides the pane, e.g. from the URL).
-  useEffect(() => { setBuf(element); setDirty(false); if (onView == null) setViewState("form"); }, [element.id, element.version]);
+  useEffect(() => { setBuf(element); setDirty(false); if (onView == null) setViewState("form"); }, [element.id, element.version, element.change, openChangeSet]);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const patch = (p) => { setBuf((b) => ({ ...b, ...p })); setDirty(true); };
   const kind = buf.kind;
@@ -127,7 +134,15 @@ export function Editor({
   // definition pseudo-elements, which carry "req:"/"gr:" ids and no graph).
   const hasDiagram = !isDef(kind) && !!buf.id;
 
+  const buildPayload = () => ({
+    element: { id: buf.id || undefined, name: buf.name, elementType: kind, systemId: kind === "System" ? null : buf.systemId },
+    record: buildRecord(buf, world),
+    relationships: [],
+    ...(buf.id && Number.isInteger(buf.version) ? { expectedVersion: buf.version } : {}),
+  });
+
   const save = async () => {
+    if (readOnly) return;
     if (isDef(kind)) {
       await onDefine(buf);
       setDirty(false);
@@ -181,6 +196,17 @@ export function Editor({
 
       {view === "form" && (
       <>
+      {readOnly && (
+        <div role="note" style={{ fontSize: 13, color: C.amber, background: C.amberBg, borderRadius: 4, padding: "8px 12px" }}>
+          {readOnlyReason || "Read-only projection."}
+        </div>
+      )}
+      {buf.change && !readOnly && (
+        <div role="note" style={{ fontSize: 13, color: CHANGE_COLOR[buf.change], border: `1px solid ${CHANGE_COLOR[buf.change]}`, borderRadius: 4, padding: "6px 12px", alignSelf: "flex-start" }}>
+          {CHANGE_TEXT[buf.change]} in this Change Set
+        </div>
+      )}
+      <fieldset disabled={readOnly} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: "flex", flexDirection: "column", gap: 22 }}>
       <DescriptionField
         label={descLabel(kind)}
         value={buf.description}
@@ -227,23 +253,66 @@ export function Editor({
         />
       )}
 
-      <div style={{ display: "flex", gap: 10, alignItems: "center", paddingTop: 4 }}>
-        <button
-          onClick={save}
-          disabled={saving}
-          style={{
-            display: "inline-flex", alignItems: "center", gap: 8,
-            background: dirty ? C.accent : "transparent",
-            color: dirty ? "#0b0b0b" : C.text,
-            border: `1px solid ${dirty ? C.accent : C.lineStrong}`,
-            borderRadius: 4, padding: "0 18px", height: 40, fontSize: 14, fontWeight: 500,
-            textTransform: "uppercase", letterSpacing: "0.4px", cursor: "pointer",
-          }}
-        >
-          {saving ? "Saving…" : dirty ? "Save changes" : "Saved"}
-        </button>
-        {dirty && <span style={{ fontSize: 13, color: C.textDim }}>Unsaved changes — Contour will validate on save.</span>}
+      </fieldset>
+
+      {!readOnly && (
+      <div style={{ display: "flex", gap: 10, alignItems: "center", paddingTop: 4, position: "relative" }}>
+        {/* Save is a split button: Save (direct to the baseline, or into the active Change Set), and
+            a menu with Start a new Change Set… */}
+        <div style={{ display: "inline-flex" }}>
+          <button
+            onClick={save}
+            disabled={saving}
+            style={{
+              display: "inline-flex", alignItems: "center", gap: 8,
+              background: dirty ? C.accent : "transparent",
+              color: dirty ? "#0b0b0b" : C.text,
+              border: `1px solid ${dirty ? C.accent : C.lineStrong}`,
+              borderRadius: onStartChangeSet && !draftTitle ? "4px 0 0 4px" : 4,
+              padding: "0 18px", height: 40, fontSize: 14, fontWeight: 500,
+              textTransform: "uppercase", letterSpacing: "0.4px", cursor: "pointer",
+            }}
+          >
+            {saving ? "Saving…" : !dirty ? "Saved" : draftTitle ? "Save to Change Set" : "Save"}
+          </button>
+          {onStartChangeSet && !draftTitle && (
+            <button
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              aria-label="More save options"
+              onClick={() => setMenuOpen((o) => !o)}
+              style={{
+                background: dirty ? C.accent : "transparent", color: dirty ? "#0b0b0b" : C.text,
+                border: `1px solid ${dirty ? C.accent : C.lineStrong}`, borderLeft: `1px solid ${dirty ? "rgba(0,0,0,0.25)" : C.lineStrong}`,
+                borderRadius: "0 4px 4px 0", width: 36, height: 40, cursor: "pointer", fontSize: 12,
+              }}
+            >▾</button>
+          )}
+        </div>
+        {menuOpen && (
+          <div role="menu" style={{
+            position: "absolute", bottom: 46, left: 0, zIndex: 5, background: C.panel, border: `1px solid ${C.lineStrong}`,
+            borderRadius: 4, boxShadow: "0 4px 12px rgba(0,0,0,0.4)", minWidth: 240,
+          }}>
+            <button
+              role="menuitem"
+              type="button"
+              onClick={() => { setMenuOpen(false); onStartChangeSet(!isDef(kind) && dirty ? buildPayload() : null); }}
+              style={{ display: "block", width: "100%", textAlign: "left", background: "transparent", border: 0, color: C.text, padding: "10px 14px", fontSize: 14, cursor: "pointer" }}
+            >
+              Start a new Change Set…
+              <span style={{ display: "block", fontSize: 12, color: C.textDim, marginTop: 2 }}>
+                {dirty && !isDef(kind) ? "This edit becomes its first change; further saves go into it until you commit or revert." : "Further saves go into it until you commit or revert."}
+              </span>
+            </button>
+          </div>
+        )}
+        {dirty && <span style={{ fontSize: 13, color: C.textDim }}>
+          {draftTitle ? `Unsaved — Save stages it into “${draftTitle}”; nothing changes on the baseline until the Change Set is committed.` : "Unsaved changes — Contour will validate on save."}
+        </span>}
       </div>
+      )}
       </>
       )}
     </main>

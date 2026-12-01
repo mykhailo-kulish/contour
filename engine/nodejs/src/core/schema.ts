@@ -157,9 +157,12 @@ CREATE TABLE IF NOT EXISTS contour_staged_change (
   change_note   text,
   seq           bigserial,
   staged_at     timestamptz NOT NULL DEFAULT now(),
+  staged_by     varchar(64),
   PRIMARY KEY (change_set_id, target_kind, target_id)
 );
 CREATE INDEX IF NOT EXISTS ix_staged_change_target ON contour_staged_change (target_kind, target_id);
+-- Console Writes Name Their Modeler: who staged each change (added after the table was created).
+ALTER TABLE contour_staged_change ADD COLUMN IF NOT EXISTS staged_by varchar(64);
 CREATE INDEX IF NOT EXISTS ix_element_version_change_set ON contour_element_version (change_set_id)
   WHERE change_set_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ix_definition_version_change_set ON contour_definition_version (change_set_id)

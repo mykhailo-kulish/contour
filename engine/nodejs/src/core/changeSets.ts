@@ -36,6 +36,7 @@ interface ChangeSetRow {
 interface StagedRow {
   change_set_id: string; target_kind: TargetKind; target_id: string; operation: Operation;
   base_version: number; payload: Record<string, unknown> | null; change_note: string | null; seq: string;
+  staged_by: string | null;
 }
 
 export interface ChangeSet {
@@ -96,6 +97,7 @@ export interface StageRequest {
   payload?: Record<string, unknown> | null;
   expectedVersion?: number | null;
   changeNote?: string | null;
+  stagedBy?: string | null;
 }
 
 export async function stageChange(req: StageRequest): Promise<StagedChange> {
@@ -154,15 +156,15 @@ export async function stageChange(req: StageRequest): Promise<StagedChange> {
   // (unless the caller names one), so Commit still sees a target that moved in between.
   const row = (await query<StagedRow>(
     `INSERT INTO contour_staged_change
-       (change_set_id, target_kind, target_id, operation, base_version, payload, change_note)
-     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
+       (change_set_id, target_kind, target_id, operation, base_version, payload, change_note, staged_by)
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $9)
      ON CONFLICT (change_set_id, target_kind, target_id) DO UPDATE SET
        operation = EXCLUDED.operation, payload = EXCLUDED.payload, change_note = EXCLUDED.change_note,
-       staged_at = now(),
+       staged_at = now(), staged_by = EXCLUDED.staged_by,
        base_version = CASE WHEN $8 THEN EXCLUDED.base_version ELSE contour_staged_change.base_version END
      RETURNING *`,
     [cs.id, req.targetKind, targetId, req.operation, current, JSON.stringify(payload), req.changeNote ?? null,
-      req.expectedVersion != null],
+      req.expectedVersion != null, req.stagedBy ?? null],
   )).rows[0];
   return stagedDto(row);
 }
@@ -412,7 +414,7 @@ async function applyStaged(
   if (report.moved.length && opts.stopAtFirst) return report;
 
   const before = await checkModel(cs.system_id, c);
-  const prov = (s: StagedRow) => ({ changeNote: s.change_note ?? cs.title, changedBy: opts.committedBy ?? null, changeSetId: cs.id });
+  const prov = (s: StagedRow) => ({ changeNote: s.change_note ?? cs.title, changedBy: s.staged_by ?? opts.committedBy ?? null, changeSetId: cs.id });
   const label = (s: StagedRow) => String(s.payload?.name ?? s.target_id);
 
   const defs = staged.filter((s) => s.target_kind !== "Element");
@@ -561,6 +563,24 @@ export async function abandonChangeSet(id: string): Promise<ChangeSet> {
     return dto((await c.query<ChangeSetRow>(
       "UPDATE contour_change_set SET status = 'abandoned', abandoned_at = now() WHERE id = $1 RETURNING *", [cs.id])).rows[0]);
   });
+}
+
+// Delete Change Set: a draft and everything staged in it, outright — no record is kept. A committed
+// Change Set is history (its versions name it) and is never deleted.
+export async function deleteChangeSet(id: string): Promise<void> {
+  await withTransaction(async (c) => {
+    const cs = await loadChangeSet(c, id, true);
+    if (cs.status !== "draft") throw new NotADraft(cs.status);
+    await c.query("DELETE FROM contour_staged_change WHERE change_set_id = $1", [cs.id]);
+    await c.query("DELETE FROM contour_change_set WHERE id = $1", [cs.id]);
+  });
+}
+
+// A Change Set's summary (no diff): what a reader needs to show it as a selection.
+export async function changeSetSummary(id: string): Promise<ChangeSet & { staged: number }> {
+  const cs = await loadChangeSet(null, id);
+  const n = (await query<{ n: number }>("SELECT count(*)::int AS n FROM contour_staged_change WHERE change_set_id = $1", [cs.id])).rows[0].n;
+  return { ...dto(cs), staged: n };
 }
 
 export async function markChangeSetImplemented(id: string, revision?: string | null): Promise<ChangeSet> {

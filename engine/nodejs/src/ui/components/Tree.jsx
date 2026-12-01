@@ -43,8 +43,13 @@ function Chevron({ expandable, expanded, onToggle, label }) {
   );
 }
 
+// The selected Change Set's mark on a row (Requirement: A Draft Is Read Where It Is Worked On):
+// colour plus a prefix, so it never depends on colour alone.
+const MARK = { added: { c: C.green, p: "+ ", t: "added" }, removed: { c: C.red, p: "− ", t: "removed" }, changed: { c: C.amber, p: "~ ", t: "changed" } };
+
 function ItemRow({ row, selected, onSelect, onToggle }) {
   const on = row.id != null && row.id === selected;
+  const mark = MARK[row.change];
   const isSystem = row.level === "system";
   return (
     <div style={{ display: "flex", alignItems: "center", background: on ? C.accentBg : "transparent", borderRadius: 4, paddingLeft: row.indent, minHeight: 40 }}>
@@ -69,7 +74,8 @@ function ItemRow({ row, selected, onSelect, onToggle }) {
           gap: 8,
           textAlign: "left",
           background: "transparent",
-          color: on ? C.accent : row.muted ? C.textDim : C.text,
+          color: on ? C.accent : mark ? mark.c : row.muted ? C.textDim : C.text,
+          textDecoration: row.change === "removed" ? "line-through" : "none",
           fontWeight: on || isSystem || row.muted ? 500 : 400,
           border: 0,
           padding: "0 12px 0 2px",
@@ -79,7 +85,8 @@ function ItemRow({ row, selected, onSelect, onToggle }) {
           cursor: "pointer",
         }}
       >
-        <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.label}</span>
+        <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+          title={mark ? `${mark.t} in the selected Change Set` : undefined}>{mark ? mark.p : ""}{row.label}</span>
         {row.count != null && row.count !== "" && <span style={{ fontSize: 12, color: C.textDim }}>{row.count}</span>}
       </button>
     </div>

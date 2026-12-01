@@ -25,16 +25,17 @@ export interface MarkedGraph extends Graph {
   movedSince?: number;
 }
 
-interface NodeMark { change: ChangeMark; name: string; elementType: string; systemId: string | null }
+export interface NodeMark { change: ChangeMark; name: string; elementType: string; systemId: string | null }
 interface EdgeMark { from: string; to: string; verb: string; change: "added" | "removed" }
-interface Marks { nodes: Map<string, NodeMark>; edges: EdgeMark[]; movedSince: number }
+export interface Marks { nodes: Map<string, NodeMark>; edges: EdgeMark[]; movedSince: number }
 
 const edgeKey = (from: string, to: string, verb: string) => `${from}\u0000${to}\u0000${verb}`;
 type Rel = { verb: string; toElementId: string };
 
 // The Change Set's delta, from the versions tagged with it. Reads through query(), so inside
 // withDraftApplied it sees the applied-but-uncommitted draft.
-async function changeMarks(changeSetId: string, committed: boolean): Promise<Marks> {
+// `nodesOnly` skips the per-removal search for incoming relationships (a tree needs node marks only).
+export async function changeMarks(changeSetId: string, committed: boolean, nodesOnly = false): Promise<Marks> {
   const tagged = (await query<VersionRow & { change_set_id: string }>(
     "SELECT * FROM contour_element_version WHERE change_set_id = $1 ORDER BY element_id, version", [changeSetId])).rows;
   const byEl = new Map<string, VersionRow[]>();
@@ -90,7 +91,7 @@ async function changeMarks(changeSetId: string, committed: boolean): Promise<Mar
 
   // Incoming relationships lost with a removal: the element that held one was not re-stored, so
   // its last version before the removal is what shows it.
-  for (const [rid, removal] of removedAt) {
+  for (const [rid, removal] of nodesOnly ? [] : removedAt) {
     const holders = (await query<{ element_id: string }>(
       `SELECT DISTINCT element_id FROM contour_element_version
        WHERE element_id <> $1 AND relationships @> jsonb_build_array(jsonb_build_object('toElementId', $1::text))`,

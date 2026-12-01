@@ -5,6 +5,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import * as svc from "../core/service.js";
 import * as cs from "../core/changeSets.js";
+import * as proj from "../core/projection.js";
 import { checkModel } from "../core/checkModel.js";
 import { exportGraph } from "../core/render.js";
 import { exportGraphWithChanges } from "../core/graphHistory.js";
@@ -14,15 +15,19 @@ import {
 } from "../core/errors.js";
 import type { ElementRow, DefinitionRow, RelationshipRow } from "../core/service.js";
 
-const el = (e: ElementRow) => ({
+const el = (e: ElementRow & { change?: string }) => ({
   id: e.id, name: e.name, version: e.version, systemId: e.system_id, elementType: e.element_type,
+  ...(e.change ? { change: e.change } : {}),
 });
 const rel = (r: RelationshipRow) => ({
   id: r.id, fromElementId: r.from_element_id, toElementId: r.to_element_id, verb: r.verb,
   from: { id: r.from_element_id, name: r.from_name, elementType: r.from_type, systemId: r.from_system_id },
   to: { id: r.to_element_id, name: r.to_name, elementType: r.to_type, systemId: r.to_system_id },
 });
-const def = (d: DefinitionRow) => ({ id: d.id, name: d.name, description: d.description, version: d.version });
+const def = (d: DefinitionRow & { change?: string }) => ({
+  id: d.id, name: d.name, description: d.description, version: d.version, ...(d.change ? { change: d.change } : {}),
+});
+const noSuchCs = (e: unknown) => (e instanceof NoSuchChangeSet ? text({ outcome: "No Such Change Set", detail: e.message }) : null);
 const text = (obj: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(obj, null, 2) }] });
 const versionDto = (v: svc.ElementVersionRow | svc.DefinitionVersionRow) => ({
   version: v.version, name: v.name, current: v.current, deleted: v.deleted, changeNote: v.changeNote,
@@ -83,10 +88,12 @@ export function buildMcpServer(): McpServer {
 
   mcp.tool("retrieve_element",
     "Return one stored element by id — its record plus immediate relationships. With version, the element as it was at that version (its body and the outgoing relationships that version recorded), a removed element's included.",
-    { id: z.string(), version: z.number().int().min(1).optional() },
+    { id: z.string(), version: z.number().int().min(1).optional(), changeSetId: z.string().optional().describe("Read through this Change Set: a draft is overlaid (staged records in place of current ones, marked added/removed/changed; derived relationships stay the baseline's); a committed one is the current model marked with what it changed.") },
     async (a) => {
       try {
-        const { element, record, relationships } = await svc.retrieveElement(a.id, a.version);
+        const { element, record, relationships } = a.changeSetId && a.version == null
+          ? await proj.retrieveElementThrough(a.id, a.changeSetId)
+          : await svc.retrieveElement(a.id, a.version);
         return text({
           outcome: "Found", element: el(element),
           record: record ? { id: record.id, elementId: record.element_id, body: record.body } : null,
@@ -95,7 +102,7 @@ export function buildMcpServer(): McpServer {
       } catch (e) {
         if (e instanceof NotFound) return text({ outcome: "Not Found", detail: String(e.message) });
         if (e instanceof NoSuchRevision) return text({ outcome: "No Such Revision", detail: e.message });
-        throw e;
+        return noSuchCs(e) ?? (() => { throw e; })();
       }
     });
 
@@ -134,9 +141,11 @@ export function buildMcpServer(): McpServer {
 
   mcp.tool("retrieve_elements",
     "Return the full records of a set of elements by id in a bounded number of queries (not one per element): each found element with its record and immediate relationships. Ids with no element are simply absent.",
-    { ids: z.array(z.string()) },
+    { ids: z.array(z.string()), changeSetId: z.string().optional().describe("Read through this Change Set: a draft is overlaid (staged records in place of current ones, marked added/removed/changed; derived relationships stay the baseline's); a committed one is the current model marked with what it changed.") },
     async (a) => {
-      const got = await svc.retrieveElements(a.ids);
+      let got;
+      try { got = a.changeSetId ? await proj.retrieveElementsThrough(a.ids, a.changeSetId) : await svc.retrieveElements(a.ids); }
+      catch (e) { return noSuchCs(e) ?? (() => { throw e; })(); }
       return text({
         outcome: "Found",
         items: got.map((g) => ({
@@ -149,10 +158,13 @@ export function buildMcpServer(): McpServer {
 
   mcp.tool("retrieve_system_scope",
     "Return a light, batch index of one System's scope — the System and every element in it — for building the System's tree. Each entry carries only the summary (id, name, elementType) and the record's reference lists the tree nests by (uses, requirements, guardrails); no full record body and no relationships (fetch those per element with retrieve_element). Read in a bounded number of queries, not one per element.",
-    { systemId: z.string() },
+    { systemId: z.string(), changeSetId: z.string().optional().describe("Read through this Change Set: a draft is overlaid (staged records in place of current ones, marked added/removed/changed; derived relationships stay the baseline's); a committed one is the current model marked with what it changed.") },
     async (a) => {
-      try { return text({ outcome: "Retrieved", ...(await svc.retrieveSystemScope(a.systemId)) }); }
-      catch (e) { if (e instanceof NotFound) return text({ outcome: "System Not Found", detail: String(e.message) }); throw e; }
+      try {
+        const scope = a.changeSetId ? await proj.retrieveSystemScopeThrough(a.systemId, a.changeSetId) : await svc.retrieveSystemScope(a.systemId);
+        return text({ outcome: "Retrieved", ...scope });
+      }
+      catch (e) { if (e instanceof NotFound) return text({ outcome: "System Not Found", detail: String(e.message) }); return noSuchCs(e) ?? (() => { throw e; })(); }
     });
 
   mcp.tool("check_model_tool", "Check one stored System — everything scoped to it: contradictions and gaps, separately.",
@@ -265,12 +277,18 @@ export function buildMcpServer(): McpServer {
     async (a) => text({ outcome: "Found", items: (await svc.searchGuardrails(a.query)).map(def) }));
 
   mcp.tool("resolve_requirements", "Resolve Requirement definitions by an exact set of names in one query (not one lookup per name). Names with no match are simply absent.",
-    { names: z.array(z.string()) },
-    async (a) => text({ outcome: "Resolved", items: (await svc.resolveRequirements(a.names)).map(def) }));
+    { names: z.array(z.string()), changeSetId: z.string().optional().describe("Read through this Change Set: a draft is overlaid (staged records in place of current ones, marked added/removed/changed; derived relationships stay the baseline's); a committed one is the current model marked with what it changed.") },
+    async (a) => {
+      try { return text({ outcome: "Resolved", items: (a.changeSetId ? await proj.resolveRequirementsThrough(a.names, a.changeSetId) : await svc.resolveRequirements(a.names)).map(def) }); }
+      catch (e) { return noSuchCs(e) ?? (() => { throw e; })(); }
+    });
 
   mcp.tool("resolve_guardrails", "Resolve Guardrail definitions by an exact set of names in one query (not one lookup per name). Names with no match are simply absent.",
-    { names: z.array(z.string()) },
-    async (a) => text({ outcome: "Resolved", items: (await svc.resolveGuardrails(a.names)).map(def) }));
+    { names: z.array(z.string()), changeSetId: z.string().optional().describe("Read through this Change Set: a draft is overlaid (staged records in place of current ones, marked added/removed/changed; derived relationships stay the baseline's); a committed one is the current model marked with what it changed.") },
+    async (a) => {
+      try { return text({ outcome: "Resolved", items: (a.changeSetId ? await proj.resolveGuardrailsThrough(a.names, a.changeSetId) : await svc.resolveGuardrails(a.names)).map(def) }); }
+      catch (e) { return noSuchCs(e) ?? (() => { throw e; })(); }
+    });
 
   mcp.tool("export_graph", "Export one stored element as a neutral graph (nodes + edges in Contour's own vocabulary, no notation): a System id yields the whole-System graph, any other element id yields a graph scoped to that element and its relationships. One-way and lossy (Contour §4) — a consumer turns the graph into views; the engine draws nothing. With changeSetId, the same projection marked with that Change Set's delta: nodes and edges it added or removed carry change: added | removed (removed ones put back from their recorded versions), elements it changed carry change: changed; a draft is shown as it would land; a committed one also reports movedSince — how many touched elements have changed since.",
     { id: z.string(), changeSetId: z.string().optional() },

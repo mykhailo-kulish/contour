@@ -11,6 +11,25 @@ export class Rejected extends Error {
   }
 }
 export class NotFound extends Error {}
+// Commit Change Set's Baseline Moved: a target changed on the baseline since it was staged.
+export class BaselineMoved extends Error {
+  constructor(moved) {
+    super("Baseline Moved");
+    this.moved = moved || [];
+  }
+}
+// The active Change Set was committed or reverted meanwhile.
+export class ChangeSetClosed extends Error {}
+
+// Console Writes Name Their Modeler: the self-declared name, remembered in this browser and sent
+// with every request. Until proper authentication it labels a change; it does not prove who made it.
+const NAME_KEY = "contour.modeler";
+export function modelerName() {
+  try { return localStorage.getItem(NAME_KEY) || ""; } catch { return ""; }
+}
+export function setModelerName(name) {
+  try { localStorage.setItem(NAME_KEY, String(name || "").trim()); } catch { /* private mode */ }
+}
 // Save Element's Version Conflict: someone else saved the element after it was opened.
 export class VersionConflict extends Error {
   constructor(currentVersion) {
@@ -24,7 +43,10 @@ async function call(method, path, body) {
   try {
     res = await fetch(`${BASE}${path}`, {
       method,
-      headers: body ? { "Content-Type": "application/json" } : undefined,
+      headers: {
+        ...(body ? { "Content-Type": "application/json" } : {}),
+        ...(modelerName() ? { "x-contour-modeler": encodeURIComponent(modelerName()) } : {}),
+      },
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch {
@@ -34,6 +56,8 @@ async function call(method, path, body) {
   if (res.status === 404) throw new NotFound();
   if (res.status === 409) {
     const data = await res.json().catch(() => ({}));
+    if (data.outcome === "Baseline Moved") throw new BaselineMoved(data.moved);
+    if (data.outcome === "Change Set Not Open") throw new ChangeSetClosed(data.detail || "Change Set Not Open");
     throw new VersionConflict(data.currentVersion);
   }
   if (res.status === 422) {
@@ -57,12 +81,14 @@ export const api = {
   // Open Model — the System plus a light index of every element in its scope
   // (id/name/type + the uses/requirements/guardrails reference lists the tree
   // nests by; no full records). The editor loads a full record per element.
-  model: (systemId) => call("GET", `/model/${encodeURIComponent(systemId)}`),
+  // Every read takes an optional Change Set `cs`: the model read through it (a draft overlaid, a
+  // committed one marked) — the projection the Console is viewing.
+  model: (systemId, cs) => call("GET", `/model/${encodeURIComponent(systemId)}` + (cs ? `?cs=${encodeURIComponent(cs)}` : "")),
   // Read Element — one element's full record + relationships (populates a form).
-  element: (id) => call("GET", `/elements/${encodeURIComponent(id)}`),
+  element: (id, cs) => call("GET", `/elements/${encodeURIComponent(id)}` + (cs ? `?cs=${encodeURIComponent(cs)}` : "")),
   // Read Element — batch: the full records of a set of elements in one call, to
   // hydrate an opened element's cross-reference set for the inspector.
-  elements: (ids) => call("POST", `/elements/batch`, { ids }),
+  elements: (ids, cs) => call("POST", `/elements/batch`, { ids, ...(cs ? { cs } : {}) }),
   // Read Element (Diagram View) — the neutral node/edge graph for one element,
   // rendered client-side with Mermaid. Unwraps the BFF's { graph } envelope.
   // With a Change Set: the graph marked with its delta (history mode).
@@ -86,16 +112,21 @@ export const api = {
   guardrails: (query) => call("GET", `/guardrails?query=${encodeURIComponent(query || "")}`),
   // Resolve Requirements / Guardrails — batch-resolve definitions by exact name
   // in one request each (Definitions Resolve In One Query), for building the tree.
-  resolveRequirements: (names) => call("POST", `/requirements/resolve`, { names }),
-  resolveGuardrails: (names) => call("POST", `/guardrails/resolve`, { names }),
+  resolveRequirements: (names, cs) => call("POST", `/requirements/resolve`, { names, ...(cs ? { cs } : {}) }),
+  resolveGuardrails: (names, cs) => call("POST", `/guardrails/resolve`, { names, ...(cs ? { cs } : {}) }),
   // Save Element — Store Element (create when no id, update with id).
   place: (payload) => call("POST", `/elements`, payload),
   save: (id, payload) => call("POST", `/elements/${encodeURIComponent(id)}`, payload),
   // Check Model in View — Check Model (the authority on contradictions & gaps).
-  check: (systemId) => call("GET", `/check/${encodeURIComponent(systemId)}`),
+  check: (systemId, cs) => call("GET", `/check/${encodeURIComponent(systemId)}` + (cs ? `?cs=${encodeURIComponent(cs)}` : "")),
   // Define Requirement / Guardrail — Store Requirement / Store Guardrail.
   defineRequirement: (id, payload) => call("PUT", `/requirements/${encodeURIComponent(id)}`, payload),
   defineGuardrail: (id, payload) => call("PUT", `/guardrails/${encodeURIComponent(id)}`, payload),
+  // Start a new Change Set (with the edit in hand as its first change), commit or revert one, read its summary.
+  startChangeSet: (payload) => call("POST", `/change-sets`, payload),
+  commitChangeSet: (id) => call("POST", `/change-sets/${encodeURIComponent(id)}/commit`, {}),
+  revertChangeSet: (id) => call("DELETE", `/change-sets/${encodeURIComponent(id)}`),
+  changeSetSummary: (id) => call("GET", `/change-sets/${encodeURIComponent(id)}/summary`),
 };
 
 export const TYPE_LABEL = {

@@ -6,25 +6,28 @@
 // scoped per System. Meanings stores and validates nothing itself — the top
 // bar's "Check model" is Contour's authoritative verdict for the System in view.
 import { useCallback, useMemo, useState, useEffect, useRef } from "react";
-import { api, Rejected } from "./api.js";
+import { api, Rejected, modelerName, setModelerName } from "./api.js";
 import { C } from "./theme.js";
 import { useModel } from "./useModel.js";
 import { issues, dataTouched } from "./model.js";
 import { buildUrl, parseUrl, writeUrl, selFromView } from "./url.js";
+import { ProjectionSelect, ProjectionBanner, StartChangeSetDialog } from "./components/ChangeSetControls.jsx";
 import { TopBar } from "./components/TopBar.jsx";
 import { Tree } from "./components/Tree.jsx";
 import { Inspector } from "./components/Inspector.jsx";
 import { Editor } from "./components/Editor.jsx";
 
 export function App() {
-  const m = useModel();
+  // The Change Set every view is projected through (null = the current baseline). An open draft is
+  // also the active Change Set: Save stages into it. Part of the shareable view (?cs=<id>).
+  const [openChangeSet, setOpenChangeSet] = useState(() => parseUrl()?.changeSet || null);
+  const m = useModel(openChangeSet);
   const elements = m.elements;
 
   const [sel, setSel] = useState(null);          // selected element id (incl. def pseudo-ids)
   const [open, setOpen] = useState({});          // expand state: key -> bool (sys:/actor:/comp:/grp:)
   const [groupBy, setGroupBy] = useState({});    // systemId -> "actor" | "component" (default actor)
   const [pane, setPane] = useState("form");      // center pane: "form" | "diagram" | "history" | "changes" (part of the shareable view)
-  const [openChangeSet, setOpenChangeSet] = useState(null); // Changes tab: the Change Set shown open (part of the shareable view)
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);   // transient "Link copied" feedback
   // Shareable View URL (requirement: Shareable View URL). The view parsed from
@@ -69,8 +72,8 @@ export function App() {
   }, [systems]);
 
   // Definition pseudo-elements for Requirement/Guardrail (edited as name+desc).
-  const reqEls = useMemo(() => m.reqDefs.map((d) => ({ id: "req:" + d.id, defId: d.id, name: d.name, kind: "Requirement", body: { description: d.description }, description: d.description, requirements: [], guardrails: [] })), [m.reqDefs]);
-  const grEls = useMemo(() => m.grDefs.map((d) => ({ id: "gr:" + d.id, defId: d.id, name: d.name, kind: "Guardrail", body: { description: d.description }, description: d.description, requirements: [], guardrails: [] })), [m.grDefs]);
+  const reqEls = useMemo(() => m.reqDefs.map((d) => ({ id: "req:" + d.id, defId: d.id, name: d.name, kind: "Requirement", body: { description: d.description }, description: d.description, requirements: [], guardrails: [], change: d.change || null })), [m.reqDefs]);
+  const grEls = useMemo(() => m.grDefs.map((d) => ({ id: "gr:" + d.id, defId: d.id, name: d.name, kind: "Guardrail", body: { description: d.description }, description: d.description, requirements: [], guardrails: [], change: d.change || null })), [m.grDefs]);
 
   const allById = useMemo(() => {
     const map = { ...(elements || {}) };
@@ -87,7 +90,7 @@ export function App() {
   const currentView = useMemo(() => {
     if (!current) return null;
     if (current.kind === "Requirement" || current.kind === "Guardrail") {
-      return { defKind: current.kind === "Requirement" ? "req" : "gr", defId: current.defId, pane };
+      return { defKind: current.kind === "Requirement" ? "req" : "gr", defId: current.defId, pane, ...(openChangeSet ? { changeSet: openChangeSet } : {}) };
     }
     const systemId = current.systemId || (current.kind === "System" ? current.id : null);
     if (!systemId) return null;
@@ -95,7 +98,7 @@ export function App() {
     const view = { systemId, elementId: current.id, grouping };
     // The pane only matters for an element that has a diagram — or, for any element, its History.
     if (current.id !== systemId || pane === "history" || pane === "changes") view.pane = pane;
-    if (openChangeSet && ((pane === "changes" && current.id === systemId) || pane === "diagram")) view.changeSet = openChangeSet;
+    if (openChangeSet) view.changeSet = openChangeSet;
     return view;
   }, [current, groupBy, pane, openChangeSet]);
 
@@ -143,7 +146,6 @@ export function App() {
     prevSelRef.current = sel;
     if (restoringRef.current) { restoringRef.current = false; return; }
     setPane("form");
-    setOpenChangeSet(null);
   }, [sel]);
 
   // Elements of one System, keyed by id (the scope for the editor/inspector).
@@ -369,7 +371,7 @@ export function App() {
     if (!name) return;
     try {
       setSaving(true);
-      const res = await api.place({ element: { name, elementType: kind, systemId }, record: {}, relationships: [] });
+      const res = await m.place({ element: { name, elementType: kind, systemId }, record: {}, relationships: [] });
       await m.reload();
       if (res?.element?.id) setSel(res.element.id);
     } catch (e) {
@@ -409,12 +411,21 @@ export function App() {
     await m.save(payload);
   }
 
+  // Console Writes Name Their Modeler: ask once for the self-declared name before the first write.
+  function ensureName() {
+    if (modelerName()) return;
+    const n = window.prompt("Your name — shown on the changes you make (until sign-in exists, it is not verified):");
+    if (n && n.trim()) setModelerName(n.trim());
+  }
+
   async function onSave(payload) {
+    ensureName();
     setSaving(true);
     try { const id = await m.save(payload); if (id) setSel(id); } catch { /* surfaced */ } finally { setSaving(false); }
   }
 
   async function onDefine(buf) {
+    ensureName();
     if (buf && buf.__newDef) { return await createDefinition(buf.__newDef, buf.attachTo); }
     setSaving(true);
     try {
@@ -428,7 +439,7 @@ export function App() {
     if (!name) return;
     try {
       setSaving(true);
-      const res = await api.place({ element: { name, elementType: "Function", systemId: actor.systemId }, record: {}, relationships: [] });
+      const res = await m.place({ element: { name, elementType: "Function", systemId: actor.systemId }, record: {}, relationships: [] });
       await saveElementPayload(actor, { uses: [...(actor.uses || []), name] });
       await m.reload();
       if (res?.element?.id) setSel(res.element.id);
@@ -524,10 +535,37 @@ export function App() {
     return map;
   }, [systems]);
 
+  // ---- Change Set projection (the selection every view reads through) ----
+  const draft = !!(m.projection && m.projection.status === "draft");
+  const projectionReadOnly = !!(m.projection && m.projection.status !== "draft");
+  const draftHere = draft && m.projection.systemId === currentSystemId; // a Change Set changes one System
+  const [startDialog, setStartDialog] = useState(null); // { payload, systemId } while "Start a new Change Set" is open
+  const [projBusy, setProjBusy] = useState(false);
+  const [csList, setCsList] = useState([]);            // the System's open drafts and committed Change Sets
+  const [csListKey, setCsListKey] = useState(0);       // bumped after a start / commit / revert
+  useEffect(() => {
+    if (!currentSystemId) { setCsList([]); return; }
+    let live = true;
+    api.changeSets(currentSystemId).then((xs) => { if (live) setCsList(xs.map((x) => x.changeSet)); }).catch(() => {});
+    return () => { live = false; };
+  }, [currentSystemId, csListKey, m.projection?.staged]);
+  // Tree rows carry the selected Change Set's mark (+ / − / ~) for each element it touched.
+  const markedRows = useMemo(() => rows.map((r) => {
+    const ch = r.id != null && allById[r.id]?.change;
+    return ch ? { ...r, change: ch } : r;
+  }), [rows, allById]);
+
   return (
     <div style={{ minHeight: "100vh", background: C.bg, color: C.text, display: "flex", flexDirection: "column" }}>
       <TopBar
         crumbs={crumbs.length ? crumbs : [{ label: "Meanings", pick: () => {}, active: true }]}
+        projectionControl={currentSystemId ? (
+          <ProjectionSelect
+            changeSets={csList}
+            value={openChangeSet && (!m.projection || m.projection.systemId === currentSystemId) ? openChangeSet : ""}
+            onChange={(id) => setOpenChangeSet(id || null)}
+          />
+        ) : null}
         totalWrong={totalWrong}
         totalGaps={totalGaps}
         onCheck={() => m.runCheck(currentSystemId)}
@@ -535,6 +573,43 @@ export function App() {
         copied={copied}
         saved={check ? `Checked: ${check.contradictions?.length || 0} contradiction(s), ${check.gaps?.length || 0} gap(s)` : "Validated by Contour on save"}
       />
+
+      {(m.projection || m.projectionMissing) && (
+        <ProjectionBanner
+          projection={m.projection}
+          missing={m.projectionMissing}
+          busy={projBusy}
+          onCommit={async () => {
+            setProjBusy(true);
+            const ok = await m.commitProjection();
+            setProjBusy(false);
+            if (ok) { setOpenChangeSet(null); setCsListKey((k) => k + 1); }
+          }}
+          onRevert={async () => {
+            if (!window.confirm(`Revert “${m.projection.title}”? The Change Set and every change staged in it are deleted. This cannot be undone.`)) return;
+            setProjBusy(true);
+            const ok = await m.revertProjection();
+            setProjBusy(false);
+            if (ok) { setOpenChangeSet(null); setCsListKey((k) => k + 1); }
+          }}
+          onLeave={() => setOpenChangeSet(null)}
+        />
+      )}
+
+      {startDialog && (
+        <StartChangeSetDialog
+          onCancel={() => setStartDialog(null)}
+          onStart={async ({ title, ticket, name }) => {
+            setModelerName(name);
+            try {
+              const id = await m.startChangeSet({ systemId: startDialog.systemId, title, ticket, first: startDialog.payload || undefined });
+              setStartDialog(null);
+              setOpenChangeSet(id);
+              setCsListKey((k) => k + 1);
+            } catch { /* surfaced by useModel */ }
+          }}
+        />
+      )}
 
       {m.error && (
         <div style={{ background: C.redBg, color: C.red, padding: "10px 24px", fontSize: 14, display: "flex", justifyContent: "space-between" }}>
@@ -545,7 +620,7 @@ export function App() {
 
       <div style={{ display: "flex", flexWrap: "wrap", flex: 1, alignItems: "stretch" }}>
         <Tree
-          rows={rows}
+          rows={markedRows}
           selected={current?.id}
           onSelect={setSel}
           onToggle={toggle}
@@ -578,6 +653,13 @@ export function App() {
             systemNameById={systemNameById}
             view={pane}
             onView={setPane}
+            readOnly={projectionReadOnly || current.change === "removed" || (draft && !draftHere)}
+            readOnlyReason={current.change === "removed"
+              ? "This element is removed in the selected Change Set — shown as it last was; read-only."
+              : projectionReadOnly ? `Read-only: viewing the committed Change Set “${m.projection.title}” over the current baseline. Choose Baseline to edit.`
+              : draft && !draftHere ? `The open Change Set “${m.projection.title}” belongs to another System; go back to the baseline to edit this one.` : ""}
+            draftTitle={draft ? m.projection.title : null}
+            onStartChangeSet={currentSystemId && !draft ? (payload) => setStartDialog({ payload, systemId: currentSystemId }) : undefined}
             openChangeSet={openChangeSet}
             onOpenChangeSet={setOpenChangeSet}
             onGoTo={goTo}
