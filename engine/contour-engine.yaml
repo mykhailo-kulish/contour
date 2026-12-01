@@ -67,6 +67,10 @@ System:
         - Diff Definition
         - View Element History
         - Review Change Set
+        - Delete Change Set
+        - Start Change Set
+        - Commit Change Set In View
+        - Revert Change Set In View
       produces:
         - Element Stored
         - Element Deleted
@@ -88,6 +92,11 @@ System:
         - Runs Against Local Or Remote Database
       x-notes:
         revision: ae7fe55
+        pendingChange:
+          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
+            committed Change Sets"
+          recordedAt: 2026-11-30
+          status: pending
   interfaces:
     - name: Contour MCP Server
       description: Model Context Protocol access for AI Agents, reading and storing Contour specifications
@@ -206,6 +215,7 @@ System:
           request:
             id: uuid
             version: integer?
+            changeSetId: uuid?
           operation: retrieve_element
           responses:
             Found:
@@ -218,9 +228,11 @@ System:
               code: result
             Not Found: error
             No Such Revision: error
+            No Such Change Set: error
         Retrieve Elements:
           request:
             ids: uuid[]
+            changeSetId: uuid?
           operation: retrieve_elements
           responses:
             Found:
@@ -228,6 +240,7 @@ System:
                 Relationship.verb, from: Contour Element { id, name, elementType, systemId }, to:
                 Contour Element { id, name, elementType, systemId } }[] }[]"
               code: result
+            No Such Change Set: error
         Search Guardrails:
           request:
             query: string
@@ -265,11 +278,13 @@ System:
         Resolve Guardrails:
           request:
             names: string[]
+            changeSetId: uuid?
           operation: resolve_guardrails
           responses:
             Resolved:
               body: Contour Guardrail[]
               code: result
+            No Such Change Set: error
         Retrieve Guardrail:
           request:
             name: string
@@ -290,11 +305,13 @@ System:
         Resolve Requirements:
           request:
             names: string[]
+            changeSetId: uuid?
           operation: resolve_requirements
           responses:
             Resolved:
               body: Contour Requirement[]
               code: result
+            No Such Change Set: error
         Retrieve Requirement:
           request:
             name: string
@@ -307,6 +324,7 @@ System:
         Retrieve System Scope:
           request:
             systemId: uuid
+            changeSetId: uuid?
           operation: retrieve_system_scope
           responses:
             Retrieved:
@@ -316,6 +334,7 @@ System:
                   requirements: string[], guardrails: string[] }[]"
               code: result
             System Not Found: error
+            No Such Change Set: error
         Search Specifications:
           request:
             name: string?
@@ -490,6 +509,12 @@ System:
       rationale:
         - AI Agent needs
         - Reaches The System As Tools
+      x-notes:
+        pendingChange:
+          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
+            committed Change Sets"
+          recordedAt: 2026-11-30
+          status: pending
     - name: Meanings UI
       view: Business view
       serves: Modeler
@@ -674,7 +699,23 @@ System:
           tokens — green (added), red (removed), amber (changed) as node outline and edge colour —
           plus a '+ ', '− ' or '~ ' label prefix, dashed lines for removed relationships and a
           legend strip under the diagram that never covers a node, so nothing relies on colour
-          alone. Selection highlight, zoom, pan and full screen work the same in history mode."
+          alone. Selection highlight, zoom, pan and full screen work the same in history mode. Save
+          is a split button: Save (the default) writes directly to the current baseline — or, while
+          a Change Set is active, stages into it; its menu offers Start a new Change Set…, which
+          asks for a title, an optional ticket and the Modeler's name (remembered in the browser)
+          and makes the new Change Set active. A projection selector in the top bar ('Viewing:
+          Baseline ▾') lists the System's open drafts and committed Change Sets; selecting an open
+          draft makes it active (anyone may work in any open draft until proper authentication
+          exists), selecting a committed one shows a read-only projection over the current baseline.
+          The tree, editor, inspector, Check model and Diagram all read through the selection — the
+          tree and editor show the draft's staged records at once, the inspector's 'used by' and
+          other derived relationships stay the baseline's until commit (said in the banner), and
+          Check model on a draft runs the full preview; tree rows carry the +, − and ~ marks in
+          green, red and amber, and removed elements are listed in a 'Removed in this Change Set'
+          group. An active draft shows a banner under the top bar with its title, how many changes
+          it stages, Commit and Revert; Revert asks for confirmation and then deletes the draft. The
+          selection is shareable as ?cs=<id> on any view; the Diagram's History selector and the
+          Changes tab select the same Change Set."
         designSystem:
           font: Roboto (400/500/700), system-ui fallback; monospace (ui-monospace, Menlo, Consolas) for the
             schema notation preview
@@ -711,6 +752,9 @@ System:
         - Define Requirement or Guardrail
         - View Element History
         - Review Change Set
+        - Start Change Set
+        - Commit Change Set In View
+        - Revert Change Set In View
       rationale:
         - Modeler needs
         - Works In A Browser
@@ -728,6 +772,12 @@ System:
         chrome)."
       requirements:
         - Shareable View URL
+      x-notes:
+        pendingChange:
+          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
+            committed Change Sets"
+          recordedAt: 2026-11-30
+          status: pending
   functions:
     - name: Abandon Change Set
       description: Drops a draft Change Set and everything staged in it; the model is untouched and the
@@ -777,17 +827,31 @@ System:
         - calls: Check Model
           becomes:
             System Not Found: No Such System
+        - calls: Preview Change Set
+          becomes:
+            Not Found: No Such Change Set
       result: Checked
       alternatives:
         No Such System: No System has this id.
-      behavior: Triggered on demand from the top bar's Check model button for the System currently in view
-        — not run live while editing. The editor also shows instant local hints as the Modeler
+        No Such Change Set: The selected Change Set no longer exists.
+      behavior: "Triggered on demand from the top bar's Check model button for the System currently in
+        view — not run live while editing. The editor also shows instant local hints as the Modeler
         types, but those are only hints; this Function returns the core's authoritative verdict,
-        keeping contradictions separate from gaps.
+        keeping contradictions separate from gaps. With an open draft selected, the verdict is
+        Preview Change Set's — the draft applied exactly as Commit would and rolled back: what it
+        would introduce (contradictions, refused writes, moved targets) and the gaps it would open;
+        it is exact but takes as long as the preview. With a committed Change Set selected, it is
+        the current model's verdict."
       requirements:
         - Readable By Business Users
       guardrails:
         - Presents The Model It Never Invents
+      x-notes:
+        pendingChange:
+          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
+            committed Change Sets"
+          recordedAt: 2026-11-30
+          status: pending
     - name: Commit Change Set
       description: Applies a draft Change Set to its System as one unit, and announces it, so the change
         and its before and after become part of the model's history together.
@@ -840,7 +904,8 @@ System:
         against stops the commit as Baseline Moved. When the writes are done, Check Model runs on
         the System; contradictions the Change Set introduces, as against those the System already
         had, reject the commit. On any refusal the whole transaction rolls back and the draft stays
-        as it was. On success the Change Set becomes committed."
+        as it was. On success the Change Set becomes committed. Each version it writes names who
+        staged that change, falling back to who committed."
       requirements:
         - Change Set Commits Atomically
         - Commit Refuses Moved Baselines
@@ -850,6 +915,41 @@ System:
       guardrails:
         - Validation Precedes Persistence
         - History Is Append Only
+      x-notes:
+        pendingChange:
+          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
+            committed Change Sets"
+          recordedAt: 2026-11-30
+          status: pending
+    - name: Commit Change Set In View
+      description: Commits the active Change Set from the Console banner, merging its staged changes into
+        the current baseline as one unit, and returns the Console to the baseline.
+      steps:
+        - calls: Commit Change Set
+          becomes:
+            Not Found: No Such Change Set
+            Not A Draft: Not A Draft
+            Baseline Moved: Baseline Moved
+            Rejected: Rejected
+      result: Committed
+      alternatives:
+        No Such Change Set: The Change Set no longer exists.
+        Not A Draft: The Change Set was already committed.
+        Baseline Moved: A target changed on the baseline since it was staged; nothing is committed and the
+          moved targets are shown.
+        Rejected: The merged result would contradict the model; nothing is committed and the reasons are
+          shown.
+      requirements:
+        - Console Writes Name Their Modeler
+        - Readable By Business Users
+      guardrails:
+        - Writes Go Through Contour
+      x-notes:
+        pendingChange:
+          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
+            committed Change Sets"
+          recordedAt: 2026-11-30
+          status: pending
     - name: Define Requirement or Guardrail
       description: Authors the record-tier Requirement and Guardrail definitions a Modeler attaches to
         elements in the editor — naming the obligation or boundary and its description — and stores
@@ -863,21 +963,55 @@ System:
           becomes:
             Invalid: Invalid
             Name Taken: Name Taken
+        - calls: Stage Change
+          becomes:
+            Change Set Not Open: Change Set Not Open
+            Version Conflict: Name Taken
+            Outside Change Set System: Change Set Not Open
       result: Defined
       alternatives:
         Invalid:
           when: The name or description was blank; nothing is saved.
         Name Taken:
           when: Another definition of the same kind already has this name.
+        Change Set Not Open: The active Change Set was committed or deleted meanwhile; nothing is staged.
       behavior: Defines the record-tier Requirement and Guardrail definitions a Modeler attaches to
         elements in the form editor — naming the obligation or boundary and its description — and
         stores them through the core. A definition is created or updated by name; attaching it to an
         element is part of that element's own Save, not this Function. The editor offers no way to
-        delete a definition.
+        delete a definition. While a Change Set is active, the definition is staged into it (Stage
+        Change) rather than stored, so it is defined only in the draft until the Change Set commits.
       requirements:
         - Readable By Business Users
+        - Console Writes Name Their Modeler
       guardrails:
         - Writes Go Through Contour
+      x-notes:
+        pendingChange:
+          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
+            committed Change Sets"
+          recordedAt: 2026-11-30
+          status: pending
+    - name: Delete Change Set
+      description: Deletes a draft Change Set outright — the Change Set and everything staged in it —
+        leaving no record of it. The model is untouched; a committed Change Set is history and
+        cannot be deleted.
+      steps:
+        - reads: Contour Change Set
+        - modifies: Contour Staged Change
+        - modifies: Contour Change Set
+      result: Deleted
+      alternatives:
+        Not Found: No Change Set has this id.
+        Not A Draft: The Change Set is committed, implemented or abandoned; it is history and is not deleted.
+      requirements:
+        - Draft Changes Never Affect Current State
+      x-notes:
+        pendingChange:
+          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
+            committed Change Sets"
+          recordedAt: 2026-11-30
+          status: pending
     - name: Delete Element
       description: Removes one stored element, its record, and every relationship where it is either
         endpoint, and announces the removal.
@@ -1197,8 +1331,14 @@ System:
         - calls: Retrieve System Scope
           becomes:
             System Not Found: No Such System
+            No Such Change Set: No Such Change Set
         - calls: Resolve Requirements
+          becomes:
+            No Such Change Set: No Such Change Set
         - calls: Resolve Guardrails
+          becomes:
+            No Such Change Set: No Such Change Set
+        - calls: List Change Sets
       result: Opened
       behavior: "Lists the Systems with Search Specifications to seed the tree, then opens each System by
         reading its whole scope in a single call — Retrieve System Scope — rather than one read per
@@ -1212,7 +1352,14 @@ System:
         Actor over the Functions it uses (the default), and 'By Component' nests each Component over
         the Functions it performs; both are drawn from the same light scope, so switching between
         them needs no further call. Opening an element loads its full record separately through Read
-        Element."
+        Element. A System opens on the current baseline, or projected through the Change Set
+        selected for it: the selector lists the System's open drafts and committed Change Sets (List
+        Change Sets), newest first. With one selected, the scope and the definitions it references
+        are read through that Change Set, each element carrying its mark (added, removed, changed),
+        and the elements it removed are listed in their own group, marked removed. Selecting an open
+        draft makes it the active Change Set — any Modeler may work in any open draft until proper
+        authentication exists — while a committed Change Set is a read-only projection over the
+        current baseline."
       description: "Opens one Contour System in the Modeler and builds its left-pane navigation tree — the
         System and the elements that belong to it. The Functions can be grouped two ways, chosen per
         System with a view selector: 'By Actor' nests each Actor over the Functions it uses, and 'By
@@ -1224,11 +1371,20 @@ System:
         time by Read Element."
       alternatives:
         No Such System: The System to open no longer exists.
+        No Such Change Set:
+          when: The selected Change Set no longer exists; the System opens on the current baseline.
       requirements:
         - Readable By Business Users
         - Works In A Browser
         - Tree Loads Without Per-Element Fetches
         - Definitions Resolve In One Query
+        - A Draft Is Read Where It Is Worked On
+      x-notes:
+        pendingChange:
+          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
+            committed Change Sets"
+          recordedAt: 2026-11-30
+          status: pending
     - name: Preview Change Set
       description: "Shows a draft Change Set as it would land: its before and after across everything it
         touches, and whether the model would still hold together, without applying anything."
@@ -1266,7 +1422,10 @@ System:
         - calls: Retrieve Element
           becomes:
             Not Found: No Such Element
+            No Such Change Set: No Such Change Set
         - calls: Retrieve Elements
+          becomes:
+            No Such Change Set: No Such Change Set
         - calls: Export Graph
           becomes:
             Not Found: No Such Element
@@ -1302,7 +1461,9 @@ System:
         they were, removed relationships dashed), changed elements in amber, each also prefixed +, −
         or ~ in its label so the mark never depends on colour alone — with a legend, a note that a
         draft is shown as it would land, and, for a committed Change Set, how many touched elements
-        have changed since. Turning history mode off redraws the plain graph."
+        have changed since. Turning history mode off redraws the plain graph. With a Change Set
+        selected, the element and its cross-references are read through it; a committed Change Set's
+        projection, and an element it removed, open read-only."
       guardrails:
         - Presents The Model It Never Invents
       description: Loads one element's full record and relationships into the Modeler's editor form — the
@@ -1322,6 +1483,12 @@ System:
         - Works In A Browser
         - Nothing is saved until Save button is pressed
         - Elements Load In Bounded Queries
+      x-notes:
+        pendingChange:
+          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
+            committed Change Sets"
+          recordedAt: 2026-11-30
+          status: pending
     - name: Resolve Guardrails
       description: Returns the Guardrail definitions whose names are in a given set, in one bounded query
         (name = ANY(names)) — for a caller that already knows which definitions a model references
@@ -1330,16 +1497,36 @@ System:
         never an error.
       steps:
         - reads: Contour Guardrail
+        - reads: Contour Change Set
+        - reads: Contour Staged Change
+        - reads: Contour Element Version
       result: Resolved
-      behavior: Reads Contour Guardrail once with a single set-membership query over the given names, not
+      behavior: "Reads Contour Guardrail once with a single set-membership query over the given names, not
         one lookup per name. Returns each matched definition (id, name, description, version). An
         empty name set returns nothing; an unmatched name is omitted (a gap, not an error). Reads
-        only; it records nothing.
+        only; it records nothing. With a Change Set named, it reads through that Change Set without
+        applying it, so the read is as fast as any other and takes no write lock: for a draft, each
+        staged element or definition is overlaid on the current one — its staged record (or name and
+        description) replaces the current, a staged new one is added, a staged deletion is kept and
+        marked removed — and each carries its mark (added, removed, changed); relationships the
+        engine derives (edges, and so 'used by') are the baseline's until the draft commits. For a
+        committed (or implemented) Change Set the current model is read and marked with what that
+        Change Set changed, and an element it removed is returned as its recorded last version,
+        marked removed."
       requirements:
         - Definitions Resolve In One Query
+        - A Draft Is Read Where It Is Worked On
       guardrails:
         - Read-only function
         - Proper field indexes
+      alternatives:
+        No Such Change Set: No Change Set has the id given to read through.
+      x-notes:
+        pendingChange:
+          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
+            committed Change Sets"
+          recordedAt: 2026-11-30
+          status: pending
     - name: Resolve Requirements
       description: Returns the Requirement definitions whose names are in a given set, in one bounded
         query (name = ANY(names)) — for a caller that already knows which definitions a model
@@ -1348,16 +1535,36 @@ System:
         from the result, never an error.
       steps:
         - reads: Contour Requirement
+        - reads: Contour Change Set
+        - reads: Contour Staged Change
+        - reads: Contour Element Version
       result: Resolved
-      behavior: Reads Contour Requirement once with a single set-membership query over the given names,
+      behavior: "Reads Contour Requirement once with a single set-membership query over the given names,
         not one lookup per name. Returns each matched definition (id, name, description, version).
         An empty name set returns nothing; an unmatched name is omitted (a gap, not an error). Reads
-        only; it records nothing.
+        only; it records nothing. With a Change Set named, it reads through that Change Set without
+        applying it, so the read is as fast as any other and takes no write lock: for a draft, each
+        staged element or definition is overlaid on the current one — its staged record (or name and
+        description) replaces the current, a staged new one is added, a staged deletion is kept and
+        marked removed — and each carries its mark (added, removed, changed); relationships the
+        engine derives (edges, and so 'used by') are the baseline's until the draft commits. For a
+        committed (or implemented) Change Set the current model is read and marked with what that
+        Change Set changed, and an element it removed is returned as its recorded last version,
+        marked removed."
       requirements:
         - Definitions Resolve In One Query
+        - A Draft Is Read Where It Is Worked On
       guardrails:
         - Read-only function
         - Proper field indexes
+      alternatives:
+        No Such Change Set: No Change Set has the id given to read through.
+      x-notes:
+        pendingChange:
+          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
+            committed Change Sets"
+          recordedAt: 2026-11-30
+          status: pending
     - name: Retrieve Element
       description: Returns one stored element by id — its record plus its immediate relationships,
         outgoing and incoming — not the whole model.
@@ -1366,16 +1573,35 @@ System:
         - reads: Contour Relationship
         - reads: Contour Record
         - reads: Contour Element Version
+        - reads: Contour Change Set
+        - reads: Contour Staged Change
       result: Found
       alternatives:
         Not Found: No element has this id.
         No Such Revision: The requested version was never recorded for this element.
+        No Such Change Set: No Change Set has the id given to read through.
       guardrails:
         - Read-only function
         - Draft Never Read As Current
-      behavior: When a version is named, returns the element as it was at that version, from Contour
+      behavior: "When a version is named, returns the element as it was at that version, from Contour
         Element Version, instead of the current one; the current version is returned when none is
-        named.
+        named. With a Change Set named, it reads through that Change Set without applying it, so the
+        read is as fast as any other and takes no write lock: for a draft, each staged element or
+        definition is overlaid on the current one — its staged record (or name and description)
+        replaces the current, a staged new one is added, a staged deletion is kept and marked
+        removed — and each carries its mark (added, removed, changed); relationships the engine
+        derives (edges, and so 'used by') are the baseline's until the draft commits. For a
+        committed (or implemented) Change Set the current model is read and marked with what that
+        Change Set changed, and an element it removed is returned as its recorded last version,
+        marked removed."
+      requirements:
+        - A Draft Is Read Where It Is Worked On
+      x-notes:
+        pendingChange:
+          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
+            committed Change Sets"
+          recordedAt: 2026-11-30
+          status: pending
     - name: Retrieve Elements
       description: Returns the full records — element, record body and immediate relationships — of the
         elements whose ids are in a given set, in one bounded call (id = ANY(ids)). For a caller
@@ -1387,19 +1613,40 @@ System:
         - reads: Contour Element
         - reads: Contour Relationship
         - reads: Contour Record
+        - reads: Contour Change Set
+        - reads: Contour Staged Change
+        - reads: Contour Element Version
       result: Found
-      behavior: Reads Contour Element, Contour Record and Contour Relationship for the given ids in a
+      behavior: "Reads Contour Element, Contour Record and Contour Relationship for the given ids in a
         bounded number of queries — the elements in one, their records in one, their relationships
         in one — never one round-trip per element. Returns, per found element, the same shape
         Retrieve Element returns (element summary, record body, and immediate relationships with
         both endpoints summarised). An id with no element is simply absent from the result, never an
         error; an empty id set returns nothing without querying. Reads only; it records nothing.
+        With a Change Set named, it reads through that Change Set without applying it, so the read
+        is as fast as any other and takes no write lock: for a draft, each staged element or
+        definition is overlaid on the current one — its staged record (or name and description)
+        replaces the current, a staged new one is added, a staged deletion is kept and marked
+        removed — and each carries its mark (added, removed, changed); relationships the engine
+        derives (edges, and so 'used by') are the baseline's until the draft commits. For a
+        committed (or implemented) Change Set the current model is read and marked with what that
+        Change Set changed, and an element it removed is returned as its recorded last version,
+        marked removed."
       requirements:
         - Elements Load In Bounded Queries
+        - A Draft Is Read Where It Is Worked On
       guardrails:
         - Read-only function
         - Proper field indexes
         - Draft Never Read As Current
+      alternatives:
+        No Such Change Set: No Change Set has the id given to read through.
+      x-notes:
+        pendingChange:
+          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
+            committed Change Sets"
+          recordedAt: 2026-11-30
+          status: pending
     - name: Retrieve Guardrail
       description: Returns one Guardrail definition by name.
       steps:
@@ -1422,6 +1669,9 @@ System:
       steps:
         - reads: Contour Element
         - reads: Contour Record
+        - reads: Contour Change Set
+        - reads: Contour Staged Change
+        - reads: Contour Element Version
       result: Retrieved
       behavior: "Resolves the System by id (a System is its own scope: COALESCE(system_id, id) folds the
         System row into its own scope), then reads every element in that scope and its record in a
@@ -1432,7 +1682,17 @@ System:
         the tree can group Functions by Component without a further read), requirements and
         guardrails. A reference that resolves to nothing is carried as the bare name, a gap, never
         an error. It returns no full body and no relationships; a caller that needs an element's
-        full record calls Retrieve Element for that one element. Reads only; it records nothing."
+        full record calls Retrieve Element for that one element. Reads only; it records nothing.
+        With a Change Set named, it reads through that Change Set without applying it, so the read
+        is as fast as any other and takes no write lock: for a draft, each staged element or
+        definition is overlaid on the current one — its staged record (or name and description)
+        replaces the current, a staged new one is added, a staged deletion is kept and marked
+        removed — and each carries its mark (added, removed, changed); relationships the engine
+        derives (edges, and so 'used by') are the baseline's until the draft commits. For a
+        committed (or implemented) Change Set the current model is read and marked with what that
+        Change Set changed, and an element it removed is returned as its recorded last version,
+        marked removed. Each entry then carries the Change Set's mark for it, and the elements it
+        removed are included, marked removed."
       guardrails:
         - Read-only function
         - Proper field indexes
@@ -1447,8 +1707,38 @@ System:
         number of queries, replacing one Retrieve Element per element."
       alternatives:
         System Not Found: No System has this id; nothing is returned.
+        No Such Change Set: No Change Set has the id given to read through.
       requirements:
         - Scope Retrieval Is Bounded
+        - A Draft Is Read Where It Is Worked On
+      x-notes:
+        pendingChange:
+          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
+            committed Change Sets"
+          recordedAt: 2026-11-30
+          status: pending
+    - name: Revert Change Set In View
+      description: "Reverts the active Change Set from the Console banner after the Modeler confirms: the
+        draft and everything staged in it are deleted, and the Console returns to the baseline."
+      steps:
+        - calls: Delete Change Set
+          becomes:
+            Not Found: No Such Change Set
+            Not A Draft: Not A Draft
+      result: Reverted
+      alternatives:
+        No Such Change Set: The Change Set no longer exists.
+        Not A Draft: The Change Set was committed meanwhile; it is not deleted.
+      requirements:
+        - Readable By Business Users
+      guardrails:
+        - Writes Go Through Contour
+      x-notes:
+        pendingChange:
+          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
+            committed Change Sets"
+          recordedAt: 2026-11-30
+          status: pending
     - name: Review Change Set
       description: "Shows the Modeler a Change Set as before and after: what each touched element and
         definition looks like now and what it would become, which other elements are affected by a
@@ -1461,49 +1751,65 @@ System:
       result: Reviewed
       alternatives:
         No Such Change Set: No Change Set has this id.
-      behavior: "Read-only: lists the System's Change Sets, then shows the chosen one through Preview
-        Change Set. The Console reviews a Change Set here but does not stage, commit or abandon it;
-        those are reached through the Contour MCP Server. Each Change Set offers Show in diagram,
-        which opens the System's Diagram View in history mode with that Change Set chosen."
+      behavior: Lists the System's Change Sets, then shows the chosen one through Preview Change Set;
+        choosing one also selects it as the projection for every view. Committing or reverting the
+        active draft is Commit Change Set In View or Revert Change Set In View.
       requirements:
         - Readable By Business Users
         - Works In A Browser
         - Actionable By Developers
       guardrails:
         - Presents The Model It Never Invents
+      x-notes:
+        pendingChange:
+          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
+            committed Change Sets"
+          recordedAt: 2026-11-30
+          status: pending
     - name: Save Element
-      description: Writes one element the Modeler has edited back to the core — its name, description and
-        kind-specific body (a Function's steps and outcomes, a Data Object's or Event's schema, the
-        Requirements and Guardrails attached to it). Creates the element when it is new and updates
-        it in place when it already exists. The core validates the write on save; gaps are allowed
-        through, only a contradiction is refused.
+      description: Writes one element the Modeler has edited. On the current baseline the save is direct —
+        Save stores the element at once, so a simple fix needs no Change Set. While a Change Set is
+        active, Save stages the element into it instead. The core validates a direct save on save;
+        gaps are allowed through, only a contradiction is refused.
       steps:
         - calls: Store Element
           becomes:
             Rejected: Rejected
             Version Conflict: Version Conflict
+        - calls: Stage Change
+          becomes:
+            Change Set Not Open: Change Set Not Open
+            Version Conflict: Version Conflict
+            Outside Change Set System: Change Set Not Open
       result: Saved
       alternatives:
         Rejected: The core rejected the element — it contradicts the metamodel or persisted state; nothing
           is saved and the reasons are shown. Gaps alone never cause this.
         Version Conflict: The element was changed by someone else since it was opened; nothing is saved and
           the Modeler is shown that it moved.
-      behavior: "The one write path for an element. The editor builds the element's record from the form —
-        for a Function its steps, outcomes and behavior; for a Data Object or Event its schema; plus
-        each kind's attached Requirements and Guardrails — and calls Store Element. When the element
-        is new it is created; when it already exists it is updated in place. Relationship edges
-        (ownership, steps, exposes) are left for the core to derive from the record, so the editor
-        sends none. There is no preview or diff step before committing: the core validates on save,
-        and gaps never block it — only a contradiction is Rejected. A successful save re-reads the
-        affected System so the tree and hints reflect the change. The save names the version the
-        element was opened at, so a save over a newer version is refused instead of silently
-        overwriting it."
+        Change Set Not Open: The active Change Set was committed or deleted meanwhile; nothing is staged and
+          the Console returns to the baseline.
+      behavior: The one write path for an element. The editor builds the element's record from the form
+        and, on the baseline, calls Store Element with the version the element was opened at; while
+        a Change Set is active it calls Stage Change on that Change Set instead (Store Element is
+        then not called), so the element changes only in the draft. Relationship edges are left for
+        the core to derive. Gaps never block a save; a direct save that contradicts is Rejected,
+        while a staged change is judged with the rest of the draft at commit. A successful save
+        re-reads the affected System — through the active Change Set when there is one.
       requirements:
         - Actionable By Developers
         - Readable By Business Users
         - Stale Writes Are Refused
+        - Console Writes Name Their Modeler
+        - A Draft Is Read Where It Is Worked On
       guardrails:
         - Writes Go Through Contour
+      x-notes:
+        pendingChange:
+          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
+            committed Change Sets"
+          recordedAt: 2026-11-30
+          status: pending
     - name: Search Guardrails
       description: Finds Guardrail definitions by free text over their name and description.
       steps:
@@ -1559,13 +1865,50 @@ System:
         whether the target moved. A new element is staged under the Change Set's System. Staging
         checks only that the change is stageable; whether the staged elements are valid together is
         decided on the merged state by Preview Change Set and Commit Change Set, because one staged
-        element may reference another that does not exist yet.
+        element may reference another that does not exist yet. The staged change records who staged
+        it; Commit Change Set writes that name on the version it creates.
       requirements:
         - Change Set Stays In One System
         - Stale Writes Are Refused
         - Draft Changes Never Affect Current State
+        - Console Writes Name Their Modeler
       guardrails:
         - Draft Never Read As Current
+      x-notes:
+        pendingChange:
+          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
+            committed Change Sets"
+          recordedAt: 2026-11-30
+          status: pending
+    - name: Start Change Set
+      description: "Opens a new named Change Set for the System in view from the Save menu (Start a new
+        Change Set), stages the element being edited as its first change, and makes it the active
+        Change Set: further saves go into it until it is committed or reverted."
+      steps:
+        - calls: Open Change Set
+          becomes:
+            System Not Found: No Such System
+        - calls: Stage Change
+          becomes:
+            Version Conflict: Version Conflict
+      result: Started
+      alternatives:
+        No Such System: The System in view no longer exists; nothing is opened.
+        Version Conflict: The element was changed by someone else since it was opened; the Change Set is
+          open and active, but the edit is not staged.
+      behavior: Asks for the Change Set's title, an optional ticket and the Modeler's name (remembered in
+        the browser). The edit in hand is staged with the version the element was opened at.
+      requirements:
+        - Console Writes Name Their Modeler
+        - Readable By Business Users
+      guardrails:
+        - Writes Go Through Contour
+      x-notes:
+        pendingChange:
+          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
+            committed Change Sets"
+          recordedAt: 2026-11-30
+          status: pending
     - name: Store Element
       description: Accepts one Contour element — its record and the relationships where it is the "from"
         side — validates it, persists it, and announces the change.
@@ -1863,6 +2206,13 @@ System:
         baseVersion: integer?
         payload: object?
         changeNote: string?
+        stagedBy: string?
+      x-notes:
+        pendingChange:
+          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
+            committed Change Sets"
+          recordedAt: 2026-11-30
+          status: pending
   events:
     - name: Change Set Committed
       description: "One Change Set was committed: all its staged changes were applied to its System together."
@@ -1980,12 +2330,27 @@ Actor:
       - Define Requirement or Guardrail
       - View Element History
       - Review Change Set
+      - Start Change Set
+      - Commit Change Set In View
+      - Revert Change Set In View
     requirements:
       - Reaches The System As A Console
       - Works In A Browser
       - Readable By Business Users
       - Actionable By Developers
+    x-notes:
+      pendingChange:
+        summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
+          committed Change Sets"
+        recordedAt: 2026-11-30
+        status: pending
 Requirement:
+  - name: A Draft Is Read Where It Is Worked On
+    description: "While a Modeler works in a Change Set, every Console view shows the model with that
+      draft overlaid, plainly labelled as the draft: the tree and the editor show each staged record
+      in place of the current one, at the speed of any other read; relationships the engine derives
+      stay the baseline's until commit; Check model and the Diagram show the draft exactly as it
+      would land. Every other reader still sees the current model."
   - name: Actionable By Developers
     description: A developer can see a described change expressed against the model and get the
       concrete, code-level implications - which Functions, outcomes, Interfaces and obligations it
@@ -2017,6 +2382,10 @@ Requirement:
       own merits — never failed by the database because two writes locked the same elements in
       opposite orders. Element writes are serialized on one engine-wide write lock taken at the
       start of the transaction; reads never wait for it.
+  - name: Console Writes Name Their Modeler
+    description: "Every Console write — a direct save, a staged change, a Change Set opened, committed
+      or deleted — records the name the Modeler declared in the Console. Until proper authentication
+      exists the name is self-declared: it labels a change, it does not prove who made it."
   - name: Definition Change Shows Its Impact
     description: A change to a shared Requirement or Guardrail names every element that references it,
       in every System, because the obligation those elements are graded against changed even though
@@ -2204,8 +2573,9 @@ Requirement:
 Guardrail:
   - name: Draft Never Read As Current
     description: Staged changes are held apart from the model's current state and no read presents them
-      as current. Retrieving, searching, checking and exporting show committed state only; the one
-      Function that shows a draft is Preview Change Set, and it labels what it shows as a draft.
+      as current. Retrieving, searching, checking and exporting show committed state unless the read
+      names a Change Set; a read that names one shows the model with that Change Set applied and is
+      labelled as such, and only the reader who named it sees it.
   - name: Follow Technology Radar
     description: Technology choices must be compatible with the environment's Technology Radar.
   - name: Gaps Never Block A Write
