@@ -91,12 +91,7 @@ System:
       requirements:
         - Runs Against Local Or Remote Database
       x-notes:
-        revision: ae7fe55
-        pendingChange:
-          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
-            committed Change Sets"
-          recordedAt: 2026-11-30
-          status: pending
+        revision: 243c927
   interfaces:
     - name: Contour MCP Server
       description: Model Context Protocol access for AI Agents, reading and storing Contour specifications
@@ -509,12 +504,6 @@ System:
       rationale:
         - AI Agent needs
         - Reaches The System As Tools
-      x-notes:
-        pendingChange:
-          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
-            committed Change Sets"
-          recordedAt: 2026-11-30
-          status: pending
     - name: Meanings UI
       view: Business view
       serves: Modeler
@@ -711,11 +700,12 @@ System:
           tree and editor show the draft's staged records at once, the inspector's 'used by' and
           other derived relationships stay the baseline's until commit (said in the banner), and
           Check model on a draft runs the full preview; tree rows carry the +, − and ~ marks in
-          green, red and amber, and removed elements are listed in a 'Removed in this Change Set'
-          group. An active draft shows a banner under the top bar with its title, how many changes
-          it stages, Commit and Revert; Revert asks for confirmation and then deletes the draft. The
-          selection is shareable as ?cs=<id> on any view; the Diagram's History selector and the
-          Changes tab select the same Change Set."
+          green, red and amber, and a removed element stays where it was in the tree, struck through
+          and marked −; the editor shows the open Change Set's own mark on the element and, for a
+          committed projection, a read-only note. An active draft shows a banner under the top bar
+          with its title, how many changes it stages, Commit and Revert; Revert asks for
+          confirmation and then deletes the draft. The selection is shareable as ?cs=<id> on any
+          view; the Diagram's History selector and the Changes tab select the same Change Set."
         designSystem:
           font: Roboto (400/500/700), system-ui fallback; monospace (ui-monospace, Menlo, Consolas) for the
             schema notation preview
@@ -772,12 +762,6 @@ System:
         chrome)."
       requirements:
         - Shareable View URL
-      x-notes:
-        pendingChange:
-          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
-            committed Change Sets"
-          recordedAt: 2026-11-30
-          status: pending
   functions:
     - name: Abandon Change Set
       description: Drops a draft Change Set and everything staged in it; the model is untouched and the
@@ -846,12 +830,6 @@ System:
         - Readable By Business Users
       guardrails:
         - Presents The Model It Never Invents
-      x-notes:
-        pendingChange:
-          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
-            committed Change Sets"
-          recordedAt: 2026-11-30
-          status: pending
     - name: Commit Change Set
       description: Applies a draft Change Set to its System as one unit, and announces it, so the change
         and its before and after become part of the model's history together.
@@ -915,12 +893,6 @@ System:
       guardrails:
         - Validation Precedes Persistence
         - History Is Append Only
-      x-notes:
-        pendingChange:
-          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
-            committed Change Sets"
-          recordedAt: 2026-11-30
-          status: pending
     - name: Commit Change Set In View
       description: Commits the active Change Set from the Console banner, merging its staged changes into
         the current baseline as one unit, and returns the Console to the baseline.
@@ -944,12 +916,6 @@ System:
         - Readable By Business Users
       guardrails:
         - Writes Go Through Contour
-      x-notes:
-        pendingChange:
-          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
-            committed Change Sets"
-          recordedAt: 2026-11-30
-          status: pending
     - name: Define Requirement or Guardrail
       description: Authors the record-tier Requirement and Guardrail definitions a Modeler attaches to
         elements in the editor — naming the obligation or boundary and its description — and stores
@@ -986,12 +952,6 @@ System:
         - Console Writes Name Their Modeler
       guardrails:
         - Writes Go Through Contour
-      x-notes:
-        pendingChange:
-          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
-            committed Change Sets"
-          recordedAt: 2026-11-30
-          status: pending
     - name: Delete Change Set
       description: Deletes a draft Change Set outright — the Change Set and everything staged in it —
         leaving no record of it. The model is untouched; a committed Change Set is history and
@@ -1006,12 +966,6 @@ System:
         Not A Draft: The Change Set is committed, implemented or abandoned; it is history and is not deleted.
       requirements:
         - Draft Changes Never Affect Current State
-      x-notes:
-        pendingChange:
-          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
-            committed Change Sets"
-          recordedAt: 2026-11-30
-          status: pending
     - name: Delete Element
       description: Removes one stored element, its record, and every relationship where it is either
         endpoint, and announces the removal.
@@ -1356,10 +1310,10 @@ System:
         selected for it: the selector lists the System's open drafts and committed Change Sets (List
         Change Sets), newest first. With one selected, the scope and the definitions it references
         are read through that Change Set, each element carrying its mark (added, removed, changed),
-        and the elements it removed are listed in their own group, marked removed. Selecting an open
-        draft makes it the active Change Set — any Modeler may work in any open draft until proper
-        authentication exists — while a committed Change Set is a read-only projection over the
-        current baseline."
+        and the elements it removed stay in the tree where they were, marked removed. Selecting an
+        open draft makes it the active Change Set — any Modeler may work in any open draft until
+        proper authentication exists — while a committed Change Set is a read-only projection over
+        the current baseline."
       description: "Opens one Contour System in the Modeler and builds its left-pane navigation tree — the
         System and the elements that belong to it. The Functions can be grouped two ways, chosen per
         System with a view selector: 'By Actor' nests each Actor over the Functions it uses, and 'By
@@ -1379,12 +1333,6 @@ System:
         - Tree Loads Without Per-Element Fetches
         - Definitions Resolve In One Query
         - A Draft Is Read Where It Is Worked On
-      x-notes:
-        pendingChange:
-          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
-            committed Change Sets"
-          recordedAt: 2026-11-30
-          status: pending
     - name: Preview Change Set
       description: "Shows a draft Change Set as it would land: its before and after across everything it
         touches, and whether the model would still hold together, without applying anything."
@@ -1483,12 +1431,6 @@ System:
         - Works In A Browser
         - Nothing is saved until Save button is pressed
         - Elements Load In Bounded Queries
-      x-notes:
-        pendingChange:
-          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
-            committed Change Sets"
-          recordedAt: 2026-11-30
-          status: pending
     - name: Resolve Guardrails
       description: Returns the Guardrail definitions whose names are in a given set, in one bounded query
         (name = ANY(names)) — for a caller that already knows which definitions a model references
@@ -1521,12 +1463,6 @@ System:
         - Proper field indexes
       alternatives:
         No Such Change Set: No Change Set has the id given to read through.
-      x-notes:
-        pendingChange:
-          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
-            committed Change Sets"
-          recordedAt: 2026-11-30
-          status: pending
     - name: Resolve Requirements
       description: Returns the Requirement definitions whose names are in a given set, in one bounded
         query (name = ANY(names)) — for a caller that already knows which definitions a model
@@ -1559,12 +1495,6 @@ System:
         - Proper field indexes
       alternatives:
         No Such Change Set: No Change Set has the id given to read through.
-      x-notes:
-        pendingChange:
-          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
-            committed Change Sets"
-          recordedAt: 2026-11-30
-          status: pending
     - name: Retrieve Element
       description: Returns one stored element by id — its record plus its immediate relationships,
         outgoing and incoming — not the whole model.
@@ -1596,12 +1526,6 @@ System:
         marked removed."
       requirements:
         - A Draft Is Read Where It Is Worked On
-      x-notes:
-        pendingChange:
-          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
-            committed Change Sets"
-          recordedAt: 2026-11-30
-          status: pending
     - name: Retrieve Elements
       description: Returns the full records — element, record body and immediate relationships — of the
         elements whose ids are in a given set, in one bounded call (id = ANY(ids)). For a caller
@@ -1641,12 +1565,6 @@ System:
         - Draft Never Read As Current
       alternatives:
         No Such Change Set: No Change Set has the id given to read through.
-      x-notes:
-        pendingChange:
-          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
-            committed Change Sets"
-          recordedAt: 2026-11-30
-          status: pending
     - name: Retrieve Guardrail
       description: Returns one Guardrail definition by name.
       steps:
@@ -1711,12 +1629,6 @@ System:
       requirements:
         - Scope Retrieval Is Bounded
         - A Draft Is Read Where It Is Worked On
-      x-notes:
-        pendingChange:
-          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
-            committed Change Sets"
-          recordedAt: 2026-11-30
-          status: pending
     - name: Revert Change Set In View
       description: "Reverts the active Change Set from the Console banner after the Modeler confirms: the
         draft and everything staged in it are deleted, and the Console returns to the baseline."
@@ -1733,12 +1645,6 @@ System:
         - Readable By Business Users
       guardrails:
         - Writes Go Through Contour
-      x-notes:
-        pendingChange:
-          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
-            committed Change Sets"
-          recordedAt: 2026-11-30
-          status: pending
     - name: Review Change Set
       description: "Shows the Modeler a Change Set as before and after: what each touched element and
         definition looks like now and what it would become, which other elements are affected by a
@@ -1760,12 +1666,6 @@ System:
         - Actionable By Developers
       guardrails:
         - Presents The Model It Never Invents
-      x-notes:
-        pendingChange:
-          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
-            committed Change Sets"
-          recordedAt: 2026-11-30
-          status: pending
     - name: Save Element
       description: Writes one element the Modeler has edited. On the current baseline the save is direct —
         Save stores the element at once, so a simple fix needs no Change Set. While a Change Set is
@@ -1804,12 +1704,6 @@ System:
         - A Draft Is Read Where It Is Worked On
       guardrails:
         - Writes Go Through Contour
-      x-notes:
-        pendingChange:
-          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
-            committed Change Sets"
-          recordedAt: 2026-11-30
-          status: pending
     - name: Search Guardrails
       description: Finds Guardrail definitions by free text over their name and description.
       steps:
@@ -1874,12 +1768,6 @@ System:
         - Console Writes Name Their Modeler
       guardrails:
         - Draft Never Read As Current
-      x-notes:
-        pendingChange:
-          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
-            committed Change Sets"
-          recordedAt: 2026-11-30
-          status: pending
     - name: Start Change Set
       description: "Opens a new named Change Set for the System in view from the Save menu (Start a new
         Change Set), stages the element being edited as its first change, and makes it the active
@@ -1903,12 +1791,6 @@ System:
         - Readable By Business Users
       guardrails:
         - Writes Go Through Contour
-      x-notes:
-        pendingChange:
-          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
-            committed Change Sets"
-          recordedAt: 2026-11-30
-          status: pending
     - name: Store Element
       description: Accepts one Contour element — its record and the relationships where it is the "from"
         side — validates it, persists it, and announces the change.
@@ -2207,12 +2089,6 @@ System:
         payload: object?
         changeNote: string?
         stagedBy: string?
-      x-notes:
-        pendingChange:
-          summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
-            committed Change Sets"
-          recordedAt: 2026-11-30
-          status: pending
   events:
     - name: Change Set Committed
       description: "One Change Set was committed: all its staged changes were applied to its System together."
@@ -2338,12 +2214,6 @@ Actor:
       - Works In A Browser
       - Readable By Business Users
       - Actionable By Developers
-    x-notes:
-      pendingChange:
-        summary: "Console Change Sets: Save direct, Start a new Change Set, projection of drafts and
-          committed Change Sets"
-        recordedAt: 2026-11-30
-        status: pending
 Requirement:
   - name: A Draft Is Read Where It Is Worked On
     description: "While a Modeler works in a Change Set, every Console view shows the model with that
