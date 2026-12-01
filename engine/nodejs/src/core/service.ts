@@ -197,7 +197,14 @@ export async function storeElementTx(
     // checked at most once per transaction, and a dependent never heals back to a target already
     // stored this round, so the cascade terminates.
     visited.add(el.id);
-    const dependents = await findDependents(c, { id: el.id, name: el.name, systemId: el.system_id });
+    // Healing can only be needed when this write could have made a reference to the element
+    // resolvable: it is new, renamed or moved to another System. An update that keeps its name and
+    // System leaves every relationship pointing at it in place (a store replaces only its own
+    // outgoing edges), so no dependent is examined — the check would re-resolve every name in every
+    // record that mentions this one, one query per name (Requirement: Healing Rewrites Only What
+    // Changes).
+    const mayHeal = !existing || existing.name !== el.name || existing.system_id !== el.system_id;
+    const dependents = mayHeal ? await findDependents(c, { id: el.id, name: el.name, systemId: el.system_id }) : [];
     for (const depId of dependents) {
       if (visited.has(depId)) continue;
       const dep = await retrieveElementTx(c, depId);

@@ -124,3 +124,45 @@ test("a dependent whose reference is unresolved is still healed", { skip }, asyn
   assert.ok(c.relationships.some((r) => r.verb === "performs" && r.to_element_id === fn.id));
   assert.equal(c.element.version, 2, "healed exactly once");
 });
+
+// Healing is only looked for when it can be needed (Requirement: Healing Rewrites Only What
+// Changes): an update that keeps the name and System examines no dependent, however many elements
+// name it; a rename still heals.
+test("an unchanged-name update examines no dependent; a rename still heals", { skip }, async () => {
+  const pg = (await import("pg")).default;
+  const sys = await svc.storeElement({
+    element: { name: `Heal Scope ${randomUUID().slice(0, 8)}`, elementType: "System" as never },
+    record: { description: "test" },
+  });
+  const names = Array.from({ length: 30 }, (_, i) => `Named ${i}`);
+  for (const n of names) {
+    await svc.storeElement({ element: { name: n, elementType: "Function" as never, systemId: sys.id }, record: { description: "f", result: "Done" } });
+  }
+  // A big referrer: a Component naming all 30 Functions, plus a dependent waiting for "Renamed".
+  const comp = await svc.storeElement({
+    element: { name: "Big Component", elementType: "Component" as never, systemId: sys.id },
+    record: { description: "c", performs: [...names, "Renamed"] },
+  });
+  const target = (await svc.searchSpecifications({ systemId: sys.id, exactName: "Named 0" })).items[0];
+
+  let queries = 0;
+  const orig = pg.Client.prototype.query;
+  pg.Client.prototype.query = function (this: unknown, ...a: unknown[]) { queries++; return (orig as (...x: unknown[]) => unknown).apply(this, a); } as never;
+  try {
+    await svc.storeElement({
+      element: { id: target.id, name: "Named 0", elementType: "Function" as never, systemId: sys.id },
+      record: { description: "reworded", result: "Done" },
+    });
+  } finally { pg.Client.prototype.query = orig; }
+  assert.ok(queries < 25, `an unchanged-name update issued ${queries} queries; it must not re-resolve the Component's 31 names`);
+  const [compNow] = await svc.retrieveElements([comp.id]);
+  assert.equal(compNow.element.version, comp.version, "the referrer is untouched");
+
+  // Renaming to the name the Component is waiting for heals it.
+  await svc.storeElement({
+    element: { id: target.id, name: "Renamed", elementType: "Function" as never, systemId: sys.id },
+    record: { description: "reworded", result: "Done" },
+  });
+  const [healed] = await svc.retrieveElements([comp.id]);
+  assert.ok(healed.relationships.some((r) => r.verb === "performs" && r.to_element_id === target.id), "a rename still heals");
+});

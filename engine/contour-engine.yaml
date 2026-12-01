@@ -1820,13 +1820,16 @@ System:
         element its first and an update the next: that version's record body, name, type, System and
         outgoing relationships, with its own change note, the Interface that wrote it, when, and the
         Change Set it belongs to when a committing Change Set made the write. The live row then
-        holds the same current version. Once the element is stored, every element that already names
-        it — in a list field or a Function step, in this System or, when the name is unique, in
-        another — and whose reconcile would now gain an edge or a name is re-stored in the same
-        transaction (healing), so references made before their target existed resolve; a dependent
-        that already agrees is left as it is. A dependent healed this way is versioned with the
-        change note and Change Set of the write that caused it. The whole write runs under the
-        engine-wide element write lock."
+        holds the same current version. When the write creates the element, renames it or moves it
+        to another System, then once it is stored every element that already names it — in a list
+        field or a Function step, in this System or, when the name is unique, in another — and whose
+        reconcile would now gain an edge or a name is re-stored in the same transaction (healing),
+        so references made before their target existed resolve; a dependent that already agrees is
+        left as it is. A dependent healed this way is versioned with the change note and Change Set
+        of the write that caused it. An update that keeps the element's name and System examines no
+        dependent at all: a store replaces only the element's own outgoing relationships, so every
+        relationship that already pointed at it still does, and no reference to it can have become
+        resolvable. The whole write runs under the engine-wide element write lock."
       requirements:
         - Element Write Is Atomic
         - Element Must Be Well Formed
@@ -2351,7 +2354,10 @@ Requirement:
       name, Store Element re-stores only those dependents whose reconcile would now change them — an
       edge they were missing, or a name added to their record. A dependent that already agrees with
       the store keeps its version and gains no history snapshot, so re-storing an element leaves its
-      unchanged neighbours untouched.
+      unchanged neighbours untouched. Healing is only looked for when it can be needed — when the
+      stored element is new, renamed or moved to another System; an update that keeps its name and
+      System examines no dependent, so an ordinary edit costs the same however many elements name
+      it.
   - name: Local start composition
     description: A local development build must start with full features from a docker composition of
       the necessary modules.
