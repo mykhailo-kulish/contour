@@ -123,3 +123,22 @@ test("Change Sets can be listed by the elements they touched", { skip }, async (
   assert.deepEqual((await cs.listChangeSets(s.sys.id, null, [newId])).map((x) => x.changeSet.id), [set.id], "and once committed, via its versions");
   assert.equal((await cs.listChangeSets(s.sys.id)).length, 2);
 });
+
+test("a removed step is drawn as a removed relationship to its still-existing target", { skip }, async () => {
+  const sys = await svc.storeElement({ element: { name: `GH step ${randomUUID().slice(0, 8)}`, elementType: T("System") }, record: { description: "s" } });
+  await svc.storeElement({ element: { name: "Kept Check", elementType: T("Function"), systemId: sys.id }, record: { description: "k", result: "Ok" } });
+  const dropped = await svc.storeElement({ element: { name: "Dropped Check", elementType: T("Function"), systemId: sys.id }, record: { description: "d", result: "Ok" } });
+  const caller = await svc.storeElement({
+    element: { name: "Run Checks", elementType: T("Function"), systemId: sys.id },
+    record: { description: "r", result: "Done", steps: [{ calls: "Kept Check" }, { calls: "Dropped Check" }] },
+  });
+  const set = await cs.openChangeSet({ systemId: sys.id, title: "stop calling Dropped Check" });
+  await stage(set.id, { name: "Run Checks", elementType: "Function", record: { description: "r", result: "Done", steps: [{ calls: "Kept Check" }] } }, caller.id);
+  for (const mode of ["draft", "committed"]) {
+    if (mode === "committed") await cs.commitChangeSet(set.id);
+    const g = await gh.exportGraphWithChanges(caller.id, set.id);
+    assert.equal(markOf(g, caller.id), "changed", mode);
+    assert.equal(markOf(g, dropped.id), "none", `${mode}: the target still exists, so it is context, not removed`);
+    assert.equal(edgeMark(g, caller.id, dropped.id, "calls"), "removed", `${mode}: the removed step is drawn`);
+  }
+});

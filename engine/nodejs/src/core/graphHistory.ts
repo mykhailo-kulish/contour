@@ -139,6 +139,22 @@ async function applyMarks(graph: Graph, marks: Marks, focus: { id: string; eleme
     nodes.push({ id, elementType: m.elementType, name: m.name, systemId: m.systemId, change: "removed" });
     present.add(id);
   }
+  // A removed relationship from (or to) something in the picture whose other end still exists but
+  // is no longer in the projection — e.g. a step removed from a Function, so the Function View no
+  // longer reaches its target: put that end back as unmarked context, so the removed relationship
+  // can be drawn (the element itself was not removed, only the relationship to it).
+  const strays = [...new Set(removedEdges.flatMap((e) =>
+    present.has(e.from) && !present.has(e.to) ? [e.to] : present.has(e.to) && !present.has(e.from) ? [e.from] : []))]
+    .filter((x) => marks.nodes.get(x)?.change !== "removed");
+  if (strays.length) {
+    const names = await summarize(strays);
+    for (const x of strays) {
+      const s = names.get(x); if (!s) continue;
+      const m = marks.nodes.get(x);
+      nodes.push({ id: x, elementType: s.elementType, name: s.name, systemId: s.systemId, ...(m ? { change: m.change } : {}) });
+      present.add(x);
+    }
+  }
   // A removed focus has no projection left: show what it was linked to, as context.
   if (focusRemoved) {
     const ends = [...new Set(removedEdges.flatMap((e) => (e.from === focus.id ? [e.to] : e.to === focus.id ? [e.from] : [])))]
