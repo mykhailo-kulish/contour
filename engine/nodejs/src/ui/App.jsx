@@ -10,6 +10,7 @@ import { api, Rejected, modelerName, setModelerName } from "./api.js";
 import { C } from "./theme.js";
 import { useModel } from "./useModel.js";
 import { issues, dataTouched } from "./model.js";
+import { filterRows, normalize } from "./treeFilter.js";
 import { buildUrl, parseUrl, writeUrl, selFromView } from "./url.js";
 import { ProjectionSelect, ProjectionBanner, StartChangeSetDialog } from "./components/ChangeSetControls.jsx";
 import { TopBar } from "./components/TopBar.jsx";
@@ -24,6 +25,7 @@ export function App() {
   const m = useModel(openChangeSet);
   const elements = m.elements;
 
+  const [treeFilter, setTreeFilter] = useState("");  // the tree filter box text (Filter Model Tree); never stored or put in the URL
   const [sel, setSel] = useState(null);          // selected element id (incl. def pseudo-ids)
   const [open, setOpen] = useState({});          // expand state: key -> bool (sys:/actor:/comp:/grp:)
   const [groupBy, setGroupBy] = useState({});    // systemId -> "actor" | "component" (default actor)
@@ -172,13 +174,20 @@ export function App() {
   // System → Actors (+ their Functions) + four group nodes (always present,
   // with counts): Data Objects, Events, Requirements, Guardrails. Indentation
   // follows the template: 4 + level*14, add rows at +28.
-  const isOpen = (key) => !!open[key];
+  // While a filter is on, every branch is built open (so matches inside collapsed branches are found)
+  // without writing `open`: clearing the filter returns the tree exactly as the Modeler left it.
+  const filtering = normalize(treeFilter) !== "";
+  const isOpen = (key) => filtering || !!open[key];
   const ind = (level) => 4 + level * 14;
 
   const rows = [];
+  let unopenedSystems = 0;
   systems.forEach((sys) => {
     const sysKey = "sys:" + sys.id;
-    const sysOpen = isOpen(sysKey);
+    // A System whose scope was never loaded has nothing to search inside: it is matched by its name only.
+    const loaded = Object.keys(scopeOf(sys.id)).length > 0;
+    if (filtering && !loaded) unopenedSystems += 1;
+    const sysOpen = filtering ? loaded : isOpen(sysKey);
     const bk = byKindIn(sys.id);
 
     const branch = [];
@@ -554,6 +563,11 @@ export function App() {
     const ch = r.id != null && allById[r.id]?.change;
     return ch ? { ...r, change: ch } : r;
   }), [rows, allById]);
+  // Filter Model Tree: narrow what is drawn; selection and expand state are untouched.
+  const filtered = useMemo(() => filterRows(markedRows, treeFilter), [markedRows, treeFilter]);
+  const filterInfo = !filtered.active || filtered.matches === 0 ? "" :
+    `${filtered.matches} match${filtered.matches === 1 ? "" : "es"}` +
+    (unopenedSystems ? ` · ${unopenedSystems} System${unopenedSystems === 1 ? "" : "s"} not opened, matched by name only` : "");
 
   return (
     <div style={{ minHeight: "100vh", background: C.bg, color: C.text, display: "flex", flexDirection: "column" }}>
@@ -620,11 +634,12 @@ export function App() {
 
       <div style={{ display: "flex", flexWrap: "wrap", flex: 1, alignItems: "stretch" }}>
         <Tree
-          rows={markedRows}
+          rows={filtered.rows}
           selected={current?.id}
           onSelect={setSel}
           onToggle={toggle}
-          footer={
+          filter={{ value: treeFilter, onChange: setTreeFilter, info: filterInfo }}
+          footer={filtering ? null :
             <button onClick={createSystem}
               style={{ textAlign: "left", background: "transparent", border: 0, color: C.accent, textTransform: "uppercase", letterSpacing: "0.4px", fontWeight: 500, borderRadius: 4, padding: "0 10px", minHeight: 36, fontSize: 13, cursor: "pointer" }}>
               + New System

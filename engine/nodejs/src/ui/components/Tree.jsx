@@ -12,6 +12,56 @@
 // Rows are built by App. Each row: { id?, label, indent, dot?, count?,
 // expandable?, expanded?, toggleKey?, isAdd?, isNote?, sub?, pick? }.
 import { C } from "../theme.js";
+import { matchParts } from "../treeFilter.js";
+
+// The filter box at the top of the tree (Function: Filter Model Tree). Controlled by App: the text
+// lives in App's state, so clearing it returns the tree exactly as it was.
+function FilterBox({ filter }) {
+  const { value, onChange, info } = filter;
+  return (
+    <div style={{ position: "sticky", top: -14, zIndex: 1, background: C.bg, paddingBottom: 8, display: "flex", flexDirection: "column", gap: 4 }}>
+      <div style={{ position: "relative" }}>
+        <input
+          type="search"
+          role="searchbox"
+          aria-label="Filter the model tree by name"
+          placeholder="Filter by name"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Escape" && value) { e.preventDefault(); onChange(""); } }}
+          style={{
+            width: "100%", height: 36, boxSizing: "border-box", background: "transparent",
+            border: `1px solid ${C.lineStrong}`, borderRadius: 4, color: C.text, fontSize: 14,
+            padding: "0 36px 0 12px", outline: "none",
+          }}
+        />
+        {value && (
+          <button
+            onClick={() => onChange("")}
+            aria-label="Clear the filter"
+            title="Clear the filter (Esc)"
+            style={{
+              position: "absolute", right: 4, top: 4, width: 28, height: 28, borderRadius: "50%",
+              background: "transparent", border: 0, color: C.textDim, fontSize: 14, cursor: "pointer", padding: 0,
+            }}
+          >✕</button>
+        )}
+      </div>
+      {info && (
+        <span role="status" aria-live="polite" style={{ fontSize: 12, color: C.textDim, lineHeight: 1.4, padding: "0 2px" }}>{info}</span>
+      )}
+    </div>
+  );
+}
+
+// The row's label with the text the filter matched picked out (never by colour alone: bold + underline).
+function Label({ row }) {
+  const text = (row.change && MARK[row.change] ? MARK[row.change].p : "") + row.label;
+  if (!row.hl) return text;
+  return matchParts(text, row.hl).map((p, i) => (p.hit
+    ? <mark key={i} style={{ background: C.accentBg, color: C.accent, fontWeight: 700, textDecoration: "underline", borderRadius: 2 }}>{p.text}</mark>
+    : p.text));
+}
 
 // The 28px chevron slot: a rotating › for expandable rows, blank for leaves.
 function Chevron({ expandable, expanded, onToggle, label }) {
@@ -86,7 +136,7 @@ function ItemRow({ row, selected, onSelect, onToggle }) {
         }}
       >
         <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-          title={mark ? `${mark.t} in the selected Change Set` : undefined}>{mark ? mark.p : ""}{row.label}</span>
+          title={mark ? `${mark.t} in the selected Change Set` : undefined}><Label row={row} /></span>
         {row.count != null && row.count !== "" && <span style={{ fontSize: 12, color: C.textDim }}>{row.count}</span>}
       </button>
     </div>
@@ -175,7 +225,7 @@ function TabsRow({ row }) {
   );
 }
 
-export function Tree({ rows, selected, onSelect, onToggle, footer }) {
+export function Tree({ rows, selected, onSelect, onToggle, footer, filter }) {
   return (
     <aside
       aria-label="Model tree"
@@ -192,6 +242,16 @@ export function Tree({ rows, selected, onSelect, onToggle, footer }) {
         overflowY: "auto",
       }}
     >
+      {filter && <FilterBox filter={filter} />}
+      {filter && filter.value.trim() && rows.length === 0 && (
+        <div style={{ padding: "6px 10px", display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-start" }}>
+          <span style={{ fontSize: 14, color: C.text }}>Nothing matches “{filter.value.trim()}”</span>
+          <button
+            onClick={() => filter.onChange("")}
+            style={{ background: "transparent", border: 0, padding: 0, color: C.accent, fontSize: 13, textTransform: "uppercase", letterSpacing: "0.4px", fontWeight: 500, cursor: "pointer" }}
+          >Clear the filter</button>
+        </div>
+      )}
       {rows.map((row, i) => {
         if (row.isTabs) return <TabsRow key={row.toggleKey || i} row={row} />;
         if (row.isAdd) return <AddRow key={row.toggleKey || i} row={row} />;
