@@ -93,7 +93,7 @@ export const CHANGE_STYLE = {
   changed: { color: C.amber, prefix: "~ " },
 };
 
-export function graphToMermaid(graph, focusId) {
+export function graphToMermaid(graph, focusId, view = "functions") {
   const nodes = (graph && graph.nodes) || [];
   const edges = (graph && graph.edges) || [];
   if (!nodes.length) return null;
@@ -101,6 +101,12 @@ export function graphToMermaid(graph, focusId) {
   const marked = { added: [], removed: [], changed: [] };
 
   const lines = ["flowchart LR"];
+  // Dependency views: the opened System (or, in the Components view, this System's own Components)
+  // are drawn solid; anything of another System is outlined as external context.
+  const external = [];
+  for (const n of nodes) {
+    if (view === "components" && n.systemId && n.systemId !== focusId) external.push(nodeId(n.id));
+  }
   for (const n of nodes) {
     const mark = CHANGE_STYLE[n.change];
     if (mark) marked[n.change].push(nodeId(n.id));
@@ -113,7 +119,8 @@ export function graphToMermaid(graph, focusId) {
     const base = esc(e.label || e.verb);
     const mark = CHANGE_STYLE[e.change];
     const label = (mark ? mark.prefix : "") + (e.ordinal ? `${e.ordinal}. ${base}` : base);
-    lines.push(e.change === "removed"
+    // An event dependency (coupling "event") is dashed; a call dependency is solid.
+    lines.push(e.change === "removed" || e.coupling === "event"
       ? `  ${nodeId(e.from)} -. "${label}" .-> ${nodeId(e.to)}`
       : `  ${nodeId(e.from)} -- "${label}" --> ${nodeId(e.to)}`);
     if (mark) linkStyles.push(`  linkStyle ${index} stroke:${mark.color},stroke-width:2.5px,color:${mark.color}`);
@@ -126,6 +133,14 @@ export function graphToMermaid(graph, focusId) {
     lines.push(`  classDef chg_${kind} stroke:${m.color},stroke-width:3px,color:${m.color}${dash}`);
     lines.push(`  class ${ids.join(",")} chg_${kind}`);
   }
+  if (view === "systems" && nodes.some((n) => n.id === focusId)) {
+    lines.push(`  classDef dep_focus stroke:${C.accent},stroke-width:3px`);
+    lines.push(`  class ${nodeId(focusId)} dep_focus`);
+  }
+  if (external.length) {
+    lines.push(`  classDef dep_external stroke-dasharray:2 3,fill:transparent`);
+    lines.push(`  class ${external.join(",")} dep_external`);
+  }
   lines.push(...linkStyles);
   return lines.join("\n");
 }
@@ -136,11 +151,15 @@ export function graphToMermaid(graph, focusId) {
 // Derived only from the already-fetched graph; edges without a hint are omitted.
 export function buildEdgeHints(graph) {
   const edges = (graph && graph.edges) || [];
-  const m = new Map();
+  const m = new Map(); // "a->b" -> hint (or undefined) per edge between that pair, in edge order
   for (const e of edges) {
-    if (!e || !e.hint) continue;
-    m.set(`${nodeId(e.from)}->${nodeId(e.to)}`, String(e.hint));
+    if (!e) continue;
+    const key = `${nodeId(e.from)}->${nodeId(e.to)}`;
+    const list = m.get(key) || [];
+    list.push(e.hint ? String(e.hint) : undefined);
+    m.set(key, list);
   }
+  for (const [k, list] of m) if (!list.some(Boolean)) m.delete(k);
   return m;
 }
 
@@ -298,9 +317,13 @@ function intrinsicSize(svgEl) {
 
 // `changeSetId` / `onChangeSet`: history mode — the graph marked with that Change Set's delta
 // (Export Graph with a Change Set). Part of the shareable view (?v=diagram&cs=<id>).
-export function DiagramView({ element, changeSetId = null, onChangeSet }) {
+export function DiagramView({ element, changeSetId = null, onChangeSet, diagramView = "functions", onDiagramView }) {
   const elementId = element && element.id;
   const systemId = element && (element.systemId || (element.kind === "System" ? element.id : null));
+  // Dependency views exist for a System only (Diagram Offers Dependency Views); anything else is its Functions graph.
+  const view = element && element.kind === "System" && onDiagramView ? diagramView : "functions";
+  const history = view === "functions"; // Change Set marks apply to the Functions view only
+  const csId = history ? changeSetId : null;
   // The Change Sets that touched something in this diagram (newest first), for the selector.
   const [changeSets, setChangeSets] = useState(null);
   const [csMissing, setCsMissing] = useState(false);
@@ -331,14 +354,14 @@ export function DiagramView({ element, changeSetId = null, onChangeSet }) {
     if (!elementId) { setState({ phase: "empty" }); return; }
     setState({ phase: "loading" });
     setCsMissing(false);
-    api.graph(elementId, changeSetId)
+    api.graph(elementId, csId, view)
       .then((graph) => { if (!cancelled) setState({ phase: "ready", graph }); })
       .catch((e) => {
         if (cancelled) return;
         // Read Element's No Such Change Set: the diagram is shown without change marks.
-        if (e instanceof NotFound && changeSetId) {
+        if (e instanceof NotFound && csId) {
           setCsMissing(true);
-          api.graph(elementId)
+          api.graph(elementId, null, view)
             .then((graph) => { if (!cancelled) setState({ phase: "ready", graph }); })
             .catch(() => { if (!cancelled) setState({ phase: "not-found" }); });
           return;
@@ -348,7 +371,7 @@ export function DiagramView({ element, changeSetId = null, onChangeSet }) {
         else setState({ phase: "error", message: String(e.message || e) });
       });
     return () => { cancelled = true; };
-  }, [elementId, changeSetId]);
+  }, [elementId, csId, view]);
 
   // The selector's options: the System's Change Sets that touched something in this diagram
   // (List Change Sets by element). Loaded once per element, from the first graph it shows.
@@ -366,7 +389,7 @@ export function DiagramView({ element, changeSetId = null, onChangeSet }) {
   // Render with Mermaid once the graph is in hand.
   useEffect(() => {
     if (state.phase !== "ready") { setSvg(""); return; }
-    const src = graphToMermaid(state.graph, elementId);
+    const src = graphToMermaid(state.graph, elementId, view);
     if (!src) { setState({ phase: "empty" }); return; }
     let cancelled = false;
     ensureMermaid();
@@ -375,7 +398,7 @@ export function DiagramView({ element, changeSetId = null, onChangeSet }) {
       .then(({ svg }) => { if (!cancelled) setSvg(svg); })
       .catch((e) => { if (!cancelled) setState({ phase: "error", message: "Could not render diagram: " + String(e.message || e) }); });
     return () => { cancelled = true; };
-  }, [state.phase, state.graph, elementId]);
+  }, [state.phase, state.graph, elementId, view]);
 
   // Attach on-hover hints to conditional-branch edges, on the edge LABEL (the verb text drawn on
   // the arrow) rather than the line. A long-form alternative's effect (contour.md §3.3) is drawn
@@ -420,11 +443,16 @@ export function DiagramView({ element, changeSetId = null, onChangeSet }) {
       if (m) labelByEndpoints.set(`${m[1]}->${m[2]}`, l);
     }
 
+    const seen = new Map(); // how many edges of each pair we have passed (a call and an event edge can share one)
     paths.forEach((p, i) => {
       const [a, b] = endpointsOfEdgeEl(p);
-      const hint = a && b ? edgeHints.get(`${a}->${b}`) : undefined;
+      const key = `${a}->${b}`;
+      const nth = seen.get(key) || 0;
+      seen.set(key, nth + 1);
+      const list = a && b ? edgeHints.get(key) : undefined;
+      const hint = list ? list[nth] : undefined;
       if (!hint) return;
-      const label = (a && b && labelByEndpoints.get(`${a}->${b}`)) || labels[i];
+      const label = (labels.length === paths.length && labels[i]) || (a && b && labelByEndpoints.get(key)) || labels[i];
       if (!label) return;
       // The label group is the hover target: a comfortable area over the verb text. A native
       // <title> tooltip shows on hover. Because the text glyphs leave gaps, lay a transparent
@@ -644,7 +672,7 @@ export function DiagramView({ element, changeSetId = null, onChangeSet }) {
   );
 
   const toolbar = (
-    <HistoryBar
+    <DiagramToolbar view={view} onView={onDiagramView} showViews={element && element.kind === "System" && !!onDiagramView} history={history}
       changeSets={changeSets}
       changeSetId={changeSetId}
       onChangeSet={onChangeSet}
@@ -655,9 +683,9 @@ export function DiagramView({ element, changeSetId = null, onChangeSet }) {
 
   if (state.phase === "loading") return <>{toolbar}<Note>Loading diagram…</Note></>;
   if (state.phase === "empty") return <Note>No diagram for this element.</Note>;
-  if (state.phase === "not-found") return <Note>No graph for this element — it may have been removed, or the diagram service is unavailable.</Note>;
-  if (state.phase === "unavailable") return <Note>Catalog Unavailable — the diagram can’t be loaded right now.</Note>;
-  if (state.phase === "error") return <Note>{state.message}</Note>;
+  if (state.phase === "not-found") return <>{toolbar}<Note>No graph for this element — it may have been removed, or the diagram service is unavailable.</Note></>;
+  if (state.phase === "unavailable") return <>{toolbar}<Note>Catalog Unavailable — the diagram can’t be loaded right now.</Note></>;
+  if (state.phase === "error") return <>{toolbar}<Note>{state.message}</Note></>;
 
   return (
     <>
@@ -726,6 +754,33 @@ export function DiagramView({ element, changeSetId = null, onChangeSet }) {
 }
 
 // History mode selector ("History: off" by default), with what the chosen Change Set is.
+const VIEW_CHOICES = [["functions", "Functions"], ["systems", "Systems"], ["components", "Components"]];
+function DiagramToolbar({ view, onView, showViews, history, ...rest }) {
+  return (
+    <>
+      {showViews && (
+        <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", marginBottom: 8 }}>
+          <div role="group" aria-label="Diagram view" style={{ display: "flex", gap: 2, background: C.panel, border: `1px solid ${C.line}`, borderRadius: 4, padding: 2 }}>
+            {VIEW_CHOICES.map(([v, label]) => (
+              <button key={v} type="button" aria-pressed={view === v} onClick={() => onView(v)} style={{
+                background: view === v ? C.accentBg : "transparent", color: view === v ? C.accent : C.textDim,
+                border: view === v ? `1px solid ${C.accentLine}` : "1px solid transparent",
+                borderRadius: 3, padding: "4px 12px", fontSize: 12, fontWeight: 500, cursor: "pointer",
+              }}>{label}</button>
+            ))}
+          </div>
+          {view !== "functions" && (
+            <span style={{ fontSize: 12, color: C.textFaint }}>
+              Solid arrow: calls (how many uses). Dashed arrow: consumes an Event.{view === "components" ? " Dashed outline: Component of another System." : " Highlighted: this System."}
+            </span>
+          )}
+        </div>
+      )}
+      {history && <HistoryBar {...rest} />}
+    </>
+  );
+}
+
 function HistoryBar({ changeSets, changeSetId, onChangeSet, graph, missing }) {
   if (!onChangeSet) return null;
   const options = changeSets || [];

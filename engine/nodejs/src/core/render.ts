@@ -52,6 +52,11 @@ export interface GraphEdge {
   label: string;
   ordinal?: number;
   hint?: string;
+  // Dependency views only (Dependency Edges Are Derived From Uses): how many stored relationships
+  // the edge summarizes, and whether it is a call dependency (uses) or an event dependency
+  // (consumes). The `hint` then names what is behind it.
+  count?: number;
+  coupling?: "call" | "event";
 }
 export interface Graph {
   nodes: GraphNode[];
@@ -395,17 +400,119 @@ async function exportActorGraph(focus: El): Promise<Graph> {
   return expandFunctionGraph(seeds, null, [focus], usedRels);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Dependency views (Export Graph given a System and view = systems | components).
+// Requirements: Dependency Edges Are Derived From Uses, Event Coupling Is Shown Apart From Calls,
+// Dependency Views Show Only Their Own Level. Edges are derived at read time from the stored
+// uses / consumes relationships and are never stored; a use that cannot be placed (a Function
+// performed by no Component) is simply absent.
+export type GraphView = "functions" | "systems" | "components";
+export const GRAPH_VIEWS: readonly GraphView[] = ["functions", "systems", "components"];
+
+interface Dep { fromFn: string; toName: string; fromName: string; toId: string; fromId: string; fromScope: string; toScope: string; kind: "uses" | "consumes"; }
+
+// Every uses (Function -> Function) and consumes (Function -> Event) relationship, with the System
+// scope of each end. `scopeFilter`, when given, keeps those touching that System.
+async function dependencyRelationships(scopeFilter: string | null): Promise<Dep[]> {
+  const rows = (await query<{ kind: string; from_id: string; from_name: string; from_scope: string; to_id: string; to_name: string; to_scope: string }>(
+    `SELECT r.verb AS kind, f.id AS from_id, f.name AS from_name, COALESCE(f.system_id, f.id) AS from_scope,
+            t.id AS to_id, t.name AS to_name, COALESCE(t.system_id, t.id) AS to_scope
+     FROM contour_relationship r
+     JOIN contour_element f ON f.id = r.from_element_id AND f.element_type = 'Function'
+     JOIN contour_element t ON t.id = r.to_element_id
+       AND ((r.verb = 'uses' AND t.element_type = 'Function') OR (r.verb = 'consumes' AND t.element_type = 'Event'))
+     WHERE r.verb IN ('uses', 'consumes')
+       AND ($1::text IS NULL OR COALESCE(f.system_id, f.id)::text = $1 OR COALESCE(t.system_id, t.id)::text = $1)`,
+    [scopeFilter])).rows;
+  return rows.map((r) => ({
+    fromFn: r.from_id, fromId: r.from_id, fromName: r.from_name, fromScope: r.from_scope,
+    toId: r.to_id, toName: r.to_name, toScope: r.to_scope, kind: r.kind as "uses" | "consumes",
+  }));
+}
+
+// Group dependencies into summary edges between the given endpoints (null = skip it).
+function summarizeDeps(deps: Dep[], endpoint: (id: string, scope: string, side: "from" | "to", kind: string) => string | null): GraphEdge[] {
+  const groups = new Map<string, { from: string; to: string; coupling: "call" | "event"; items: string[] }>();
+  for (const d of deps) {
+    const from = endpoint(d.fromId, d.fromScope, "from", d.kind);
+    const to = endpoint(d.toId, d.toScope, "to", d.kind);
+    if (!from || !to || from === to) continue;
+    const coupling = d.kind === "uses" ? "call" : "event";
+    const key = `${from}\u0000${to}\u0000${coupling}`;
+    const g = groups.get(key) ?? { from, to, coupling, items: [] };
+    g.items.push(d.kind === "uses" ? `${d.fromName} > ${d.toName}` : `${d.fromName} consumes ${d.toName}`);
+    groups.set(key, g);
+  }
+  return [...groups.values()].map((g) => {
+    const items = [...new Set(g.items)].sort();
+    const label = g.coupling === "call"
+      ? `${g.items.length} use${g.items.length === 1 ? "" : "s"}`
+      : `consumes ${[...new Set(g.items.map((i) => i.split(" consumes ")[1]))].sort().join(", ")}`;
+    return {
+      from: g.from, to: g.to, verb: g.coupling === "call" ? Verb.dependsOn : Verb.consumes, label,
+      count: g.items.length, coupling: g.coupling, hint: items.join("\n"),
+    } as GraphEdge;
+  });
+}
+
+// Systems view: the whole landscape, only Systems as nodes.
+async function exportSystemsView(): Promise<Graph> {
+  const systems = (await query<El>(
+    "SELECT id, name, element_type, system_id FROM contour_element WHERE element_type = 'System' ORDER BY name")).rows;
+  await attachRecords(systems);
+  const known = new Set(systems.map((s) => s.id));
+  const deps = await dependencyRelationships(null);
+  const edges = summarizeDeps(deps, (_id, scope) => (known.has(scope) ? scope : null));
+  return { nodes: systems.map(toNode), edges };
+}
+
+// Components view: the System's Components, plus the Components of other Systems they depend on or
+// are depended on by. A System with no Components yet yields the System alone.
+async function exportComponentsView(systemEl: El): Promise<Graph> {
+  const own = (await query<El>(
+    "SELECT id, name, element_type, system_id FROM contour_element WHERE system_id = $1 AND element_type = 'Component' ORDER BY name",
+    [systemEl.id])).rows;
+  if (!own.length) {
+    await attachRecords([systemEl]);
+    return { nodes: [toNode(systemEl)], edges: [] };
+  }
+  const deps = await dependencyRelationships(systemEl.id);
+  // The Component that performs each Function, and the Component that produces each Event.
+  const endIds = [...new Set(deps.flatMap((d) => [d.fromId, d.toId]))];
+  const owners = endIds.length
+    ? (await query<{ element: string; component: string }>(
+      `SELECT r.to_element_id AS element, r.from_element_id AS component FROM contour_relationship r
+       JOIN contour_element c ON c.id = r.from_element_id AND c.element_type = 'Component'
+       WHERE r.verb IN ('performs', 'produces') AND r.to_element_id = ANY($1::uuid[])`, [endIds])).rows
+    : [];
+  const compOf = new Map(owners.map((o) => [o.element, o.component]));
+  const edges = summarizeDeps(deps, (id) => compOf.get(id) ?? null);
+  const ownIds = new Set(own.map((c) => c.id));
+  const extraIds = [...new Set(edges.flatMap((e) => [e.from, e.to]))].filter((id) => !ownIds.has(id));
+  const extra = extraIds.length
+    ? (await query<El>("SELECT id, name, element_type, system_id FROM contour_element WHERE id = ANY($1::uuid[])", [extraIds])).rows
+    : [];
+  const elements = [...own, ...extra];
+  await attachRecords(elements);
+  return { nodes: elements.map(toNode), edges };
+}
+
 // Export Graph (the Function): one id, one graph. A System id yields the whole-System graph;
 // a Function id yields the step-ordered, depth-resolved Function View; an Actor id yields the
 // Actor and each Function it uses expanded in depth (the same step resolution as a Function View);
 // any other element id yields a graph scoped to that element and its direct relationships. A
 // System id and an element id are the same namespace — the element row's type decides which
-// projection is built — so there is one entry point, not several.
-export async function exportGraph(id: string): Promise<Graph> {
+// projection is built — so there is one entry point, not several. `view` (systems | components)
+// applies to a System id only and is ignored for any other element.
+export async function exportGraph(id: string, view: GraphView = "functions"): Promise<Graph> {
   const el = (await query<El>(
     "SELECT id, name, element_type, system_id FROM contour_element WHERE id = $1", [id])).rows[0];
   if (!el) throw new NotFound(`No element has id ${id}`);
-  if (el.element_type === ElementType.System) return exportSystemGraph(id);
+  if (el.element_type === ElementType.System) {
+    if (view === "systems") return exportSystemsView();
+    if (view === "components") return exportComponentsView(el);
+    return exportSystemGraph(id);
+  }
   if (el.element_type === ElementType.Function) return exportFunctionGraph(el);
   if (el.element_type === ElementType.Actor) return exportActorGraph(el);
   return exportElementGraph(el);

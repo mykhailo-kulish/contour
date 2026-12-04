@@ -30,6 +30,7 @@ export function App() {
   const [open, setOpen] = useState({});          // expand state: key -> bool (sys:/actor:/comp:/grp:)
   const [groupBy, setGroupBy] = useState({});    // systemId -> "actor" | "component" (default actor)
   const [pane, setPane] = useState("form");      // center pane: "form" | "diagram" | "history" | "changes" (part of the shareable view)
+  const [diagramView, setDiagramView] = useState("functions"); // a System's Diagram: "functions" | "systems" | "components" (part of the shareable view)
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);   // transient "Link copied" feedback
   // Shareable View URL (requirement: Shareable View URL). The view parsed from
@@ -62,6 +63,7 @@ export function App() {
       restoringRef.current = true;
       if (v.grouping === "component" && v.systemId) setGrouping(v.systemId, "component");
       if (v.pane) setPane(v.pane);
+      setDiagramView(v.diagramView || "functions");
       setOpenChangeSet(v.changeSet || null);
       const target = selFromView(v);
       // Resolve to the nearest valid view: the asked element, else its System,
@@ -99,10 +101,12 @@ export function App() {
     const grouping = groupBy[systemId] || "actor";
     const view = { systemId, elementId: current.id, grouping };
     // The pane only matters for an element that has a diagram — or, for any element, its History.
-    if (current.id !== systemId || pane === "history" || pane === "changes") view.pane = pane;
+    const depView = current.id === systemId && pane === "diagram" && diagramView !== "functions";
+    if (current.id !== systemId || pane === "history" || pane === "changes" || depView) view.pane = pane;
+    if (depView) view.diagramView = diagramView;
     if (openChangeSet) view.changeSet = openChangeSet;
     return view;
-  }, [current, groupBy, pane, openChangeSet]);
+  }, [current, groupBy, pane, diagramView, openChangeSet]);
 
   // Follow a link to another view (e.g. a version's Change Set): a new history entry, applied
   // the way Back/Forward applies one.
@@ -129,6 +133,7 @@ export function App() {
         restoringRef.current = selFromView(v) !== prevSelRef.current;
         if (v.grouping === "component" && v.systemId) setGrouping(v.systemId, "component");
         setPane(v.pane || "form");
+        setDiagramView(v.diagramView || "functions");
         setOpenChangeSet(v.changeSet || null);
         const target = selFromView(v);
         if (target && allById[target]) { selectAndReveal(target, v.grouping); return; }
@@ -148,6 +153,7 @@ export function App() {
     prevSelRef.current = sel;
     if (restoringRef.current) { restoringRef.current = false; return; }
     setPane("form");
+    setDiagramView("functions");
   }, [sel]);
 
   // Elements of one System, keyed by id (the scope for the editor/inspector).
@@ -668,6 +674,8 @@ export function App() {
             systemNameById={systemNameById}
             view={pane}
             onView={setPane}
+            diagramView={diagramView}
+            onDiagramView={setDiagramView}
             readOnly={projectionReadOnly || current.change === "removed" || (draft && !draftHere)}
             readOnlyReason={current.change === "removed"
               ? "This element is removed in the selected Change Set — shown as it last was; read-only."
