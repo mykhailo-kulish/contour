@@ -2,7 +2,7 @@
 // needs no database.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { filterRows, matchParts, normalize } from "../src/ui/treeFilter.js";
+import { filterRows, matchParts, normalize, rowKeys } from "../src/ui/treeFilter.js";
 
 type Row = Record<string, unknown>;
 const ind = (n: number) => 4 + n * 14;
@@ -80,4 +80,19 @@ test("matchParts picks out every occurrence, whatever the case", () => {
   assert.deepEqual(matchParts("Shop", ""), [{ text: "Shop", hit: false }]);
   assert.deepEqual(matchParts("Shop", "zz"), [{ text: "Shop", hit: false }]);
   assert.equal(normalize("  MiXed "), "mixed");
+});
+
+test("row keys stay unique when one element is drawn twice (clearing the filter left stale rows)", () => {
+  const shared = [
+    { level: "system", id: "s1", label: "Sports", indent: ind(0) },
+    { level: "leaf", id: "req:r1", label: "License-Filtered Offer", indent: ind(2) },
+    { level: "system", id: "s2", label: "Trading", indent: ind(0) },
+    { level: "leaf", id: "req:r1", label: "License-Filtered Offer", indent: ind(2) },
+    { isAdd: true, label: "Requirement", indent: ind(2) + 28 },
+    { isAdd: true, label: "Requirement", indent: ind(2) + 28 },
+  ];
+  const keys = rowKeys(shared);
+  assert.equal(new Set(keys).size, keys.length);
+  assert.deepEqual(keys.slice(0, 4), ["s1", "req:r1", "s2", "req:r1#1"]);
+  assert.deepEqual(rowKeys(shared), keys, "stable across renders");
 });

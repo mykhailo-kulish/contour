@@ -69,3 +69,17 @@ export function filterRows(rows, query) {
   });
   return { rows: out, matches, active: true };
 }
+
+// A React key per row, unique within the list. One element can be drawn more than once — a
+// Requirement shared by two Systems, a Function two Actors use — so a repeat of the same base key
+// gets an occurrence suffix. Duplicate keys make React leave stale rows behind when the list changes
+// (e.g. when a filter is cleared).
+export function rowKeys(rows) {
+  const seen = new Map();
+  return rows.map((row, i) => {
+    const base = String(row.id || row.toggleKey || `i${i}`);
+    const n = seen.get(base) || 0;
+    seen.set(base, n + 1);
+    return n ? `${base}#${n}` : base;
+  });
+}

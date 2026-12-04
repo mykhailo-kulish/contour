@@ -12,7 +12,7 @@
 // Rows are built by App. Each row: { id?, label, indent, dot?, count?,
 // expandable?, expanded?, toggleKey?, isAdd?, isNote?, sub?, pick? }.
 import { C } from "../theme.js";
-import { matchParts } from "../treeFilter.js";
+import { matchParts, rowKeys } from "../treeFilter.js";
 
 // The filter box at the top of the tree (Function: Filter Model Tree). Controlled by App: the text
 // lives in App's state, so clearing it returns the tree exactly as it was.
@@ -252,11 +252,12 @@ export function Tree({ rows, selected, onSelect, onToggle, footer, filter }) {
           >Clear the filter</button>
         </div>
       )}
-      {rows.map((row, i) => {
-        if (row.isTabs) return <TabsRow key={row.toggleKey || i} row={row} />;
-        if (row.isAdd) return <AddRow key={row.toggleKey || i} row={row} />;
-        if (row.isNote) return <NoteRow key={i} row={row} />;
-        return <ItemRow key={row.id || row.toggleKey || i} row={row} selected={selected} onSelect={onSelect} onToggle={onToggle} />;
+      {rowKeys(rows).map((key, i) => {
+        const row = rows[i];
+        if (row.isTabs) return <TabsRow key={key} row={row} />;
+        if (row.isAdd) return <AddRow key={key} row={row} />;
+        if (row.isNote) return <NoteRow key={key} row={row} />;
+        return <ItemRow key={key} row={row} selected={selected} onSelect={onSelect} onToggle={onToggle} />;
       })}
 
       <div style={{ flex: 1 }} />
