@@ -11,7 +11,7 @@ import { exportGraph } from "../core/render.js";
 import { exportGraphWithChanges } from "../core/graphHistory.js";
 import {
   BaselineMoved, ChangeSetNotOpen, ElementRejected, InvalidDefinition, NameTaken, NoSuchRevision, NotADraft, NotCommitted,
-  NoSuchChangeSet, NotFound, OutsideChangeSetSystem, StillReferenced, VersionConflict,
+  NoSuchChangeSet, NotFound, OutsideChangeSetSystem, StillReferenced, UnmergedBranches, VersionConflict,
 } from "../core/errors.js";
 import type { ElementRow, DefinitionRow, RelationshipRow } from "../core/service.js";
 
@@ -308,11 +308,12 @@ export function buildMcpServer(): McpServer {
     if (e instanceof NotFound) return text({ outcome: "Not Found", detail: e.message });
     if (e instanceof NotADraft) return text({ outcome: "Not A Draft", status: e.status, detail: e.message });
     if (e instanceof NotCommitted) return text({ outcome: "Not Committed", status: e.status, detail: e.message });
+    if (e instanceof UnmergedBranches) return text({ outcome: "Unmerged Branches", unmerged: e.unmerged, detail: e.message });
     throw e;
   };
 
   mcp.tool("open_change_set",
-    "Open a Change Set for one System: a named group of changes (to that System's elements and to the Requirement/Guardrail definitions they reference) that is staged apart from the model, reviewed with diff_change_set, and applied together by commit_change_set. Nothing staged is visible to any other read until it commits.",
+    "Open a Change Set for one System: a named group of changes (to that System's elements and to the Requirement/Guardrail definitions they reference) that is staged apart from the model, reviewed with diff_change_set, and applied together by commit_change_set. Nothing staged is visible to any other read until it commits. Register the git branch(es) that will carry the code with link_change_set_branch; the merge into main then commits and implements it.",
     { systemId: z.string(), title: z.string().min(1), ticket: z.string().optional() },
     async (a) => {
       try { return text({ outcome: "Opened", changeSet: await cs.openChangeSet({ ...a, openedBy: BY }) }); }
@@ -357,10 +358,13 @@ export function buildMcpServer(): McpServer {
     });
 
   mcp.tool("commit_change_set",
-    "Apply a draft Change Set as one unit: every staged change is written in one transaction (definitions, then elements, then deletions), each version tagged with the Change Set. Refused as a whole — the draft left as it was — when a target moved since it was staged (Baseline Moved, naming each), or when the merged result contradicts the metamodel or introduces a contradiction into the System (Rejected).",
+    "Apply a draft Change Set as one unit: every staged change is written in one transaction (definitions, then elements, then deletions), each version tagged with the Change Set. Refused as a whole — the draft left as it was — when a target moved since it was staged (Baseline Moved, naming each), or when the merged result contradicts the metamodel or introduces a contradiction into the System (Rejected). The result carries warnings, e.g. when no git branch is registered for the Change Set.",
     { id: z.string() },
     async (a) => {
-      try { return text({ outcome: "Committed", changeSet: await cs.commitChangeSet(a.id, { committedBy: BY }) }); }
+      try {
+        const changeSet = await cs.commitChangeSet(a.id, { committedBy: BY });
+        return text({ outcome: "Committed", changeSet, warnings: await cs.commitWarnings(a.id) });
+      }
       catch (e) {
         if (e instanceof BaselineMoved) return text({ outcome: "Baseline Moved", moved: e.moved, detail: e.message });
         if (e instanceof ElementRejected) return text({ outcome: "Rejected", violations: e.violations });
@@ -377,12 +381,45 @@ export function buildMcpServer(): McpServer {
     });
 
   mcp.tool("mark_change_set_implemented",
-    "Record that the code for a committed Change Set has landed, optionally at which code revision.",
-    { id: z.string(), revision: z.string().optional() },
+    "Record that the code for a committed Change Set has landed. When git branches are registered for the Change Set (link_change_set_branch), every one must have merged into its main branch (report_branch_merged) or the outcome is Unmerged Branches — pass force only for a merge the engine was never told about. revision defaults to the latest merge SHA.",
+    { id: z.string(), revision: z.string().optional(), force: z.boolean().optional() },
     async (a) => {
-      try { return text({ outcome: "Marked", changeSet: await cs.markChangeSetImplemented(a.id, a.revision) }); }
+      try { return text({ outcome: "Marked", changeSet: await cs.markChangeSetImplemented(a.id, a.revision, { force: a.force }) }); }
       catch (e) { return changeSetFailure(e); }
     });
+
+  mcp.tool("link_change_set_branch",
+    "Register a git branch that carries (part of) a draft or committed Change Set's code: repository (clone URL or host/org/repo), branch, optionally the Component it implements, the base SHA the branch started from, head SHA and PR URL. A Change Set may have branches in several repositories; once any is registered, the Change Set becomes implemented only when all have merged into main. Re-registering the same repository and branch updates it. A Change Set with no branch stays valid (an ephemeral design).",
+    {
+      changeSetId: z.string(), repository: z.string(), branch: z.string(), componentId: z.string().optional(),
+      baseSha: z.string().optional(), headSha: z.string().optional(), prUrl: z.string().optional(),
+    },
+    async (a) => {
+      try { return text({ outcome: "Linked", ref: await cs.linkChangeSetBranch(a) }); }
+      catch (e) {
+        if (e instanceof ChangeSetNotOpen) return text({ outcome: "Change Set Not Open", detail: e.message });
+        if (e instanceof OutsideChangeSetSystem) return text({ outcome: "Outside Change Set System", detail: e.message });
+        return changeSetFailure(e);
+      }
+    });
+
+  mcp.tool("report_branch_merged",
+    "Report that a registered branch merged into its repository's main branch (the same thing the git webhook does). Idempotent. Moves the Component's baseline to the merge SHA. When it was the last unmerged branch of a Change Set, the Change Set is finished: a draft is committed first, then marked implemented at the merge SHA. A refused commit leaves the merge recorded and says so (Commit Failed).",
+    { repository: z.string(), branch: z.string(), mergeSha: z.string(), prUrl: z.string().optional(), changeSetId: z.string().optional() },
+    async (a) => {
+      try { return text({ outcome: "Reported", results: await cs.reportBranchMerged({ ...a, mergedBy: BY }) }); }
+      catch (e) { return changeSetFailure(e); }
+    });
+
+  mcp.tool("set_component_baseline",
+    "Anchor a Component's record to a main-branch revision it was verified against (e.g. after contour-reverse or contour-verify). Merged branches move it automatically.",
+    { componentId: z.string(), repository: z.string(), revision: z.string(), branch: z.string().optional() },
+    async (a) => { await cs.setComponentBaseline(a); return text({ outcome: "Set" }); });
+
+  mcp.tool("list_component_baselines",
+    "List the git baseline (repository, main branch, revision) of each Component of a System that has one.",
+    { systemId: z.string() },
+    async (a) => text({ outcome: "Listed", baselines: await cs.getComponentBaselines(a.systemId) }));
 
   mcp.tool("list_change_sets",
     "List a System's Change Sets, newest first — title, ticket, status, who opened it — and, for drafts, the targets they stage (an advisory that someone is already changing them). With elementIds, only those that touched (or, a draft, stage) any of these elements.",
