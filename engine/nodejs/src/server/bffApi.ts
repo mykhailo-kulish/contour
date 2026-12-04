@@ -22,7 +22,7 @@ import * as svc from "../core/service.js";
 import * as cs from "../core/changeSets.js";
 import * as proj from "../core/projection.js";
 import { checkModel } from "../core/checkModel.js";
-import { exportGraph } from "../core/render.js";
+import { exportGraph, GRAPH_VIEWS, type GraphView } from "../core/render.js";
 import { exportGraphWithChanges } from "../core/graphHistory.js";
 import {
   BaselineMoved, ChangeSetNotOpen, ElementRejected, InvalidDefinition, NameTaken, NoSuchChangeSet, NoSuchRevision,
@@ -165,7 +165,9 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
     try {
       const id = (req.params as { id: string }).id;
       const c = csOf(req);
-      return { graph: c ? await exportGraphWithChanges(id, c) : await exportGraph(id) };
+      const v = (req.query as Record<string, string>).view as GraphView;
+      const view: GraphView = GRAPH_VIEWS.includes(v) ? v : "functions";
+      return { graph: c ? await exportGraphWithChanges(id, c, view) : await exportGraph(id, view) };
     } catch (e) {
       return fail(reply, e);
     }

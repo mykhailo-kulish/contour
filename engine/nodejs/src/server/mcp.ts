@@ -7,7 +7,7 @@ import * as svc from "../core/service.js";
 import * as cs from "../core/changeSets.js";
 import * as proj from "../core/projection.js";
 import { checkModel } from "../core/checkModel.js";
-import { exportGraph } from "../core/render.js";
+import { exportGraph, GRAPH_VIEWS } from "../core/render.js";
 import { exportGraphWithChanges } from "../core/graphHistory.js";
 import {
   BaselineMoved, ChangeSetNotOpen, ElementRejected, InvalidDefinition, NameTaken, NoSuchRevision, NotADraft, NotCommitted,
@@ -290,11 +290,12 @@ export function buildMcpServer(): McpServer {
       catch (e) { return noSuchCs(e) ?? (() => { throw e; })(); }
     });
 
-  mcp.tool("export_graph", "Export one stored element as a neutral graph (nodes + edges in Contour's own vocabulary, no notation): a System id yields the whole-System graph, any other element id yields a graph scoped to that element and its relationships. One-way and lossy (Contour §4) — a consumer turns the graph into views; the engine draws nothing. With changeSetId, the same projection marked with that Change Set's delta: nodes and edges it added or removed carry change: added | removed (removed ones put back from their recorded versions), elements it changed carry change: changed; a draft is shown as it would land; a committed one also reports movedSince — how many touched elements have changed since.",
-    { id: z.string(), changeSetId: z.string().optional() },
+  mcp.tool("export_graph", "Export one stored element as a neutral graph (nodes + edges in Contour's own vocabulary, no notation): a System id yields the whole-System graph, any other element id yields a graph scoped to that element and its relationships. One-way and lossy (Contour §4) — a consumer turns the graph into views; the engine draws nothing. With view systems (a System id), the whole landscape as only Systems with derived depends-on / event edges (count, hint, coupling call|event); with view components, the System's Components and their derived depends-on / event edges, plus the Components of other Systems they connect to. Edges are derived from stored uses and consumes, never stored; view is ignored for any other element. With changeSetId, the same projection marked with that Change Set's delta: nodes and edges it added or removed carry change: added | removed (removed ones put back from their recorded versions), elements it changed carry change: changed; a draft is shown as it would land; a committed one also reports movedSince — how many touched elements have changed since.",
+    { id: z.string(), changeSetId: z.string().optional(), view: z.enum(GRAPH_VIEWS as unknown as [string, ...string[]]).optional() },
     async (a) => {
       try {
-        const graph = a.changeSetId ? await exportGraphWithChanges(a.id, a.changeSetId) : await exportGraph(a.id);
+        const view = (a.view ?? "functions") as import("../core/render.js").GraphView;
+        const graph = a.changeSetId ? await exportGraphWithChanges(a.id, a.changeSetId, view) : await exportGraph(a.id, view);
         return text({ outcome: "Exported", graph });
       } catch (e) {
         if (e instanceof NotFound) return text({ outcome: "Not Found" });

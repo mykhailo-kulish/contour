@@ -11,7 +11,7 @@
 import { query } from "./db.js";
 import { ElementType } from "./contour.js";
 import { NoSuchChangeSet, NotFound, NotADraft } from "./errors.js";
-import { exportGraph, type Graph, type GraphEdge, type GraphNode } from "./render.js";
+import { exportGraph, type GraphView, type Graph, type GraphEdge, type GraphNode } from "./render.js";
 import { summarize, type VersionRow } from "./service.js";
 import { withDraftApplied } from "./changeSets.js";
 
@@ -196,11 +196,21 @@ async function projectAndMark(id: string, changeSetId: string, committed: boolea
 }
 
 // Export Graph with a Change Set: the projection of `id`, marked with that Change Set's delta.
-export async function exportGraphWithChanges(id: string, changeSetId: string): Promise<MarkedGraph> {
+export async function exportGraphWithChanges(id: string, changeSetId: string, view: GraphView = "functions"): Promise<MarkedGraph> {
   const cs = (await query<{ id: string; title: string; status: string }>(
     "SELECT id, title, status FROM contour_change_set WHERE id::text = $1", [changeSetId])).rows[0];
   if (!cs) throw new NoSuchChangeSet(`No Change Set has id ${changeSetId}`);
   const summary = { id: cs.id, title: cs.title, status: cs.status };
+  // A dependency view is built over the merged (draft) or current state, with no change marks.
+  if (view !== "functions") {
+    if (cs.status !== "draft") return { ...(await exportGraph(id, view)), changeSet: summary };
+    try {
+      return { ...(await withDraftApplied(cs.id, () => exportGraph(id, view))), changeSet: summary };
+    } catch (e) {
+      if (!(e instanceof NotADraft)) throw e;
+      return exportGraphWithChanges(id, changeSetId, view);
+    }
+  }
   if (cs.status === "draft") {
     try {
       return { ...(await withDraftApplied(cs.id, () => projectAndMark(id, cs.id, false))), changeSet: summary };

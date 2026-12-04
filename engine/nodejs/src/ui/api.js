@@ -92,7 +92,8 @@ export const api = {
   // Read Element (Diagram View) — the neutral node/edge graph for one element,
   // rendered client-side with Mermaid. Unwraps the BFF's { graph } envelope.
   // With a Change Set: the graph marked with its delta (history mode).
-  graph: (id, cs) => call("GET", `/graph/${encodeURIComponent(id)}${cs ? `?cs=${encodeURIComponent(cs)}` : ""}`).then((r) => (r && r.graph) || null),
+  // view: "systems" | "components" for a System's dependency views (default: its Functions graph).
+  graph: (id, cs, view) => call("GET", `/graph/${encodeURIComponent(id)}${[cs && `cs=${encodeURIComponent(cs)}`, view && view !== "functions" && `view=${view}`].filter(Boolean).map((p, i) => (i ? "&" : "?") + p).join("")}`).then((r) => (r && r.graph) || null),
   // View Element History — an element's versions (newest first), and the typed
   // delta between two of them (omitted: latest vs the one before).
   versions: (id) => call("GET", `/elements/${encodeURIComponent(id)}/versions`).then((r) => (r && r.items) || []),
