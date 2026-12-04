@@ -69,6 +69,13 @@ export class NotCommitted extends Error {
     this.name = "NotCommitted";
   }
 }
+// Implemented Means Merged: a Change Set with registered branches is implemented only once each has merged.
+export class UnmergedBranches extends Error {
+  constructor(public unmerged: { repository: string; branch: string }[]) {
+    super(`${unmerged.length} registered branch(es) have not merged: ${unmerged.map((u) => `${u.repository}#${u.branch}`).join(", ")}.`);
+    this.name = "UnmergedBranches";
+  }
+}
 export interface MovedTarget {
   targetKind: string; id: string; name: string; baseVersion: number; currentVersion: number;
 }

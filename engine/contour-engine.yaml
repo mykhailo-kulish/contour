@@ -17,16 +17,15 @@ System:
     - Writes Are Validated By The System
   components:
     - name: contour-engine
-      owns:
-        - Contour Element
-        - Contour Relationship
-        - Contour Record
-        - Contour Element Version
-        - Contour Definition Version
-        - Contour Requirement
-        - Contour Guardrail
-        - Contour Change Set
-        - Contour Staged Change
+      description: The Contour System deployable. Stores, validates and searches Contour specifications,
+        exports them as a neutral graph, owns all Contour data, and serves the Modeler's built-in
+        browser Console (the form-based Meanings UI) and the AI Agent's MCP tools from the same
+        runtime. The Console's Functions run in-process over the same core; there is no separate UI
+        product. Performs every Function.
+      rationale:
+        - One Core For Every Actor
+        - "principle 4: data has a home"
+        - Works In A Browser
       performs:
         - Store Element
         - Delete Element
@@ -71,6 +70,23 @@ System:
         - Start Change Set
         - Commit Change Set In View
         - Revert Change Set In View
+        - Link Change Set Branch
+        - Report Branch Merged
+        - Set Component Baseline
+        - List Component Baselines
+        - Filter Model Tree
+      owns:
+        - Contour Element
+        - Contour Relationship
+        - Contour Record
+        - Contour Element Version
+        - Contour Definition Version
+        - Contour Requirement
+        - Contour Guardrail
+        - Contour Change Set
+        - Contour Staged Change
+        - Contour Change Set Ref
+        - Contour Component Baseline
       produces:
         - Element Stored
         - Element Deleted
@@ -79,19 +95,10 @@ System:
         - Guardrail Stored
         - Guardrail Deleted
         - Change Set Committed
-      rationale:
-        - One Core For Every Actor
-        - "principle 4: data has a home"
-        - Works In A Browser
-      description: The Contour System deployable. Stores, validates and searches Contour specifications,
-        exports them as a neutral graph, owns all Contour data, and serves the Modeler's built-in
-        browser Console (the form-based Meanings UI) and the AI Agent's MCP tools from the same
-        runtime. The Console's Functions run in-process over the same core; there is no separate UI
-        product. Performs every Function.
-      requirements:
-        - Runs Against Local Or Remote Database
       x-notes:
         revision: 243c927
+      requirements:
+        - Runs Against Local Or Remote Database
   interfaces:
     - name: Contour MCP Server
       description: Model Context Protocol access for AI Agents, reading and storing Contour specifications
@@ -116,8 +123,8 @@ System:
         Diff Element:
           request:
             id: uuid
-            fromVersion: integer?
             toVersion: integer?
+            fromVersion: integer?
           operation: diff_element
           responses:
             Diffed:
@@ -150,12 +157,32 @@ System:
               code: result
             Not Found: error
             No Such Change Set: error
+        Stage Change:
+          request:
+            id: uuid
+            payload: object?
+            operation: Contour Staged Change.operation
+            changeNote: string?
+            targetKind: Contour Staged Change.targetKind
+            changeSetId: uuid
+            expectedVersion: integer?
+          operation: stage_change
+          responses:
+            Staged:
+              body: Contour Staged Change
+              code: result
+            Version Conflict:
+              body:
+                currentVersion: integer
+              code: error
+            Change Set Not Open: error
+            Outside Change Set System: error
         Store Element:
           request:
             record: Contour Record.body
             element: Contour Element { id?, name, elementType, systemId? }
-            relationships: Contour Relationship { verb, toElementId }[]
             changeNote: string?
+            relationships: Contour Relationship { verb, toElementId }[]
             expectedVersion: integer?
           operation: store_element
           responses:
@@ -166,7 +193,7 @@ System:
               body:
                 violations: string[1..]
               code: result
-            Version Conflict: &a1
+            Version Conflict:
               body:
                 currentVersion: integer
               code: error
@@ -179,13 +206,63 @@ System:
           responses:
             Deleted: result
             Already Absent: result
-            Version Conflict: *a1
+            Version Conflict:
+              body:
+                currentVersion: integer
+              code: error
+        Diff Change Set:
+          request:
+            id: uuid
+          operation: diff_change_set
+          responses:
+            Diffed:
+              body:
+                impact: "{ id: uuid, name: string, elementType: Contour Element.elementType, systemId: uuid?,
+                  systemName: string }[]"
+                changes: "{ targetKind: Contour Staged Change.targetKind, id: uuid, name: string, operation: Contour
+                  Staged Change.operation, changes: { field: string, verb: Contour
+                  Relationship.verb?, kind: enum(added, removed, changed), name: string?, value:
+                  object?, implication: string }[] }[]"
+              code: result
+            Not Found: error
+        Diff Definition:
+          request:
+            kind: Contour Definition Version.kind
+            name: string
+            toVersion: integer?
+            fromVersion: integer?
+          operation: diff_definition
+          responses:
+            Diffed:
+              body:
+                to: integer
+                from: integer
+                impact: "{ id: uuid, name: string, elementType: Contour Element.elementType, systemId: uuid?,
+                  systemName: string }[]"
+                toName: string
+                fromName: string
+                toDescription: string
+                fromDescription: string
+              code: result
+            Not Found: error
+            No Such Revision: error
+        Open Change Set:
+          request:
+            title: string
+            ticket: string?
+            systemId: uuid
+          operation: open_change_set
+          responses:
+            Opened:
+              body: Contour Change Set
+              code: result
+            System Not Found: error
         Store Guardrail:
           request:
             id: uuid
             name: string
-            description: string
             changeNote: string?
+            description: string
             expectedVersion: integer?
           operation: store_guardrail
           responses:
@@ -194,7 +271,10 @@ System:
               code: result
             Invalid: error
             Name Taken: error
-            Version Conflict: *a1
+            Version Conflict:
+              body:
+                currentVersion: integer
+              code: error
         Delete Guardrail:
           request:
             name: string
@@ -205,7 +285,22 @@ System:
             Deleted: result
             Already Absent: result
             Still Referenced: error
-            Version Conflict: *a1
+            Version Conflict:
+              body:
+                currentVersion: integer
+              code: error
+        List Change Sets:
+          request:
+            status: Contour Change Set.status?
+            systemId: uuid
+            elementIds: uuid[]?
+          operation: list_change_sets
+          responses:
+            Listed:
+              body:
+                items: "{ changeSet: Contour Change Set, targets: { targetKind: Contour Staged Change.targetKind,
+                  id: uuid, name: string }[], refs: Contour Change Set Ref[] }[]"
+              code: result
         Retrieve Element:
           request:
             id: uuid
@@ -224,6 +319,27 @@ System:
             Not Found: error
             No Such Revision: error
             No Such Change Set: error
+        Commit Change Set:
+          request:
+            id: uuid
+          operation: commit_change_set
+          responses:
+            Rejected:
+              body:
+                violations: string[1..]
+              code: result
+            Committed:
+              body:
+                warnings: string[]
+                changeSet: Contour Change Set
+              code: result
+            Not Found: error
+            Not A Draft: error
+            Baseline Moved:
+              body:
+                moved: "{ targetKind: Contour Staged Change.targetKind, id: uuid, name: string, baseVersion:
+                  integer, currentVersion: integer }[1..]"
+              code: error
         Retrieve Elements:
           request:
             ids: uuid[]
@@ -248,8 +364,8 @@ System:
           request:
             id: uuid
             name: string
-            description: string
             changeNote: string?
+            description: string
             expectedVersion: integer?
           operation: store_requirement
           responses:
@@ -258,7 +374,18 @@ System:
               code: result
             Invalid: error
             Name Taken: error
-            Version Conflict: *a1
+            Version Conflict:
+              body:
+                currentVersion: integer
+              code: error
+        Abandon Change Set:
+          request:
+            id: uuid
+          operation: abandon_change_set
+          responses:
+            Abandoned: result
+            Not Found: error
+            Not A Draft: error
         Delete Requirement:
           request:
             name: string
@@ -269,7 +396,27 @@ System:
             Deleted: result
             Already Absent: result
             Still Referenced: error
-            Version Conflict: *a1
+            Version Conflict:
+              body:
+                currentVersion: integer
+              code: error
+        Preview Change Set:
+          request:
+            id: uuid
+          operation: preview_change_set
+          responses:
+            Not Found: error
+            Previewed:
+              body:
+                gaps: "{ rule: string, finding: string, topDown: string, bottomUp: string }[]"
+                impact: "{ id: uuid, name: string, elementType: Contour Element.elementType, systemId: uuid?,
+                  systemName: string }[]"
+                changes: "{ targetKind: Contour Staged Change.targetKind, id: uuid, name: string, operation: Contour
+                  Staged Change.operation, changes: { field: string, verb: Contour
+                  Relationship.verb?, kind: enum(added, removed, changed), name: string?, value:
+                  object?, implication: string }[] }[]"
+                contradictions: "{ rule: string, finding: string }[]"
+              code: result
         Resolve Guardrails:
           request:
             names: string[]
@@ -297,6 +444,23 @@ System:
             Found:
               body: Contour Requirement[]
               code: result
+        Report Branch Merged:
+          request:
+            prUrl: string?
+            branch: string
+            mergeSha: string
+            repository: string
+            changeSetId: uuid?
+          operation: report_branch_merged
+          responses:
+            Reported:
+              body:
+                results: "{ changeSetId: uuid, ref: Contour Change Set Ref, result: enum(Implemented, Waiting,
+                  Commit Failed, Already Final), remaining: { repository: string, branch: string
+                  }[], detail: string? }[]"
+              code: result
+            Not Found: error
+            Commit Failed: error
         Resolve Requirements:
           request:
             names: string[]
@@ -314,6 +478,17 @@ System:
           responses:
             Found:
               body: Contour Requirement
+              code: result
+            Not Found: error
+        List Element Versions:
+          request:
+            id: uuid
+          operation: list_element_versions
+          responses:
+            Listed:
+              body:
+                items: "Contour Element Version { version, name, changeNote, changedBy, authoredAt, changeSetId,
+                  deleted }[1..] — each with changeSetTitle: Contour Change Set.title?"
               code: result
             Not Found: error
         Retrieve System Scope:
@@ -347,127 +522,41 @@ System:
                 items: Contour Element { id, name, elementType }[]
                 total: integer
               code: result
-        Open Change Set:
+        Link Change Set Branch:
           request:
-            systemId: uuid
-            title: string
-            ticket: string?
-          operation: open_change_set
-          responses:
-            Opened:
-              body: Contour Change Set
-              code: result
-            System Not Found: error
-        Stage Change:
-          request:
+            prUrl: string?
+            branch: string
+            baseSha: string?
+            headSha: string?
+            repository: string
             changeSetId: uuid
-            targetKind: Contour Staged Change.targetKind
-            id: uuid
-            operation: Contour Staged Change.operation
-            payload: object?
-            expectedVersion: integer?
-            changeNote: string?
-          operation: stage_change
+            componentId: uuid?
+          operation: link_change_set_branch
           responses:
-            Staged:
-              body: Contour Staged Change
+            Linked:
+              body: Contour Change Set Ref
               code: result
+            Not Found: error
             Change Set Not Open: error
             Outside Change Set System: error
-            Version Conflict: *a1
-        Preview Change Set:
+        Set Component Baseline:
           request:
-            id: uuid
-          operation: preview_change_set
+            branch: string?
+            revision: string
+            repository: string
+            componentId: uuid
+          operation: set_component_baseline
           responses:
-            Previewed:
-              body:
-                changes: "{ targetKind: Contour Staged Change.targetKind, id: uuid, name: string, operation: Contour
-                  Staged Change.operation, changes: { field: string, verb: Contour
-                  Relationship.verb?, kind: enum(added, removed, changed), name: string?, value:
-                  object?, implication: string }[] }[]"
-                impact: "{ id: uuid, name: string, elementType: Contour Element.elementType, systemId: uuid?,
-                  systemName: string }[]"
-                gaps: "{ rule: string, finding: string, topDown: string, bottomUp: string }[]"
-                contradictions: "{ rule: string, finding: string }[]"
-              code: result
-            Not Found: error
-        Commit Change Set:
-          request:
-            id: uuid
-          operation: commit_change_set
-          responses:
-            Committed:
-              body: Contour Change Set
-              code: result
-            Not Found: error
-            Not A Draft: error
-            Baseline Moved:
-              body:
-                moved: "{ targetKind: Contour Staged Change.targetKind, id: uuid, name: string, baseVersion:
-                  integer, currentVersion: integer }[1..]"
-              code: error
-            Rejected:
-              body:
-                violations: string[1..]
-              code: result
-        Abandon Change Set:
-          request:
-            id: uuid
-          operation: abandon_change_set
-          responses:
-            Abandoned: result
-            Not Found: error
-            Not A Draft: error
-        Mark Change Set Implemented:
-          request:
-            id: uuid
-            revision: string?
-          operation: mark_change_set_implemented
-          responses:
-            Marked:
-              body: Contour Change Set
-              code: result
-            Not Found: error
-            Not Committed: error
-        List Change Sets:
+            Set: result
+        List Component Baselines:
           request:
             systemId: uuid
-            status: Contour Change Set.status?
-            elementIds: uuid[]?
-          operation: list_change_sets
+          operation: list_component_baselines
           responses:
             Listed:
               body:
-                items: "{ changeSet: Contour Change Set, targets: { targetKind: Contour Staged Change.targetKind,
-                  id: uuid, name: string }[] }[]"
+                baselines: Contour Component Baseline[]
               code: result
-        Diff Change Set:
-          request:
-            id: uuid
-          operation: diff_change_set
-          responses:
-            Diffed:
-              body:
-                changes: "{ targetKind: Contour Staged Change.targetKind, id: uuid, name: string, operation: Contour
-                  Staged Change.operation, changes: { field: string, verb: Contour
-                  Relationship.verb?, kind: enum(added, removed, changed), name: string?, value:
-                  object?, implication: string }[] }[]"
-                impact: "{ id: uuid, name: string, elementType: Contour Element.elementType, systemId: uuid?,
-                  systemName: string }[]"
-              code: result
-            Not Found: error
-        List Element Versions:
-          request:
-            id: uuid
-          operation: list_element_versions
-          responses:
-            Listed:
-              body:
-                items: "Contour Element Version { version, name, changeNote, changedBy, authoredAt, changeSetId,
-                  deleted }[1..] — each with changeSetTitle: Contour Change Set.title?"
-              code: result
-            Not Found: error
         List Definition Versions:
           request:
             kind: Contour Definition Version.kind
@@ -480,32 +569,70 @@ System:
                   deleted }[1..]
               code: result
             Not Found: error
-        Diff Definition:
+        Mark Change Set Implemented:
           request:
-            kind: Contour Definition Version.kind
-            name: string
-            fromVersion: integer?
-            toVersion: integer?
-          operation: diff_definition
+            id: uuid
+            force: boolean?
+            revision: string?
+          operation: mark_change_set_implemented
           responses:
-            Diffed:
-              body:
-                to: integer
-                from: integer
-                toName: string
-                fromName: string
-                toDescription: string
-                fromDescription: string
-                impact: "{ id: uuid, name: string, elementType: Contour Element.elementType, systemId: uuid?,
-                  systemName: string }[]"
+            Marked:
+              body: Contour Change Set
               code: result
             Not Found: error
-            No Such Revision: error
+            Not Committed: error
+            Unmerged Branches:
+              body:
+                unmerged: "{ repository: string, branch: string }[1..]"
+              code: error
       rationale:
         - AI Agent needs
         - Reaches The System As Tools
+    - name: Git Webhook
+      description: "A webhook the git host calls when a pull request merges: POST /hooks/git/merged.
+        Accepts a generic body, a GitHub pull_request (closed and merged) event or a Bitbucket
+        Server pr:merged event; a merge into a branch other than main is ignored, and a delivery
+        that matches no registered branch is acknowledged without effect so the host does not retry
+        it. Exists only when a shared secret is configured."
+      serves: Git Host
+      binding:
+        auth: shared secret (x-contour-webhook-secret header or secret query parameter)
+        style: Webhook
+        transport: HTTPS POST
+      exposes:
+        Report Branch Merged:
+          request:
+            prUrl: string?
+            branch: string
+            mergeSha: string
+            repository: string
+            targetBranch: string?
+          operation: POST /hooks/git/merged
+          responses:
+            Reported:
+              body:
+                results: "{ changeSetId: uuid, ref: Contour Change Set Ref, result: enum(Implemented, Waiting,
+                  Commit Failed, Already Final), remaining: { repository: string, branch: string
+                  }[], detail: string? }[]"
+              code: result
+            Not Found: error
+            Commit Failed: error
+      rationale:
+        - Git Host needs
+      guardrails:
+        - Merge Webhook Needs A Secret
+        - Engine Never Calls Git
     - name: Meanings UI
-      view: Business view
+      description: "The engine's built-in browser Console: a form-based, three-pane Modeler editor — a
+        model tree, a per-kind editor for the selected element, and an inspector that shows what is
+        wrong and what is still to fill in. The Modeler explores, opens, reads, edits, saves and
+        checks Contour models here, each element edited through fields shaped for its kind rather
+        than drawn on a canvas. A Web UI binding over the engine's own Functions, served in-process
+        from the same runtime as the core and the MCP Server. The full design — shell, dark-theme
+        Roboto tokens, per-kind editor bodies and interaction conventions — is carried inline in
+        this Interface's binding (designSystem, shell, tree, perKind, conventions); the React
+        components under src/ui replicate it (theme.js holds the tokens, styles.css the global
+        chrome)."
       serves: Modeler
       binding:
         tree: "Every Contour System is a root node, expanded progressively (collapsed by default). Each
@@ -526,7 +653,12 @@ System:
           System's dot is the worst of everything under it. Each expanded branch ends with a '+ Add'
           row (in 'By Actor', '+ Function' adds a Function to the open Actor; in 'By Component' the
           Component branch lists performed Functions read-only, as allocation is edited on the
-          Component); a legend and '+ New System' sit at the foot."
+          Component); a legend and '+ New System' sit at the foot. A filter box sits at the top of
+          the tree, above the first System: typing narrows the tree to the elements whose names
+          contain the text (any case) and the branches leading to them, opened while the filter is
+          on; a clear button and Escape empty it, and a line under the box says how many elements
+          match, and that Systems not yet opened are matched by name only. It is presentation over
+          the scope already loaded and makes no engine call."
         view: Business view
         shell: "Three panes under a top bar. Top bar: Contour mark and product name, a breadcrumb trail
           (System › Actor or Component, depending on the active grouping › element), a right-aligned
@@ -745,21 +877,13 @@ System:
         - Start Change Set
         - Commit Change Set In View
         - Revert Change Set In View
+        - Filter Model Tree
       rationale:
         - Modeler needs
         - Works In A Browser
         - Readable By Business Users
         - Reaches The System As A Console
-      description: "The engine's built-in browser Console: a form-based, three-pane Modeler editor — a
-        model tree, a per-kind editor for the selected element, and an inspector that shows what is
-        wrong and what is still to fill in. The Modeler explores, opens, reads, edits, saves and
-        checks Contour models here, each element edited through fields shaped for its kind rather
-        than drawn on a canvas. A Web UI binding over the engine's own Functions, served in-process
-        from the same runtime as the core and the MCP Server. The full design — shell, dark-theme
-        Roboto tokens, per-kind editor bodies and interaction conventions — is carried inline in
-        this Interface's binding (designSystem, shell, tree, perKind, conventions); the React
-        components under src/ui replicate it (theme.js holds the tokens, styles.css the global
-        chrome)."
+      view: Business view
       requirements:
         - Shareable View URL
   functions:
@@ -836,6 +960,7 @@ System:
       steps:
         - reads: Contour Change Set
         - reads: Contour Staged Change
+        - reads: Contour Change Set Ref
         - calls: Store Requirement
           becomes:
             Invalid: Rejected
@@ -868,12 +993,12 @@ System:
         - produces: Change Set Committed
       result: Committed
       alternatives:
+        Rejected: The staged changes, applied over the current model, contradict it or the metamodel;
+          nothing is committed and the reasons are shown.
         Not Found: No Change Set has this id.
         Not A Draft: The Change Set is already committed, implemented or abandoned; nothing is applied.
         Baseline Moved: A target changed since its change was staged; nothing is committed and every moved
           target is named.
-        Rejected: The staged changes, applied over the current model, contradict it or the metamodel;
-          nothing is committed and the reasons are shown.
       behavior: "Takes the engine-wide write lock, then applies every staged change in one transaction, in
         dependency order: definitions first, then elements, then deletions. Each write is the
         ordinary Store Element, Delete Element or definition write, validated as it goes over the
@@ -883,7 +1008,9 @@ System:
         the System; contradictions the Change Set introduces, as against those the System already
         had, reject the commit. On any refusal the whole transaction rolls back and the draft stays
         as it was. On success the Change Set becomes committed. Each version it writes names who
-        staged that change, falling back to who committed."
+        staged that change, falling back to who committed. The result carries a warning when no git
+        branch is registered for the Change Set, because nothing then ties it to code and no merge
+        can implement it."
       requirements:
         - Change Set Commits Atomically
         - Commit Refuses Moved Baselines
@@ -899,18 +1026,18 @@ System:
       steps:
         - calls: Commit Change Set
           becomes:
+            Rejected: Rejected
             Not Found: No Such Change Set
             Not A Draft: Not A Draft
             Baseline Moved: Baseline Moved
-            Rejected: Rejected
       result: Committed
       alternatives:
-        No Such Change Set: The Change Set no longer exists.
+        Rejected: The merged result would contradict the model; nothing is committed and the reasons are
+          shown.
         Not A Draft: The Change Set was already committed.
         Baseline Moved: A target changed on the baseline since it was staged; nothing is committed and the
           moved targets are shown.
-        Rejected: The merged result would contradict the model; nothing is committed and the reasons are
-          shown.
+        No Such Change Set: The Change Set no longer exists.
       requirements:
         - Console Writes Name Their Modeler
         - Readable By Business Users
@@ -931,8 +1058,8 @@ System:
             Name Taken: Name Taken
         - calls: Stage Change
           becomes:
-            Change Set Not Open: Change Set Not Open
             Version Conflict: Name Taken
+            Change Set Not Open: Change Set Not Open
             Outside Change Set System: Change Set Not Open
       result: Defined
       alternatives:
@@ -979,6 +1106,11 @@ System:
       alternatives:
         Already Absent: No such item exists; nothing is deleted.
         Version Conflict: The caller's expected version is not the element's current version; nothing is deleted.
+      behavior: Before the element is removed, a final version marked deleted is appended to Contour
+        Element Version, carrying the last record body, name, type, System and relationships, so the
+        element's history outlives it. Other elements that name the removed element are left as they
+        are and become gaps. When the caller names the version it read and the element is at
+        another, nothing is removed.
       requirements:
         - Element Write Is Atomic
         - Concurrent Writes Never Deadlock
@@ -986,11 +1118,6 @@ System:
         - Version History Is Complete
         - Deleted Elements Keep Their History
         - Stale Writes Are Refused
-      behavior: Before the element is removed, a final version marked deleted is appended to Contour
-        Element Version, carrying the last record body, name, type, System and relationships, so the
-        element's history outlives it. Other elements that name the removed element are left as they
-        are and become gaps. When the caller names the version it read and the element is at
-        another, nothing is removed.
       guardrails:
         - History Is Append Only
     - name: Delete Guardrail
@@ -1005,6 +1132,10 @@ System:
         Already Absent: No such item exists; nothing is deleted.
         Still Referenced: A stored element still references it; the delete is refused.
         Version Conflict: The caller's expected version is not the Guardrail's current version; nothing is deleted.
+      behavior: Refuses while any stored element still references the Guardrail. Otherwise a final version
+        marked deleted is appended to Contour Definition Version before the Guardrail is removed, so
+        its history outlives it. When the caller names the version it read and the Guardrail is at
+        another, nothing is removed. The write runs under the engine-wide write lock.
       requirements:
         - Definition Write Is Atomic
         - Deleted Elements Keep Their History
@@ -1013,10 +1144,6 @@ System:
       guardrails:
         - Referenced Definitions Must Exist
         - History Is Append Only
-      behavior: Refuses while any stored element still references the Guardrail. Otherwise a final version
-        marked deleted is appended to Contour Definition Version before the Guardrail is removed, so
-        its history outlives it. When the caller names the version it read and the Guardrail is at
-        another, nothing is removed. The write runs under the engine-wide write lock.
     - name: Delete Requirement
       description: Removes one Requirement definition and announces the removal.
       steps:
@@ -1029,6 +1156,11 @@ System:
         Already Absent: No such item exists; nothing is deleted.
         Still Referenced: A stored element still references it; the delete is refused.
         Version Conflict: The caller's expected version is not the Requirement's current version; nothing is deleted.
+      behavior: Refuses while any stored element still references the Requirement. Otherwise a final
+        version marked deleted is appended to Contour Definition Version before the Requirement is
+        removed, so its history outlives it. When the caller names the version it read and the
+        Requirement is at another, nothing is removed. The write runs under the engine-wide write
+        lock.
       requirements:
         - Definition Write Is Atomic
         - Deleted Elements Keep Their History
@@ -1037,11 +1169,6 @@ System:
       guardrails:
         - Referenced Definitions Must Exist
         - History Is Append Only
-      behavior: Refuses while any stored element still references the Requirement. Otherwise a final
-        version marked deleted is appended to Contour Definition Version before the Requirement is
-        removed, so its history outlives it. When the caller names the version it read and the
-        Requirement is at another, nothing is removed. The write runs under the engine-wide write
-        lock.
     - name: Diff Change Set
       description: "Shows what a Change Set changes, before and after, across everything it touches: for
         each element and definition, the typed delta with its code implications, and for each
@@ -1211,18 +1338,75 @@ System:
         - Graph Derives Only From Stored State
         - Gaps Never Block An Export
         - Draft Never Read As Current
+    - name: Filter Model Tree
+      description: Lets the Modeler narrow the model tree by typing part of a name, so one element in a
+        large model can be found without expanding branch after branch. The tree then shows only
+        what matches and the path to it; clearing the filter brings the whole tree back.
+      result: Filtered
+      alternatives:
+        No Match: Nothing in the tree has the typed text in its name; the tree says so and offers to clear
+          the filter.
+      behavior: Matches are found by name, ignoring case, anywhere in the name. A System, Actor,
+        Component, Function, Data Object, Event, Requirement or Guardrail matches on its own name. A
+        matching element is shown with every branch above it, opened for as long as the filter is
+        on, and the text that matched is picked out; what does not match, and is not on the way to a
+        match, is hidden. Group counts show how many of the group match. The filter looks through
+        the Systems whose scope is already loaded and through the names of the Systems not yet
+        opened, and says so, rather than opening every System to search it. The grouping chosen for
+        a System (By Actor or By Component) still decides where a Function appears. The element
+        being edited stays selected and open even when the filter hides its row. Adding is not
+        offered while a filter is on.
+      requirements:
+        - Filtering The Tree Stays Local And Reversible
+        - Tree Loads Without Per-Element Fetches
+        - Readable By Business Users
+        - Works In A Browser
+      guardrails:
+        - Presents The Model It Never Invents
+    - name: Link Change Set Branch
+      description: "Registers a git branch that carries part of a draft or committed Change Set's code —
+        its repository, branch, the Component it implements and, optionally, the commit it started
+        from, its head and its pull request — so the Change Set is tied to the code that implements
+        it. Registering the same repository and branch again updates it. A Change Set with no branch
+        stays valid: a top-down design may start ephemeral and gain its branches once the work is on
+        real repositories."
+      steps:
+        - reads: Contour Change Set
+        - reads: Contour Element
+        - modifies: Contour Change Set Ref
+      result: Linked
+      alternatives:
+        Not Found: No Change Set has this id, or the Component named does not exist.
+        Change Set Not Open: The Change Set is already implemented or abandoned; it takes no more branches.
+        Outside Change Set System: The Component belongs to a different System than the Change Set.
+      behavior: The repository is normalised so that a clone URL in any spelling (https, ssh, scp-like,
+        with or without .git) names the same repository, and the branch is taken without its
+        refs/heads/ prefix. The first base commit given is kept.
+      requirements:
+        - Change Set Stays In One System
     - name: List Change Sets
       description: Lists a System's Change Sets, newest first, with the ticket, status and who opened
         each, and, for drafts, which targets they stage, as an advisory that someone is already
         changing them. Given a set of elements, only the Change Sets that touched — or, for a draft,
-        stage — any of them are listed.
+        stage — any of them are listed. Each Change Set is listed with its registered git branches
+        and whether each has merged.
       steps:
         - reads: Contour Change Set
         - reads: Contour Staged Change
+        - reads: Contour Change Set Ref
         - reads: Contour Element Version
       result: Listed
       requirements:
         - Draft Changes Never Affect Current State
+      guardrails:
+        - Read-only function
+    - name: List Component Baselines
+      description: Lists the git baseline — repository, main branch and revision — of each Component of a
+        System that has one, so a reader can tell which revision of the code a record describes.
+      steps:
+        - reads: Contour Component Baseline
+        - reads: Contour Element
+      result: Listed
       guardrails:
         - Read-only function
     - name: List Definition Versions
@@ -1260,14 +1444,25 @@ System:
         - Read-only function
     - name: Mark Change Set Implemented
       description: Records that the code for a committed Change Set has landed, and at which code
-        revision, so the model shows which committed changes are still only intended.
+        revision, so the model shows which committed changes are still only intended. When git
+        branches are registered for the Change Set, every one must have merged into its main branch
+        first.
       steps:
         - reads: Contour Change Set
+        - reads: Contour Change Set Ref
         - modifies: Contour Change Set
       result: Marked
       alternatives:
         Not Found: No Change Set has this id.
         Not Committed: The Change Set is not committed, so it cannot be implemented yet; nothing changes.
+        Unmerged Branches: A branch registered for the Change Set has not merged into main, so it cannot be
+          implemented yet; nothing changes unless the caller forces it for a merge the engine was
+          never told about.
+      behavior: With no branch registered the Change Set may be marked directly, as before. Otherwise
+        every registered branch must be merged, unless forced. The revision, when not given, is the
+        latest merge commit.
+      requirements:
+        - Implemented Means Merged
     - name: Open Change Set
       description: Starts a Change Set for one System, naming what the change is for and the ticket it
         serves, so the edits that follow can be drafted, reviewed and committed together.
@@ -1280,6 +1475,15 @@ System:
       requirements:
         - Change Set Stays In One System
     - name: Open Model
+      description: "Opens one Contour System in the Modeler and builds its left-pane navigation tree — the
+        System and the elements that belong to it. The Functions can be grouped two ways, chosen per
+        System with a view selector: 'By Actor' nests each Actor over the Functions it uses, and 'By
+        Component' nests each Component over the Functions it performs; either way the System's Data
+        Objects, Events, Requirements and Guardrails follow as group nodes. The tree is a light
+        index only — it carries each Actor's and Function's uses, each Component's performs, and
+        each element's requirements and guardrails — the Requirement/Guardrail definitions it
+        references are resolved in one batch call each, and a full record is loaded one element at a
+        time by Read Element."
       steps:
         - calls: Search Specifications
         - calls: Retrieve System Scope
@@ -1294,6 +1498,10 @@ System:
             No Such Change Set: No Such Change Set
         - calls: List Change Sets
       result: Opened
+      alternatives:
+        No Such System: The System to open no longer exists.
+        No Such Change Set:
+          when: The selected Change Set no longer exists; the System opens on the current baseline.
       behavior: "Lists the Systems with Search Specifications to seed the tree, then opens each System by
         reading its whole scope in a single call — Retrieve System Scope — rather than one read per
         element. That light, bounded response carries every element's id, name, kind and the
@@ -1314,19 +1522,6 @@ System:
         open draft makes it the active Change Set — any Modeler may work in any open draft until
         proper authentication exists — while a committed Change Set is a read-only projection over
         the current baseline."
-      description: "Opens one Contour System in the Modeler and builds its left-pane navigation tree — the
-        System and the elements that belong to it. The Functions can be grouped two ways, chosen per
-        System with a view selector: 'By Actor' nests each Actor over the Functions it uses, and 'By
-        Component' nests each Component over the Functions it performs; either way the System's Data
-        Objects, Events, Requirements and Guardrails follow as group nodes. The tree is a light
-        index only — it carries each Actor's and Function's uses, each Component's performs, and
-        each element's requirements and guardrails — the Requirement/Guardrail definitions it
-        references are resolved in one batch call each, and a full record is loaded one element at a
-        time by Read Element."
-      alternatives:
-        No Such System: The System to open no longer exists.
-        No Such Change Set:
-          when: The selected Change Set no longer exists; the System opens on the current baseline.
       requirements:
         - Readable By Business Users
         - Works In A Browser
@@ -1366,6 +1561,11 @@ System:
       guardrails:
         - Read-only function
     - name: Read Element
+      description: Loads one element's full record and relationships into the Modeler's editor form — the
+        detail the light navigation tree does not carry — and hydrates the bounded cross-reference
+        set the inspector checks on open. Additionally loads the graph for the selected element and
+        renders it in Diagram View using the Mermaid rendering tool, where the Modeler can zoom,
+        fit, pan and full-screen the diagram and select a node to highlight its downstream path.
       steps:
         - calls: Retrieve Element
           becomes:
@@ -1380,6 +1580,13 @@ System:
             No Such Change Set: No Such Change Set
         - calls: List Change Sets
       result: Read
+      alternatives:
+        No Such Element:
+          when: No element has this id.
+          effects: []
+        No Such Change Set:
+          when: The Change Set chosen for the Diagram View no longer exists; the diagram is shown without
+            change marks.
       behavior: "Runs whenever the Modeler selects an element in the tree, a breadcrumb or a reference
         chip. Opening an element loads its full record and relationships, then hydrates its
         cross-reference set — the bounded set of neighbour elements the inspector needs to run its
@@ -1412,25 +1619,52 @@ System:
         have changed since. Turning history mode off redraws the plain graph. With a Change Set
         selected, the element and its cross-references are read through it; a committed Change Set's
         projection, and an element it removed, open read-only."
-      guardrails:
-        - Presents The Model It Never Invents
-      description: Loads one element's full record and relationships into the Modeler's editor form — the
-        detail the light navigation tree does not carry — and hydrates the bounded cross-reference
-        set the inspector checks on open. Additionally loads the graph for the selected element and
-        renders it in Diagram View using the Mermaid rendering tool, where the Modeler can zoom,
-        fit, pan and full-screen the diagram and select a node to highlight its downstream path.
-      alternatives:
-        No Such Element:
-          when: No element has this id.
-          effects: []
-        No Such Change Set:
-          when: The Change Set chosen for the Diagram View no longer exists; the diagram is shown without
-            change marks.
       requirements:
         - Readable By Business Users
         - Works In A Browser
         - Nothing is saved until Save button is pressed
         - Elements Load In Bounded Queries
+      guardrails:
+        - Presents The Model It Never Invents
+    - name: Report Branch Merged
+      description: Tells the engine that a registered branch merged into its repository's main branch —
+        from a git host's webhook or by a direct call — so the Change Sets carrying it can finish.
+        Moves the Component's baseline to the merge commit, and when it was the last unmerged branch
+        of a Change Set, commits that Change Set if it is still a draft and marks it implemented at
+        the merge commit.
+      steps:
+        - reads: Contour Change Set Ref
+        - modifies: Contour Change Set Ref
+        - modifies: Contour Component Baseline
+        - calls: Commit Change Set
+          becomes:
+            Rejected: Commit Failed
+            Not Found: Commit Failed
+            Not A Draft: Commit Failed
+            Baseline Moved: Commit Failed
+        - calls: Mark Change Set Implemented
+          becomes:
+            Not Found: Commit Failed
+            Not Committed: Commit Failed
+            Unmerged Branches: Commit Failed
+      result: Reported
+      alternatives:
+        Not Found: No open Change Set has this repository and branch registered.
+        Commit Failed: The last branch merged but committing or implementing its Change Set was refused (a
+          target moved, or the merged record is rejected). The merge stays recorded and the Change
+          Set is left as it was; the reason is shown for that Change Set.
+      behavior: Every draft or committed Change Set with this repository and branch registered is reported
+        on, each with what remains unmerged. The first merge commit and time are kept, so a repeated
+        report changes nothing. A Change Set whose branches have not all merged is Waiting; one
+        whose branches all merged is committed if it is a draft and then implemented at the merge
+        commit.
+      requirements:
+        - Implemented Means Merged
+        - Merge Report Is Idempotent
+        - Baseline Follows Main
+        - Concurrent Writes Never Deadlock
+      guardrails:
+        - Engine Never Calls Git
     - name: Resolve Guardrails
       description: Returns the Guardrail definitions whose names are in a given set, in one bounded query
         (name = ANY(names)) — for a caller that already knows which definitions a model references
@@ -1443,6 +1677,8 @@ System:
         - reads: Contour Staged Change
         - reads: Contour Element Version
       result: Resolved
+      alternatives:
+        No Such Change Set: No Change Set has the id given to read through.
       behavior: "Reads Contour Guardrail once with a single set-membership query over the given names, not
         one lookup per name. Returns each matched definition (id, name, description, version). An
         empty name set returns nothing; an unmatched name is omitted (a gap, not an error). Reads
@@ -1461,8 +1697,6 @@ System:
       guardrails:
         - Read-only function
         - Proper field indexes
-      alternatives:
-        No Such Change Set: No Change Set has the id given to read through.
     - name: Resolve Requirements
       description: Returns the Requirement definitions whose names are in a given set, in one bounded
         query (name = ANY(names)) — for a caller that already knows which definitions a model
@@ -1475,6 +1709,8 @@ System:
         - reads: Contour Staged Change
         - reads: Contour Element Version
       result: Resolved
+      alternatives:
+        No Such Change Set: No Change Set has the id given to read through.
       behavior: "Reads Contour Requirement once with a single set-membership query over the given names,
         not one lookup per name. Returns each matched definition (id, name, description, version).
         An empty name set returns nothing; an unmatched name is omitted (a gap, not an error). Reads
@@ -1493,8 +1729,6 @@ System:
       guardrails:
         - Read-only function
         - Proper field indexes
-      alternatives:
-        No Such Change Set: No Change Set has the id given to read through.
     - name: Retrieve Element
       description: Returns one stored element by id — its record plus its immediate relationships,
         outgoing and incoming — not the whole model.
@@ -1510,9 +1744,6 @@ System:
         Not Found: No element has this id.
         No Such Revision: The requested version was never recorded for this element.
         No Such Change Set: No Change Set has the id given to read through.
-      guardrails:
-        - Read-only function
-        - Draft Never Read As Current
       behavior: "When a version is named, returns the element as it was at that version, from Contour
         Element Version, instead of the current one; the current version is returned when none is
         named. With a Change Set named, it reads through that Change Set without applying it, so the
@@ -1526,6 +1757,9 @@ System:
         marked removed."
       requirements:
         - A Draft Is Read Where It Is Worked On
+      guardrails:
+        - Read-only function
+        - Draft Never Read As Current
     - name: Retrieve Elements
       description: Returns the full records — element, record body and immediate relationships — of the
         elements whose ids are in a given set, in one bounded call (id = ANY(ids)). For a caller
@@ -1541,6 +1775,8 @@ System:
         - reads: Contour Staged Change
         - reads: Contour Element Version
       result: Found
+      alternatives:
+        No Such Change Set: No Change Set has the id given to read through.
       behavior: "Reads Contour Element, Contour Record and Contour Relationship for the given ids in a
         bounded number of queries — the elements in one, their records in one, their relationships
         in one — never one round-trip per element. Returns, per found element, the same shape
@@ -1563,8 +1799,6 @@ System:
         - Read-only function
         - Proper field indexes
         - Draft Never Read As Current
-      alternatives:
-        No Such Change Set: No Change Set has the id given to read through.
     - name: Retrieve Guardrail
       description: Returns one Guardrail definition by name.
       steps:
@@ -1584,6 +1818,14 @@ System:
       guardrails:
         - Read-only function
     - name: Retrieve System Scope
+      description: "Returns a light index of one System's scope — the System itself and every element that
+        belongs to it — for a caller building the System's navigation tree. Each entry is the
+        element's summary (id, name, element type) plus only the reference lists the tree reads: a
+        Function's and Actor's uses, a Component's performs, and any element's requirements and
+        guardrails. It carries no full record body, no steps, schema or behavior, and no
+        relationships — those are fetched one element at a time by Retrieve Element when an element
+        is opened. The point is the batch: a whole System's tree is read in one call and a bounded
+        number of queries, replacing one Retrieve Element per element."
       steps:
         - reads: Contour Element
         - reads: Contour Record
@@ -1591,6 +1833,9 @@ System:
         - reads: Contour Staged Change
         - reads: Contour Element Version
       result: Retrieved
+      alternatives:
+        System Not Found: No System has this id; nothing is returned.
+        No Such Change Set: No Change Set has the id given to read through.
       behavior: "Resolves the System by id (a System is its own scope: COALESCE(system_id, id) folds the
         System row into its own scope), then reads every element in that scope and its record in a
         fixed number of queries — the elements in one query and their records in one more — never
@@ -1611,24 +1856,13 @@ System:
         Change Set changed, and an element it removed is returned as its recorded last version,
         marked removed. Each entry then carries the Change Set's mark for it, and the elements it
         removed are included, marked removed."
+      requirements:
+        - Scope Retrieval Is Bounded
+        - A Draft Is Read Where It Is Worked On
       guardrails:
         - Read-only function
         - Proper field indexes
         - Draft Never Read As Current
-      description: "Returns a light index of one System's scope — the System itself and every element that
-        belongs to it — for a caller building the System's navigation tree. Each entry is the
-        element's summary (id, name, element type) plus only the reference lists the tree reads: a
-        Function's and Actor's uses, a Component's performs, and any element's requirements and
-        guardrails. It carries no full record body, no steps, schema or behavior, and no
-        relationships — those are fetched one element at a time by Retrieve Element when an element
-        is opened. The point is the batch: a whole System's tree is read in one call and a bounded
-        number of queries, replacing one Retrieve Element per element."
-      alternatives:
-        System Not Found: No System has this id; nothing is returned.
-        No Such Change Set: No Change Set has the id given to read through.
-      requirements:
-        - Scope Retrieval Is Bounded
-        - A Draft Is Read Where It Is Worked On
     - name: Revert Change Set In View
       description: "Reverts the active Change Set from the Console banner after the Modeler confirms: the
         draft and everything staged in it are deleted, and the Console returns to the baseline."
@@ -1639,8 +1873,8 @@ System:
             Not A Draft: Not A Draft
       result: Reverted
       alternatives:
-        No Such Change Set: The Change Set no longer exists.
         Not A Draft: The Change Set was committed meanwhile; it is not deleted.
+        No Such Change Set: The Change Set no longer exists.
       requirements:
         - Readable By Business Users
       guardrails:
@@ -1678,8 +1912,8 @@ System:
             Version Conflict: Version Conflict
         - calls: Stage Change
           becomes:
-            Change Set Not Open: Change Set Not Open
             Version Conflict: Version Conflict
+            Change Set Not Open: Change Set Not Open
             Outside Change Set System: Change Set Not Open
       result: Saved
       alternatives:
@@ -1741,6 +1975,17 @@ System:
         - Proper field indexes
         - Read-only function
         - Draft Never Read As Current
+    - name: Set Component Baseline
+      description: Anchors a Component's record to the main-branch revision it was verified against, for a
+        record that was reverse-engineered or checked against code that did not arrive through a
+        Change Set.
+      steps:
+        - modifies: Contour Component Baseline
+      result: Set
+      requirements:
+        - Baseline Follows Main
+      guardrails:
+        - Engine Never Calls Git
     - name: Stage Change
       description: "Drafts one change in an open Change Set: a store or a delete of one element of its
         System, or of one Requirement or Guardrail definition. The change is held apart and touches
@@ -1751,9 +1996,9 @@ System:
         - modifies: Contour Staged Change
       result: Staged
       alternatives:
+        Version Conflict: The caller's expected version is not the target's current version; nothing is staged.
         Change Set Not Open: The Change Set is not a draft, so it takes no more changes; nothing is staged.
         Outside Change Set System: The element belongs to a different System than the Change Set; nothing is staged.
-        Version Conflict: The caller's expected version is not the target's current version; nothing is staged.
       behavior: Remembers the version of the target the change was based on (the caller's expected
         version, or the current one for a target read at staging) so Commit Change Set can tell
         whether the target moved. A new element is staged under the Change Set's System. Staging
@@ -1955,21 +2200,53 @@ System:
         - Presents The Model It Never Invents
   dataObjects:
     - name: Contour Change Set
-      description: A named group of changes to one System's elements, and to the Requirement and Guardrail
-        definitions they reference, drafted, reviewed and committed as one unit. It carries the
-        ticket it serves and the code revision that implemented it, so before and after states can
-        be shown per change instead of per element.
+      description: "A named group of changes to one System's elements, and to the Requirement and
+        Guardrail definitions they reference, drafted, reviewed and committed as one unit. It
+        carries the ticket it serves and the code revision that implemented it, so before and after
+        states can be shown per change instead of per element. Its git branches, if any, are its
+        Contour Change Set Refs: with branches registered it is implemented when they have all
+        merged into main."
       schema:
         id: uuid
-        systemId: uuid
         title: string
-        ticket: string?
         status: enum(draft, committed, implemented, abandoned)
-        openedBy: string
+        ticket: string?
         openedAt: date-time
+        openedBy: string
+        revision: string?
+        systemId: uuid
         committedAt: date-time?
         implementedAt: date-time?
-        revision: string?
+    - name: Contour Change Set Ref
+      description: "One git branch that carries part of a Change Set's code: the repository, the branch,
+        the Component it implements, the commit it started from, its head, the pull request and —
+        once it lands on the repository's main branch — the merge commit and time. A Change Set may
+        have refs in several repositories, or none while a design is still ephemeral. Registered by
+        Link Change Set Branch, completed by Report Branch Merged."
+      schema:
+        id: uuid
+        prUrl: string?
+        branch: string
+        baseSha: string?
+        headSha: string?
+        mergeSha: string?
+        mergedAt: date-time?
+        repository: string
+        changeSetId: uuid
+        componentId: uuid?
+        registeredAt: date-time
+    - name: Contour Component Baseline
+      description: "The baseline a Component's record is anchored to: the repository and main branch it
+        describes and the main-branch revision it was last merged or verified at, with the Change
+        Set whose merge moved it. One per Component; it moves only when a registered branch for the
+        Component merges or when it is set after verification."
+      schema:
+        branch: string
+        revision: string
+        updatedAt: date-time
+        repository: string
+        changeSetId: uuid?
+        componentId: uuid
     - name: Contour Definition Version
       description: "An append-only record of one version of a Requirement or Guardrail definition: its
         name and description as they were, with the provenance of the write that created it. Every
@@ -1978,16 +2255,16 @@ System:
         it."
       schema:
         kind: enum(Requirement, Guardrail)
+        name: string?
+        deleted: boolean
         version: integer
+        changedBy: enum(Contour Console, Contour MCP Server)?
         createdAt: date-time
+        authoredAt: date-time
         changeNote: string?
+        changeSetId: uuid?
         description: string
         definitionId: uuid
-        authoredAt: date-time
-        name: string?
-        changedBy: enum(Contour Console, Contour MCP Server)?
-        changeSetId: uuid?
-        deleted: boolean
       guardrails:
         - Proper field indexes
     - name: Contour Element
@@ -2014,18 +2291,18 @@ System:
         element. Diff Element reads both of its sides here."
       schema:
         body: object
+        name: string?
+        deleted: boolean
         version: integer
+        systemId: uuid?
         changedBy: enum(Contour Console, Contour MCP Server)?
         createdAt: date-time
         elementId: uuid
-        changeNote: string?
         authoredAt: date-time
-        name: string?
-        elementType: Contour Element.elementType?
-        systemId: uuid?
-        relationships: Contour Relationship { verb, toElementId }[]?
+        changeNote: string?
         changeSetId: uuid?
-        deleted: boolean
+        elementType: Contour Element.elementType?
+        relationships: Contour Relationship { verb, toElementId }[]?
       guardrails:
         - Proper field indexes
     - name: Contour Guardrail
@@ -2084,14 +2361,14 @@ System:
         current state until its Change Set commits. It remembers the version it was staged against,
         so the commit can tell whether the target has moved since.
       schema:
-        changeSetId: uuid
-        targetKind: enum(Element, Requirement, Guardrail)
+        payload: object?
+        stagedBy: string?
         targetId: uuid
         operation: enum(store, delete)
-        baseVersion: integer?
-        payload: object?
         changeNote: string?
-        stagedBy: string?
+        targetKind: enum(Element, Requirement, Guardrail)
+        baseVersion: integer?
+        changeSetId: uuid
   events:
     - name: Change Set Committed
       description: "One Change Set was committed: all its staged changes were applied to its System together."
@@ -2101,11 +2378,11 @@ System:
         committedAt: date-time
       x-notes:
         pendingChange:
+          phase: 3
+          status: pending
           summary: "New Event — not emitted: the engine publishes no Events yet; the Change Set id is on each
             version row (3c788db)"
           recordedAt: 2026-11-27
-          status: pending
-          phase: 3
     - name: Element Deleted
       description: One Contour element, its record and its relationships were removed.
       schema:
@@ -2115,11 +2392,11 @@ System:
         changeSetId: uuid?
       x-notes:
         pendingChange:
+          phase: 3
+          status: pending
           summary: "Carries the Change Set the write belonged to — not emitted: the engine publishes no Events
             yet; the Change Set id is on each version row (3c788db)"
           recordedAt: 2026-11-27
-          status: pending
-          phase: 3
     - name: Element Stored
       description: One Contour element, its record and its outgoing relationships were created or updated.
       schema:
@@ -2128,15 +2405,15 @@ System:
         storedAt: date-time
         systemId: uuid?
         elementId: uuid
-        elementType: Contour Element.elementType
         changeSetId: uuid?
+        elementType: Contour Element.elementType
       x-notes:
         pendingChange:
+          phase: 3
+          status: pending
           summary: "Carries the Change Set the write belonged to — not emitted: the engine publishes no Events
             yet; the Change Set id is on each version row (3c788db)"
           recordedAt: 2026-11-27
-          status: pending
-          phase: 3
     - name: Guardrail Deleted
       description: One Guardrail definition was removed.
       schema:
@@ -2193,8 +2470,17 @@ Actor:
       - List Element Versions
       - List Definition Versions
       - Diff Definition
+      - Link Change Set Branch
+      - Report Branch Merged
+      - Set Component Baseline
+      - List Component Baselines
     requirements:
       - Reaches The System As Tools
+  - name: Git Host
+    description: A git hosting service, such as Bitbucket or GitHub, that tells the engine when a branch
+      has merged into a repository's main branch.
+    uses:
+      - Report Branch Merged
   - name: Modeler
     description: A person who works with Contour specifications — an architect, developer or analyst —
       browsing, reading and editing them in a web browser. Reaches the model through the built-in
@@ -2212,6 +2498,7 @@ Actor:
       - Start Change Set
       - Commit Change Set In View
       - Revert Change Set In View
+      - Filter Model Tree
     requirements:
       - Reaches The System As A Console
       - Works In A Browser
@@ -2228,6 +2515,10 @@ Requirement:
     description: A developer can see a described change expressed against the model and get the
       concrete, code-level implications - which Functions, outcomes, Interfaces and obligations it
       touches - so the change can be propagated into code correctly.
+  - name: Baseline Follows Main
+    description: A Component's baseline — the main-branch revision its record is anchored to — moves
+      only when a registered branch for that Component merges, or when it is set explicitly after
+      verification. An unmerged branch never moves it.
   - name: Cascaded Writes Name Their Change Set
     description: An element the engine re-stores as a side effect of a committed write, such as a
       dependent healed because its target now exists, is versioned with the same Change Set as the
@@ -2330,6 +2621,10 @@ Requirement:
     description: The version a write creates records that write's own change note, author, time and
       Change Set. The first version and the current version carry theirs, so a version's note
       describes how that version came to be, never the write that replaced it.
+  - name: Filtering The Tree Stays Local And Reversible
+    description: "Filtering the model tree works over the scope the tree has already loaded: it asks the
+      engine for nothing, never changes which element is selected or what the Modeler had expanded,
+      and clearing the filter returns the tree exactly as it was."
   - name: Function View Is Step-Ordered And Depth-Resolved
     description: "When Export Graph is given a Function, the graph it returns is the Function View: the
       focus Function, the Actors or Functions that invoke it (its inbound uses/calls callers), and
@@ -2358,9 +2653,18 @@ Requirement:
       stored element is new, renamed or moved to another System; an update that keeps its name and
       System examines no dependent, so an ordinary edit costs the same however many elements name
       it.
+  - name: Implemented Means Merged
+    description: A Change Set that has git branches registered becomes implemented only when every one
+      of them has merged into its repository's main branch, and its revision is then the merge
+      commit. A Change Set with no branch registered may still be marked implemented directly, but
+      nothing ties it to code, and committing it says so.
   - name: Local start composition
     description: A local development build must start with full features from a docker composition of
       the necessary modules.
+  - name: Merge Report Is Idempotent
+    description: "Reporting the same branch merge again, from a webhook retry or a second caller,
+      changes nothing: the first merge commit and time are kept, and a Change Set already
+      implemented is not finished twice."
   - name: Nodes Carry Their Own Summary
     description: Each node in the exported graph carries a one-line summary drawn from its own record —
       an element's description, or an Interface's binding style — so a consumer can label the node
@@ -2452,6 +2756,9 @@ Guardrail:
       as current. Retrieving, searching, checking and exporting show committed state unless the read
       names a Change Set; a read that names one shows the model with that Change Set applied and is
       labelled as such, and only the reader who named it sees it.
+  - name: Engine Never Calls Git
+    description: The engine learns of git only from what it is told, by a webhook delivery or a tool
+      call. It holds no git credentials and makes no request to a repository host.
   - name: Follow Technology Radar
     description: Technology choices must be compatible with the environment's Technology Radar.
   - name: Gaps Never Block A Write
@@ -2477,6 +2784,9 @@ Guardrail:
       and never updated or deleted, including when its element or definition is deleted: a delete
       appends a final marked version and leaves the history in place. A write adds a version; it
       never rewrites history. Diff Element and the other reads treat these rows as immutable facts."
+  - name: Merge Webhook Needs A Secret
+    description: The merge webhook is refused unless the engine is configured with a shared secret and
+      the delivery presents it. With no secret configured the endpoint does not exist.
   - name: No Infrastructure In Model
     description: contour-engine must not represent infrastructure (database, runtime, cloud topology) as
       Contour elements in the specifications it stores or renders (principle 5).

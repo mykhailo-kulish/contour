@@ -15,7 +15,7 @@ import { query, runOnClient, withTransaction } from "./db.js";
 import { ALL_ELEMENT_TYPES, ElementType, type ElementType as ElementTypeT } from "./contour.js";
 import {
   BaselineMoved, ChangeSetNotOpen, ElementRejected, InvalidDefinition, NameTaken, NotADraft, NotCommitted,
-  NotFound, OutsideChangeSetSystem, StillReferenced, VersionConflict, type MovedTarget,
+  NotFound, OutsideChangeSetSystem, StillReferenced, UnmergedBranches, VersionConflict, type MovedTarget,
 } from "./errors.js";
 import { checkModel } from "./checkModel.js";
 import { diffBodies, diffElementMeta, type Change } from "./diff.js";
@@ -176,6 +176,8 @@ export interface ChangeSetListItem {
   changeSet: ChangeSet;
   // For a draft: what it stages — an advisory that someone is already changing these targets.
   targets: { targetKind: TargetKind; id: string; name: string; operation: Operation }[];
+  // The git branches registered for this Change Set (none while it is still ephemeral).
+  refs: ChangeSetRef[];
 }
 
 // Given `elementIds`, only the Change Sets that touched any of them — wrote a version of it, or
@@ -194,8 +196,10 @@ export async function listChangeSets(
   const staged = drafts.length ? (await query<StagedRow>(
     "SELECT * FROM contour_staged_change WHERE change_set_id = ANY($1::uuid[]) ORDER BY seq", [drafts])).rows : [];
   const names = await summarize(staged.filter((s) => s.target_kind === "Element").map((s) => s.target_id));
+  const refs = await refsOf(sets.map((s) => s.id));
   return sets.map((cs) => ({
     changeSet: dto(cs),
+    refs: refs.filter((r) => r.changeSetId === cs.id),
     targets: staged.filter((s) => s.change_set_id === cs.id).map((s) => ({
       targetKind: s.target_kind, id: s.target_id, operation: s.operation,
       name: String(s.payload?.name ?? names.get(s.target_id)?.name ?? s.target_id),
@@ -583,12 +587,193 @@ export async function changeSetSummary(id: string): Promise<ChangeSet & { staged
   return { ...dto(cs), staged: n };
 }
 
-export async function markChangeSetImplemented(id: string, revision?: string | null): Promise<ChangeSet> {
-  return withTransaction(async (c) => {
-    const cs = await loadChangeSet(c, id, true);
-    if (cs.status !== "committed") throw new NotCommitted(cs.status);
-    return dto((await c.query<ChangeSetRow>(
-      `UPDATE contour_change_set SET status = 'implemented', implemented_at = now(), revision = $2
-       WHERE id = $1 RETURNING *`, [cs.id, revision?.trim() || null])).rows[0]);
+// Mark Change Set Implemented. Implemented Means Merged: when branches are registered, every one must
+// have merged (or `force` is given, for a merge the engine was never told about). With no branches
+// registered it behaves as it always did (the Change Set may be ephemeral). `revision` defaults to the
+// latest merge SHA when branches exist.
+export async function markChangeSetImplemented(
+  id: string, revision?: string | null, opts: { force?: boolean } = {},
+): Promise<ChangeSet> {
+  return withTransaction((c) => markImplementedTx(c, id, revision, opts));
+}
+
+async function markImplementedTx(
+  c: PoolClient, id: string, revision?: string | null, opts: { force?: boolean } = {},
+): Promise<ChangeSet> {
+  const cs = await loadChangeSet(c, id, true);
+  if (cs.status !== "committed") throw new NotCommitted(cs.status);
+  const refs = (await c.query<RefRow>(
+    "SELECT * FROM contour_change_set_ref WHERE change_set_id = $1 ORDER BY merged_at NULLS FIRST, registered_at", [cs.id])).rows;
+  const unmerged = refs.filter((r) => !r.merged_at);
+  if (unmerged.length && !opts.force) throw new UnmergedBranches(unmerged.map((r) => ({ repository: r.repository, branch: r.branch })));
+  const latestMerge = [...refs].reverse().find((r) => r.merge_sha)?.merge_sha ?? null;
+  return dto((await c.query<ChangeSetRow>(
+    `UPDATE contour_change_set SET status = 'implemented', implemented_at = now(), revision = $2
+     WHERE id = $1 RETURNING *`, [cs.id, revision?.trim() || latestMerge])).rows[0]);
+}
+
+// ---------------------------------------------------------------------------
+// Git linkage: Link Change Set Branch / Report Branch Merged / Set Baseline
+// ---------------------------------------------------------------------------
+interface RefRow {
+  id: string; change_set_id: string; component_id: string | null; repository: string; branch: string;
+  base_sha: string | null; head_sha: string | null; pr_url: string | null; merge_sha: string | null;
+  merged_at: Date | null; registered_at: Date;
+}
+export interface ChangeSetRef {
+  id: string; changeSetId: string; componentId: string | null; repository: string; branch: string;
+  baseSha: string | null; headSha: string | null; prUrl: string | null; mergeSha: string | null;
+  mergedAt: Date | null; registeredAt: Date;
+}
+const refDto = (r: RefRow): ChangeSetRef => ({
+  id: r.id, changeSetId: r.change_set_id, componentId: r.component_id, repository: r.repository, branch: r.branch,
+  baseSha: r.base_sha, headSha: r.head_sha, prUrl: r.pr_url, mergeSha: r.merge_sha, mergedAt: r.merged_at,
+  registeredAt: r.registered_at,
+});
+
+// One spelling per repository, so a webhook's clone URL and the one registered by hand meet:
+// git@host:org/repo.git, ssh://git@host/org/repo, https://host/org/repo.git -> host/org/repo.
+export function normalizeRepository(raw: string): string {
+  let s = raw.trim();
+  if (!s) throw new Error("A repository is required.");
+  s = s.replace(/^[a-z+]+:\/\//i, "").replace(/^[^@/]+@/, "").replace(/^([^/:]+):(?!\d+\/)/, "$1/");
+  s = s.replace(/^([^/:]+):\d+\//, "$1/").replace(/\.git$/i, "").replace(/\/+$/, "");
+  return s.toLowerCase();
+}
+const normBranch = (b: string) => b.trim().replace(/^refs\/heads\//, "");
+
+async function refsOf(changeSetIds: string[]): Promise<ChangeSetRef[]> {
+  if (!changeSetIds.length) return [];
+  return (await query<RefRow>(
+    "SELECT * FROM contour_change_set_ref WHERE change_set_id = ANY($1::uuid[]) ORDER BY registered_at", [changeSetIds])).rows.map(refDto);
+}
+
+export async function listChangeSetRefs(changeSetId: string): Promise<ChangeSetRef[]> {
+  await loadChangeSet(null, changeSetId);
+  return refsOf([changeSetId]);
+}
+
+// Link Change Set Branch: register the git branch that carries (part of) this Change Set's code.
+// Re-registering the same repository and branch updates its SHAs and PR. A draft or committed Change
+// Set takes branches; an implemented or abandoned one does not.
+export async function linkChangeSetBranch(p: {
+  changeSetId: string; repository: string; branch: string; componentId?: string | null;
+  baseSha?: string | null; headSha?: string | null; prUrl?: string | null;
+}): Promise<ChangeSetRef> {
+  const cs = await loadChangeSet(null, p.changeSetId);
+  if (cs.status !== "draft" && cs.status !== "committed")
+    throw new ChangeSetNotOpen(`The Change Set is ${cs.status}; it takes no more branches.`);
+  const repository = normalizeRepository(p.repository);
+  const branch = normBranch(p.branch);
+  if (!branch) throw new Error("A branch is required.");
+  if (p.componentId) {
+    const comp = (await query<{ system_id: string | null; element_type: string }>(
+      "SELECT system_id, element_type FROM contour_element WHERE id::text = $1", [p.componentId])).rows[0];
+    if (!comp || comp.element_type !== ElementType.Component) throw new NotFound(`No Component has id ${p.componentId}`);
+    if (comp.system_id !== cs.system_id) throw new OutsideChangeSetSystem("The Component belongs to a different System than the Change Set.");
+  }
+  const row = (await query<RefRow>(
+    `INSERT INTO contour_change_set_ref (id, change_set_id, component_id, repository, branch, base_sha, head_sha, pr_url)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     ON CONFLICT (change_set_id, repository, branch) DO UPDATE SET
+       component_id = COALESCE(EXCLUDED.component_id, contour_change_set_ref.component_id),
+       base_sha = COALESCE(contour_change_set_ref.base_sha, EXCLUDED.base_sha),
+       head_sha = COALESCE(EXCLUDED.head_sha, contour_change_set_ref.head_sha),
+       pr_url = COALESCE(EXCLUDED.pr_url, contour_change_set_ref.pr_url)
+     RETURNING *`,
+    [randomUUID(), cs.id, p.componentId ?? null, repository, branch, p.baseSha?.trim() || null,
+      p.headSha?.trim() || null, p.prUrl?.trim() || null])).rows[0];
+  return refDto(row);
+}
+
+// Set Baseline: anchor a Component's record to a main-branch revision (verified, or just merged).
+export async function setComponentBaseline(p: {
+  componentId: string; repository: string; revision: string; branch?: string | null; changeSetId?: string | null;
+}, c: PoolClient | null = null): Promise<void> {
+  const sql = `INSERT INTO contour_component_baseline (component_id, repository, branch, revision, change_set_id)
+     VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (component_id) DO UPDATE SET repository = EXCLUDED.repository, branch = EXCLUDED.branch,
+       revision = EXCLUDED.revision, change_set_id = EXCLUDED.change_set_id, updated_at = now()`;
+  const args = [p.componentId, normalizeRepository(p.repository), p.branch?.trim() || "main", p.revision.trim(), p.changeSetId ?? null];
+  if (c) await c.query(sql, args); else await query(sql, args);
+}
+
+export interface ComponentBaseline {
+  componentId: string; repository: string; branch: string; revision: string; changeSetId: string | null; updatedAt: Date;
+}
+export async function getComponentBaselines(systemId: string): Promise<ComponentBaseline[]> {
+  return (await query<{ component_id: string; repository: string; branch: string; revision: string; change_set_id: string | null; updated_at: Date }>(
+    `SELECT b.* FROM contour_component_baseline b JOIN contour_element e ON e.id = b.component_id
+     WHERE e.system_id::text = $1 ORDER BY b.repository`, [systemId])).rows.map((r) => ({
+    componentId: r.component_id, repository: r.repository, branch: r.branch, revision: r.revision,
+    changeSetId: r.change_set_id, updatedAt: r.updated_at,
+  }));
+}
+
+export type MergeOutcome = {
+  changeSetId: string; ref: ChangeSetRef;
+  result: "Implemented" | "Waiting" | "Commit Failed" | "Already Final";
+  remaining: { repository: string; branch: string }[];
+  detail?: string;
+};
+
+// Report Branch Merged: a branch landed on its repository's main branch (from a webhook or a direct
+// call). Idempotent: the first merge SHA and time are kept. Moves the Component's baseline. When it
+// was the last unmerged branch the Change Set finishes: a draft is committed first (code merged means
+// the record lands with it), then marked implemented at the merge SHA. A commit that is refused
+// (Baseline Moved, Rejected) leaves the merge recorded and the Change Set as it was, and says so.
+export async function reportBranchMerged(p: {
+  repository: string; branch: string; mergeSha: string; prUrl?: string | null; changeSetId?: string | null;
+  mergedBy?: string | null;
+}): Promise<MergeOutcome[]> {
+  const repository = normalizeRepository(p.repository);
+  const branch = normBranch(p.branch);
+  const mergeSha = p.mergeSha?.trim();
+  if (!mergeSha) throw new Error("A merge SHA is required.");
+
+  const touched = await withTransaction(async (c) => {
+    const refs = (await c.query<RefRow & { status: ChangeSetStatus }>(
+      `SELECT r.*, cs.status FROM contour_change_set_ref r JOIN contour_change_set cs ON cs.id = r.change_set_id
+       WHERE r.repository = $1 AND r.branch = $2 AND ($3::text IS NULL OR r.change_set_id::text = $3)
+         AND cs.status IN ('draft', 'committed')
+       FOR UPDATE OF r`, [repository, branch, p.changeSetId ?? null])).rows;
+    const out: RefRow[] = [];
+    for (const r of refs) {
+      const upd = (await c.query<RefRow>(
+        `UPDATE contour_change_set_ref SET merge_sha = COALESCE(merge_sha, $2), merged_at = COALESCE(merged_at, now()),
+           pr_url = COALESCE($3, pr_url) WHERE id = $1 RETURNING *`, [r.id, mergeSha, p.prUrl?.trim() || null])).rows[0];
+      if (upd.component_id) await setComponentBaseline({
+        componentId: upd.component_id, repository, revision: upd.merge_sha ?? mergeSha, changeSetId: upd.change_set_id,
+      }, c);
+      out.push(upd);
+    }
+    return out;
   });
+  if (!touched.length) throw new NotFound(`No open Change Set has a registered branch ${repository}#${branch}.`);
+
+  const results: MergeOutcome[] = [];
+  for (const r of touched) {
+    const remaining = (await query<{ repository: string; branch: string }>(
+      "SELECT repository, branch FROM contour_change_set_ref WHERE change_set_id = $1 AND merged_at IS NULL", [r.change_set_id])).rows;
+    const base = { changeSetId: r.change_set_id, ref: refDto(r), remaining };
+    if (remaining.length) { results.push({ ...base, result: "Waiting" }); continue; }
+    try {
+      let status = (await loadChangeSet(null, r.change_set_id)).status;
+      if (status === "draft") status = (await commitChangeSet(r.change_set_id, { committedBy: p.mergedBy ?? null })).status;
+      if (status === "committed") { await markChangeSetImplemented(r.change_set_id, mergeSha); results.push({ ...base, result: "Implemented" }); }
+      else results.push({ ...base, result: "Already Final", detail: `The Change Set is ${status}.` });
+    } catch (e) {
+      if (e instanceof BaselineMoved || e instanceof ElementRejected || e instanceof NotADraft || e instanceof NotCommitted)
+        results.push({ ...base, result: "Commit Failed", detail: e.message });
+      else throw e;
+    }
+  }
+  return results;
+}
+
+// A committed Change Set with no registered branch is allowed (top-down designs start ephemeral), but
+// nothing ties it to code: say so.
+export async function commitWarnings(id: string): Promise<string[]> {
+  const n = (await query<{ n: number }>("SELECT count(*)::int AS n FROM contour_change_set_ref WHERE change_set_id::text = $1", [id])).rows[0].n;
+  return n ? [] : ["No git branch is registered for this Change Set; it cannot become implemented by a merge. Use link_change_set_branch."];
 }

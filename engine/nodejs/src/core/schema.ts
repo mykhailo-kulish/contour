@@ -167,6 +167,38 @@ CREATE INDEX IF NOT EXISTS ix_element_version_change_set ON contour_element_vers
   WHERE change_set_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ix_definition_version_change_set ON contour_definition_version (change_set_id)
   WHERE change_set_id IS NOT NULL;
+
+-- Git linkage. A Change Set belongs to one System, but a System's Components live in different
+-- repositories, so a Change Set carries any number of branch refs (none while a top-down design is
+-- still ephemeral). Once refs are registered, the Change Set is implemented only when every ref has
+-- merged into its repository's main branch. The engine never talks to git: merges are reported by a
+-- webhook or by the Report Branch Merged tool.
+CREATE TABLE IF NOT EXISTS contour_change_set_ref (
+  id            uuid PRIMARY KEY,
+  change_set_id uuid NOT NULL REFERENCES contour_change_set(id) ON DELETE CASCADE,
+  component_id  uuid,
+  repository    varchar(512) NOT NULL,
+  branch        varchar(256) NOT NULL,
+  base_sha      varchar(64),
+  head_sha      varchar(64),
+  pr_url        text,
+  merge_sha     varchar(64),
+  merged_at     timestamptz,
+  registered_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (change_set_id, repository, branch)
+);
+CREATE INDEX IF NOT EXISTS ix_change_set_ref_branch ON contour_change_set_ref (repository, branch);
+
+-- The baseline a Component's record is anchored to: the main-branch revision it was last merged or
+-- verified at. Moved only by a merged ref (or an explicit Set Baseline).
+CREATE TABLE IF NOT EXISTS contour_component_baseline (
+  component_id  uuid PRIMARY KEY,
+  repository    varchar(512) NOT NULL,
+  branch        varchar(256) NOT NULL DEFAULT 'main',
+  revision      varchar(64) NOT NULL,
+  change_set_id uuid,
+  updated_at    timestamptz NOT NULL DEFAULT now()
+);
 `;
 
 // One-time backfill to the self-describing version rows above, for history written before them.
