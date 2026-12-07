@@ -24,7 +24,7 @@ function Chip({ color, children }) {
 
 // `openId`/`onOpenId` make the open Change Set part of the shareable view (?v=changes&cs=<id>);
 // uncontrolled when not given.
-export function ChangeSetsView({ systemId, openId: openProp, onOpenId, onGoTo }) {
+export function ChangeSetsView({ systemId, openId: openProp, onOpenId, onGoTo, kindOf }) {
   const [items, setItems] = useState(null);
   const [openState, setOpenState] = useState(null);
   const openId = onOpenId ? openProp ?? null : openState;
@@ -83,21 +83,7 @@ export function ChangeSetsView({ systemId, openId: openProp, onOpenId, onGoTo })
               </Muted>
             )}
             {openId === s.id && (
-              <>
-                {onGoTo && (
-                  <button
-                    type="button"
-                    onClick={() => onGoTo({ systemId, elementId: systemId, pane: "diagram", changeSet: s.id })}
-                    style={{
-                      marginTop: 8, background: "transparent", border: `1px solid ${C.accentLine}`, color: C.accent,
-                      borderRadius: 4, padding: "6px 12px", fontSize: 13, cursor: "pointer",
-                    }}
-                  >
-                    Show in diagram
-                  </button>
-                )}
-                <Review id={s.id} />
-              </>
+              <Review id={s.id} systemId={systemId} onGoTo={onGoTo} kindOf={kindOf} />
             )}
           </li>
         ))}
@@ -106,7 +92,11 @@ export function ChangeSetsView({ systemId, openId: openProp, onOpenId, onGoTo })
   );
 }
 
-function Review({ id }) {
+// A System's and a Component's diagrams are dependency views, which carry no Change Set marks, so
+// only the other kinds get a link to their own marked diagram (Review Change Set).
+const NO_MARKS = new Set(["System", "Component"]);
+
+function Review({ id, systemId, onGoTo, kindOf }) {
   const [p, setP] = useState(null);
   const [error, setError] = useState(null);
   useEffect(() => {
@@ -132,6 +122,18 @@ function Review({ id }) {
               {t.operation === "delete" ? " — removed" : ""}
             </span>
             {t.cascaded && <span style={{ color: C.purple, fontSize: 12 }} title="Not staged: re-stored by the commit because it referred to a staged element.">cascaded</span>}
+            {onGoTo && t.targetKind === "Element" && t.id !== systemId && !NO_MARKS.has(kindOf ? kindOf(t.id) : undefined) && (
+              <button
+                type="button"
+                onClick={() => onGoTo({ systemId, elementId: t.id, pane: "diagram", changeSet: id })}
+                style={{
+                  background: "transparent", border: `1px solid ${C.accentLine}`, color: C.accent,
+                  borderRadius: 4, padding: "2px 10px", fontSize: 12, cursor: "pointer",
+                }}
+              >
+                Show in diagram
+              </button>
+            )}
           </div>
           {t.changes.length ? <ChangeCards changes={t.changes} /> : <Muted>No difference.</Muted>}
         </div>
