@@ -1,5 +1,5 @@
 // Export Graph dependency views (Requirements: Dependency Edges Are Derived From Uses, Event Coupling
-// Is Shown Apart From Calls, Dependency Views Show Only Their Own Level; Guardrail: Graph Derives
+// Is Shown Apart From Calls, Dependency Views Show Only Their Own Level, Diagram Offers Dependency Views; Guardrail: Graph Derives
 // Only From Stored State). Needs a disposable PostgreSQL — see storeConcurrency.test.ts.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
@@ -61,7 +61,7 @@ async function seed() {
   return { billing, payments, solo, ev };
 }
 
-test("systems view draws only Systems, with a counted call edge and a separate dashed-able event edge", { skip }, async () => {
+test("systems view draws only Systems, with a call edge and a separate event edge, labelled by verb only", { skip }, async () => {
   const s = await seed();
   const g = await render.exportGraph(s.billing.id, "systems");
   assert.ok(g.nodes.every((n) => n.elementType === "System"), "only Systems are drawn");
@@ -69,42 +69,43 @@ test("systems view draws only Systems, with a counted call edge and a separate d
   const mine = g.edges.filter((e) => e.from === s.billing.id && e.to === s.payments.id);
   const call = mine.find((e) => e.coupling === "call")!;
   const event = mine.find((e) => e.coupling === "event")!;
-  assert.deepEqual([call.verb, call.count, call.hint], ["depends-on", 1, "Raise Invoice > Charge"]);
-  assert.equal(event.verb, "consumes", "an Event is never reported as depends-on");
-  assert.match(event.label, new RegExp(s.ev));
+  assert.deepEqual([call.verb, call.label, call.count, call.hint], ["depends-on", "depends-on", 1, "Raise Invoice > Charge"]);
+  assert.deepEqual([event.verb, event.label], ["consumes", "consumes"], "an Event is never depends-on, and is not named on the edge");
   assert.ok(!g.edges.some((e) => e.from === s.payments.id), "the producer does not depend on its consumer");
 });
 
-test("components view shows the System's Components and their derived depends-on, neighbours as context", { skip }, async () => {
+test("a Component's view: it, what it depends on and what depends on it, one step out, any System", { skip }, async () => {
   const s = await seed();
-  const g = await render.exportGraph(s.billing.id, "components");
-  const byName = new Map(g.nodes.map((n) => [n.name, n]));
-  assert.deepEqual([...byName.keys()].sort(), ["Gateway", "Invoicing", "Ledger"]);
+  const scope = (await svc.retrieveSystemScope(s.billing.id)).elements;
+  const invoicing = scope.find((e) => e.name === "Invoicing")!.id;
+  const ledger = scope.find((e) => e.name === "Ledger")!.id;
+
+  const g = await render.exportGraph(invoicing, "components");
+  const names = g.nodes.map((n) => n.name).sort();
+  assert.deepEqual(names, ["Gateway", "Invoicing", "Ledger"]);
   assert.ok(g.nodes.every((n) => n.elementType === "Component"));
-  const edge = (a: string, b: string, c: string) => g.edges.find((e) => e.from === byName.get(a)!.id && e.to === byName.get(b)!.id && e.coupling === c)!;
-  const toLedger = edge("Invoicing", "Ledger", "call");
-  assert.deepEqual([toLedger.verb, toLedger.count], ["depends-on", 2], "two uses of Post Entry are summarized");
-  assert.equal(toLedger.hint, "Close Invoice > Post Entry\nRaise Invoice > Post Entry");
-  assert.equal(edge("Invoicing", "Gateway", "call").count, 1);
-  assert.equal(edge("Invoicing", "Gateway", "event").verb, "consumes");
+  const byName = new Map(g.nodes.map((n) => [n.name, n.id]));
+  const edge = (a: string, b: string, c: string) => g.edges.find((e) => e.from === byName.get(a) && e.to === byName.get(b) && e.coupling === c);
+  assert.deepEqual([edge("Invoicing", "Ledger", "call")?.verb, edge("Invoicing", "Ledger", "call")?.count], ["depends-on", 2]);
+  assert.ok(edge("Invoicing", "Gateway", "call"));
+  assert.equal(edge("Invoicing", "Gateway", "event")?.label, "consumes");
+  assert.notEqual(g.nodes.find((n) => n.name === "Gateway")!.systemId, s.billing.id, "a neighbour System's Component is included");
+
+  // From the other side: Ledger shows who depends on it, and nothing two steps away.
+  const l = await render.exportGraph(ledger, "components");
+  assert.deepEqual(l.nodes.map((n) => n.name).sort(), ["Invoicing", "Ledger"]);
+  assert.deepEqual(l.edges.map((e) => [e.from, e.to, e.verb]), [[invoicing, ledger, "depends-on"]]);
 });
 
-test("a System with no Components yet is shown alone", { skip }, async () => {
-  const s = await seed();
-  const g = await render.exportGraph(s.solo.id, "components");
-  assert.deepEqual([g.nodes.map((n) => n.id), g.edges], [[s.solo.id], []]);
-});
-
-test("view is ignored for a non-System element, the default is unchanged, and nothing is stored", { skip }, async () => {
+test("view is ignored where it does not apply, the default is unchanged, and nothing is stored", { skip }, async () => {
   const s = await seed();
   const fn = (await svc.searchSpecifications({ exactName: "Raise Invoice", systemId: s.billing.id })).items[0];
-  const before = await render.exportGraph(s.billing.id);
-  const rels = async () => (await svc.retrieveSystemScope(s.billing.id)).elements.length;
-  const n0 = await rels();
-  await render.exportGraph(s.billing.id, "systems");
-  await render.exportGraph(s.billing.id, "components");
-  assert.equal(await rels(), n0);
-  assert.deepEqual(await render.exportGraph(s.billing.id, "functions"), before);
   assert.ok(fn);
+  const scope = async () => (await svc.retrieveSystemScope(s.billing.id)).elements.length;
+  const n0 = await scope();
+  const before = await render.exportGraph(s.billing.id);
+  await render.exportGraph(s.billing.id, "systems");
+  assert.deepEqual(await render.exportGraph(s.billing.id, "components"), before, "components on a System is its plain graph");
   assert.deepEqual(await render.exportGraph(fn.id, "systems"), await render.exportGraph(fn.id));
+  assert.equal(await scope(), n0);
 });

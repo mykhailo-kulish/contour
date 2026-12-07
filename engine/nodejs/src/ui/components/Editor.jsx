@@ -110,7 +110,7 @@ const CHANGE_TEXT = { added: "+ Added", removed: "− Removed", changed: "~ Chan
 export function Editor({
   element, world, elementsById, counts, reqOptions, grOptions,
   status, onOpen, onSave, onDefine, onNewFunction, saving, componentOfFunction, systemNameById,
-  view: viewProp, onView, diagramView = "functions", onDiagramView, openChangeSet, onOpenChangeSet, onGoTo,
+  view: viewProp, onView, openChangeSet, onOpenChangeSet, onGoTo,
   // Projection: `readOnly` for a committed Change Set (or an element it removed); `draftTitle` while a
   // Change Set is active (Save stages into it); `onStartChangeSet(payload|null)` opens a new one.
   readOnly = false, readOnlyReason = "", draftTitle = null, onStartChangeSet,
@@ -188,11 +188,11 @@ export function Editor({
         </div>
       )}
 
-      {view === "diagram" && hasDiagram && <DiagramView element={buf} changeSetId={openChangeSet} onChangeSet={onOpenChangeSet} diagramView={diagramView} onDiagramView={onDiagramView} />}
+      {view === "diagram" && hasDiagram && <DiagramView element={buf} changeSetId={openChangeSet} onChangeSet={onOpenChangeSet} />}
 
       {view === "history" && hasDiagram && <HistoryView elementId={buf.id} version={buf.version} systemId={buf.systemId} onGoTo={onGoTo} />}
 
-      {view === "changes" && kind === "System" && buf.id && <ChangeSetsView systemId={buf.id} openId={openChangeSet} onOpenId={onOpenChangeSet} onGoTo={onGoTo} />}
+      {view === "changes" && kind === "System" && buf.id && <ChangeSetsView systemId={buf.id} openId={openChangeSet} onOpenId={onOpenChangeSet} onGoTo={onGoTo} kindOf={(id) => elementsById?.[id]?.kind} />}
 
       {view === "form" && (
       <>

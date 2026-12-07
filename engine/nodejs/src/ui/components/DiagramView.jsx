@@ -93,7 +93,9 @@ export const CHANGE_STYLE = {
   changed: { color: C.amber, prefix: "~ " },
 };
 
-export function graphToMermaid(graph, focusId, view = "functions") {
+// `view` is "functions" (default), "systems" (a System's diagram) or "components" (a Component's);
+// `homeSystemId` is the opened element's System, so a Component view can outline other Systems' ones.
+export function graphToMermaid(graph, focusId, view = "functions", homeSystemId = null) {
   const nodes = (graph && graph.nodes) || [];
   const edges = (graph && graph.edges) || [];
   if (!nodes.length) return null;
@@ -101,11 +103,13 @@ export function graphToMermaid(graph, focusId, view = "functions") {
   const marked = { added: [], removed: [], changed: [] };
 
   const lines = ["flowchart LR"];
-  // Dependency views: the opened System (or, in the Components view, this System's own Components)
-  // are drawn solid; anything of another System is outlined as external context.
+  // Dependency views: the opened element is highlighted; in a Component view, Components of other
+  // Systems are outlined as external context. Arrows carry no label — they only show that a
+  // dependency exists (Diagram Offers Dependency Views).
+  const dependencyView = view === "systems" || view === "components";
   const external = [];
   for (const n of nodes) {
-    if (view === "components" && n.systemId && n.systemId !== focusId) external.push(nodeId(n.id));
+    if (view === "components" && homeSystemId && n.systemId && n.systemId !== homeSystemId) external.push(nodeId(n.id));
   }
   for (const n of nodes) {
     const mark = CHANGE_STYLE[n.change];
@@ -120,7 +124,12 @@ export function graphToMermaid(graph, focusId, view = "functions") {
     const mark = CHANGE_STYLE[e.change];
     const label = (mark ? mark.prefix : "") + (e.ordinal ? `${e.ordinal}. ${base}` : base);
     // An event dependency (coupling "event") is dashed; a call dependency is solid.
-    lines.push(e.change === "removed" || e.coupling === "event"
+    if (dependencyView) {
+      lines.push(e.coupling === "event" ? `  ${nodeId(e.from)} -.-> ${nodeId(e.to)}` : `  ${nodeId(e.from)} --> ${nodeId(e.to)}`);
+      index++;
+      continue;
+    }
+    lines.push(e.change === "removed"
       ? `  ${nodeId(e.from)} -. "${label}" .-> ${nodeId(e.to)}`
       : `  ${nodeId(e.from)} -- "${label}" --> ${nodeId(e.to)}`);
     if (mark) linkStyles.push(`  linkStyle ${index} stroke:${mark.color},stroke-width:2.5px,color:${mark.color}`);
@@ -133,7 +142,7 @@ export function graphToMermaid(graph, focusId, view = "functions") {
     lines.push(`  classDef chg_${kind} stroke:${m.color},stroke-width:3px,color:${m.color}${dash}`);
     lines.push(`  class ${ids.join(",")} chg_${kind}`);
   }
-  if (view === "systems" && nodes.some((n) => n.id === focusId)) {
+  if (dependencyView && nodes.some((n) => n.id === focusId)) {
     lines.push(`  classDef dep_focus stroke:${C.accent},stroke-width:3px`);
     lines.push(`  class ${nodeId(focusId)} dep_focus`);
   }
@@ -317,11 +326,12 @@ function intrinsicSize(svgEl) {
 
 // `changeSetId` / `onChangeSet`: history mode — the graph marked with that Change Set's delta
 // (Export Graph with a Change Set). Part of the shareable view (?v=diagram&cs=<id>).
-export function DiagramView({ element, changeSetId = null, onChangeSet, diagramView = "functions", onDiagramView }) {
+export function DiagramView({ element, changeSetId = null, onChangeSet }) {
   const elementId = element && element.id;
   const systemId = element && (element.systemId || (element.kind === "System" ? element.id : null));
-  // Dependency views exist for a System only (Diagram Offers Dependency Views); anything else is its Functions graph.
-  const view = element && element.kind === "System" && onDiagramView ? diagramView : "functions";
+  // The diagram follows the kind of element opened (Diagram Offers Dependency Views): a System's is
+  // the Systems view, a Component's its Component view; every other kind keeps its own graph.
+  const view = element && element.kind === "System" ? "systems" : element && element.kind === "Component" ? "components" : "functions";
   const history = view === "functions"; // Change Set marks apply to the Functions view only
   const csId = history ? changeSetId : null;
   // The Change Sets that touched something in this diagram (newest first), for the selector.
@@ -343,7 +353,8 @@ export function DiagramView({ element, changeSetId = null, onChangeSet, diagramV
 
   const graph = state.phase === "ready" ? state.graph : null;
   const adjacency = useMemo(() => (graph ? buildAdjacency(graph) : null), [graph]);
-  const edgeHints = useMemo(() => (graph ? buildEdgeHints(graph) : null), [graph]);
+  // Hover hints are for the conditional branches of a Function View; dependency views show none.
+  const edgeHints = useMemo(() => (graph && view === "functions" ? buildEdgeHints(graph) : null), [graph, view]);
 
   // Load the element's graph (Read Element -> Export Graph). One call: the engine
   // returns the projection for the element's type — a Function yields the
@@ -378,7 +389,7 @@ export function DiagramView({ element, changeSetId = null, onChangeSet, diagramV
   const graphIds = state.phase === "ready" ? state.graph.nodes.map((n) => n.id) : null;
   useEffect(() => { setChangeSets(null); }, [elementId]);
   useEffect(() => {
-    if (!graphIds || changeSets || !systemId) return;
+    if (!graphIds || changeSets || !systemId || !history) return;
     let cancelled = false;
     api.changeSets(systemId, graphIds).then((xs) => { if (!cancelled) setChangeSets(xs); })
       .catch(() => { if (!cancelled) setChangeSets([]); });
@@ -389,7 +400,7 @@ export function DiagramView({ element, changeSetId = null, onChangeSet, diagramV
   // Render with Mermaid once the graph is in hand.
   useEffect(() => {
     if (state.phase !== "ready") { setSvg(""); return; }
-    const src = graphToMermaid(state.graph, elementId, view);
+    const src = graphToMermaid(state.graph, elementId, view, systemId);
     if (!src) { setState({ phase: "empty" }); return; }
     let cancelled = false;
     ensureMermaid();
@@ -398,7 +409,7 @@ export function DiagramView({ element, changeSetId = null, onChangeSet, diagramV
       .then(({ svg }) => { if (!cancelled) setSvg(svg); })
       .catch((e) => { if (!cancelled) setState({ phase: "error", message: "Could not render diagram: " + String(e.message || e) }); });
     return () => { cancelled = true; };
-  }, [state.phase, state.graph, elementId, view]);
+  }, [state.phase, state.graph, elementId, view, systemId]);
 
   // Attach on-hover hints to conditional-branch edges, on the edge LABEL (the verb text drawn on
   // the arrow) rather than the line. A long-form alternative's effect (contour.md §3.3) is drawn
@@ -672,7 +683,7 @@ export function DiagramView({ element, changeSetId = null, onChangeSet, diagramV
   );
 
   const toolbar = (
-    <DiagramToolbar view={view} onView={onDiagramView} showViews={element && element.kind === "System" && !!onDiagramView} history={history}
+    <DiagramToolbar view={view} history={history}
       changeSets={changeSets}
       changeSetId={changeSetId}
       onChangeSet={onChangeSet}
@@ -754,31 +765,17 @@ export function DiagramView({ element, changeSetId = null, onChangeSet, diagramV
 }
 
 // History mode selector ("History: off" by default), with what the chosen Change Set is.
-const VIEW_CHOICES = [["functions", "Functions"], ["systems", "Systems"], ["components", "Components"]];
-function DiagramToolbar({ view, onView, showViews, history, ...rest }) {
-  return (
-    <>
-      {showViews && (
-        <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", marginBottom: 8 }}>
-          <div role="group" aria-label="Diagram view" style={{ display: "flex", gap: 2, background: C.panel, border: `1px solid ${C.line}`, borderRadius: 4, padding: 2 }}>
-            {VIEW_CHOICES.map(([v, label]) => (
-              <button key={v} type="button" aria-pressed={view === v} onClick={() => onView(v)} style={{
-                background: view === v ? C.accentBg : "transparent", color: view === v ? C.accent : C.textDim,
-                border: view === v ? `1px solid ${C.accentLine}` : "1px solid transparent",
-                borderRadius: 3, padding: "4px 12px", fontSize: 12, fontWeight: 500, cursor: "pointer",
-              }}>{label}</button>
-            ))}
-          </div>
-          {view !== "functions" && (
-            <span style={{ fontSize: 12, color: C.textFaint }}>
-              Solid arrow: calls (how many uses). Dashed arrow: consumes an Event.{view === "components" ? " Dashed outline: Component of another System." : " Highlighted: this System."}
-            </span>
-          )}
-        </div>
-      )}
-      {history && <HistoryBar {...rest} />}
-    </>
-  );
+// Above the diagram: a one-line key for the dependency views, or the history selector elsewhere.
+function DiagramToolbar({ view, history, ...rest }) {
+  if (!history) {
+    return (
+      <div style={{ fontSize: 12, color: C.textFaint, marginBottom: 8 }}>
+        {view === "systems" ? "How Systems depend on each other — this System highlighted." : "Components this one depends on, and those that depend on it."}
+        {" "}Solid arrow: calls. Dashed arrow: reacts to an Event.{view === "components" ? " Dashed outline: Component of another System." : ""}
+      </div>
+    );
+  }
+  return <HistoryBar {...rest} />;
 }
 
 function HistoryBar({ changeSets, changeSetId, onChangeSet, graph, missing }) {
