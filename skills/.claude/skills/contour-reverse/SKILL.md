@@ -964,5 +964,5 @@ End with a concise summary the user can act on:
 - **On the MCP target, honour reference ordering and engine validation**; never
   bypass it.
 - If the technology stack is in question (e.g. choosing a complexity tool to add
-  as a dependency), the ADOIT Technology Radar rules still apply — but read-only
+  as a dependency), the workspace's technology-radar rules still apply — but read-only
   analysis tooling you invoke ad hoc is fine.
