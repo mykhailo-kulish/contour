@@ -64,6 +64,11 @@
       "minLength": 1,
       "description": "Required plain-language sentence or two — what this element is (Section 3.3)."
     },
+    "xNotes": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Optional, non-normative notes about an element for LLMs and developers — source repository and revision, code locations (`sources`: file, symbol, lines), measured `cyclomaticComplexity`, schema-registry and documentation links, `tests`, `findings`, free-text `notes`. A free-form map: any keys are allowed. It creates no relationship, appears in no diagram, takes no part in the consistency checks, and never changes a verification verdict — anything the model depends on belongs in a Requirement, Guardrail, outcome or `behavior`. Carries no secrets. Every element (and Requirement/Guardrail definition) may hold one; any other `x-*` key is likewise accepted as an uninterpreted extension."
+    },
     "nameList": {
       "type": "array",
       "items": {
@@ -380,8 +385,10 @@
     "interface": {
       "type": "object",
       "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
       "required": ["name", "description", "serves", "binding", "exposes"],
       "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
         "name": {"$ref": "#/$defs/name"},
         "description": {"$ref": "#/$defs/description"},
         "serves": {"$ref": "#/$defs/callerKey"},
@@ -418,8 +425,10 @@
     "system": {
       "type": "object",
       "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
       "required": ["name", "description"],
       "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
         "name": {"$ref": "#/$defs/name"},
         "description": {"$ref": "#/$defs/description"},
         "requirements": {"$ref": "#/$defs/requirements"},
@@ -435,8 +444,10 @@
     "actor": {
       "type": "object",
       "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
       "required": ["name", "description"],
       "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
         "name": {"$ref": "#/$defs/name"},
         "description": {"$ref": "#/$defs/description"},
         "requirements": {"$ref": "#/$defs/requirements"},
@@ -446,8 +457,10 @@
     "component": {
       "type": "object",
       "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
       "required": ["name", "description"],
       "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
         "name": {"$ref": "#/$defs/name"},
         "description": {"$ref": "#/$defs/description"},
         "requirements": {"$ref": "#/$defs/requirements"},
@@ -494,8 +507,10 @@
     "function": {
       "type": "object",
       "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
       "required": ["name", "description", "result"],
       "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
         "name": {"$ref": "#/$defs/name"},
         "description": {"$ref": "#/$defs/description"},
         "steps": {
@@ -531,8 +546,10 @@
     "dataObject": {
       "type": "object",
       "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
       "required": ["name", "description"],
       "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
         "name": {"$ref": "#/$defs/name"},
         "description": {"$ref": "#/$defs/description"},
         "requirements": {"$ref": "#/$defs/requirements"},
@@ -543,8 +560,10 @@
     "event": {
       "type": "object",
       "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
       "required": ["name", "description"],
       "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
         "name": {
           "$ref": "#/$defs/name",
           "description": "Event name, in the past tense (Section 3.5), e.g. \"Order Placed\"."
@@ -558,8 +577,10 @@
     "definition": {
       "type": "object",
       "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
       "required": ["name", "description"],
       "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
         "name": {"$ref": "#/$defs/name"},
         "description": {"$ref": "#/$defs/description"}
       },
@@ -568,8 +589,10 @@
     "neighbourFunction": {
       "type": "object",
       "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
       "required": ["name"],
       "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
         "name": {"$ref": "#/$defs/name"},
         "description": {"$ref": "#/$defs/description"},
         "result": {
@@ -589,8 +612,10 @@
     "neighbour": {
       "type": "object",
       "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
       "required": ["name", "description"],
       "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
         "name": {
           "$ref": "#/$defs/name",
           "description": "The neighbouring System's name — what a cross-System `uses` step names across two Systems."

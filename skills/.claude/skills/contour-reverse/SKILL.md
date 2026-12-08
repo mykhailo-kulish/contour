@@ -4,17 +4,15 @@ description: >
   Reverse-engineer a Contour architecture record from a codebase. Performs a
   deep source-code investigation of a Component (or System), reconstructs its
   seven Contour elements and nine relationships, and writes the structured
-  record — either to a local Contour YAML file or into the contour-engine via
-  its MCP tools. Before investigating, it asks the user for any available
-  documentation (design docs, READMEs, API specs, tickets, diagrams) to ground
-  the reconstruction. Every branch in business-related logic is accounted for:
-  business decision points become named Requirements and boundary-crossing
-  branches become named Guardrails; every way a Function can end becomes a named
-  outcome (result or alternative); and cyclomatic complexity is measured and
-  documented so no "if" in business functionality is left undescribed. Use when
-  asked to model, document, extract, reverse-engineer, or "contour" a
-  system/service/repo, or to update an existing Contour record after code
-  changes.
+  record to a local Contour YAML file or into the contour-engine via its MCP
+  tools. First asks the user for any available documentation. Every business
+  branch is accounted for: decision points become named Requirements,
+  boundary-crossing branches become named Guardrails, every way a Function can
+  end becomes a named outcome, and cyclomatic complexity is measured. Notes
+  such as repository, source files, registry links and findings go in an
+  optional non-normative `x-notes` sub-object. Use when asked to model,
+  document, extract, reverse-engineer, or "contour" a system/service/repo, or
+  to update a Contour record after code changes.
 ---
 
 # Contour Reverse
@@ -39,6 +37,42 @@ OpenAPI/AsyncAPI/protobuf file is an *import source* for the record, never
 something the record links to as truth (`contour.md` §3.3). Extract its content
 into the Interface's `binding`/`exposes`, don't reference the file as the
 contract.
+
+**Reverse's output is always a Component — a System is a virtual grouping, not
+something Reverse creates.** This is the governing rule; most of the mistakes
+Reverse can make are a violation of it. The code you read is one or more
+lifecycle units, and each one is a **Component**. A **System** performs no work,
+is never *discovered* in code, and is not the home Reverse mints for the service
+it just read — it is only the business-level grouping that a Component *belongs
+to*. Therefore, on every run:
+
+1. **Create or enrich the Component(s)** for the code you read. That is the
+   output. Never create a System to wrap the code as "its own application"
+   because it feels standalone.
+2. **Resolve the owning System by name** — the grouping the user names ("CRS is
+   part of Sports", a monorepo's product, the obvious business line) — and attach
+   the Component to it via the System's `groups`. Reuse the System if it already
+   exists. The **only** case Reverse may create a System is when that named
+   grouping genuinely does not exist yet, and even then it creates an *empty
+   grouping* and **confirms the name with the user first** — it never infers a
+   new System from the service itself.
+3. **Neighbours obey the same rule.** A depended-on or event-producing neighbour
+   is a real **Component** (resolved in the engine, or identified from the
+   producing service's own code) under its own real System — **never a System you
+   invent to host an event, coined from a topic name, class name, or payload.**
+   When you identify an external dependency, search for it first in the focal
+   System, then across other Systems, then in the producing code (§6, "Search
+   order for every external dependency"); if it still does not resolve, **ask the
+   user** which existing Component/System it is or whether to create one — do not
+   synthesize a neighbour to fill the gap.
+
+The practical consequence for lookups (§1, §2, §6): before storing anything,
+resolve the **exact name** against the target **with no element-type filter**.
+The expected, normal match is a **Component** — frequently a half-open stub that
+another model already references — which you enrich in place. A name the user
+gives in "X Service (ABBR)" form is almost always a Component, not a System. Only
+the absence of any matching Component is licence to create one — and still never
+a System to wrap it.
 
 ---
 
@@ -92,25 +126,36 @@ local YAML and say so.
 
 ## 2. Scope the analysis
 
+Reverse always produces one or more **Components** and attaches them to a System;
+it never mints a System for the code it read (see the governing rule above).
+
 1. Identify the **Component** boundary — one lifecycle: one deployable/service/
    package built, versioned, released together (see `contour.md` principle 1). A
    repo may hold one Component or several; a monorepo of independently-released
    services is several Components under one System. Confirm the boundary before
    modeling; state your assumption if you must infer it. (Components are
-   **optional** in v0.5: a model may legitimately have none and say only what the
-   System does, not how it is split — but Reverse works *from code*, so a running
-   codebase always has at least one lifecycle unit to model as a Component.)
-2. Identify the **System** it belongs to — the business-level application a
-   stakeholder would name, defined by **what it offers its Actors**, not by how
-   it is built. One System may group several Components. The System performs no
-   work of its own: everything it does, one of its Components does
-   (`performs`/`owns` are an *allocation* of the System's work to a lifecycle
-   unit).
+   **optional** in v0.5 for a model authored top-down — but Reverse works *from
+   code*, so a running codebase always has at least one lifecycle unit to model
+   as a Component. This is the element Reverse creates or enriches.)
+2. **Resolve the owning System — do not invent it.** First resolve the
+   Component's **exact name** against the target with **no element-type filter**;
+   the normal result is an existing Component (often a half-open stub) you enrich
+   in place. Then find the System it belongs to: the business-level grouping the
+   user names ("part of Sports"), or an existing System whose `groups` already
+   lists this Component. The System performs no work of its own — everything it
+   "does", one of its Components does (`performs`/`owns` are an *allocation* to a
+   lifecycle unit). Attach the Component via the System's `groups`. Create a
+   System **only** if the named grouping does not exist, and then only as an empty
+   grouping whose name you have **confirmed with the user** — never as a wrapper
+   you derived from the service itself.
 3. Note what is **out of scope**: infrastructure, deployment topology, and
    framework/library internals are never Contour elements (principle 5). A system
    this Component *depends on* is a **neighbouring Component** (drawn half-open),
-   reached through that Component's Interface — **not** an Actor. An **Actor** is
-   only a one-way originator of use (see §3).
+   reached through that Component's Interface — **not** an Actor, and **not** a
+   System you coin to host its events. Resolve the neighbour to a real producing
+   Component (engine lookup, or the producing service's own source) under its
+   real System; if you cannot, record it as a finding rather than synthesizing
+   one. An **Actor** is only a one-way originator of use (see §3).
 
 Use a **context-gatherer sub-agent** for the initial sweep of an unfamiliar or
 large codebase (entry points, routing/controllers, domain/service layer,
@@ -126,8 +171,8 @@ Work from the outside in. Record where each element was found (file/class/
 method) — you will need it for Verify later — but keep implementation names out
 of the **element name** (principle 7: names are plain-language work, not code)
 and out of `description`. A Function's **`behavior`** may name the mechanism in
-business terms; precise code locations are best carried as a short `sources`
-note on the element (see §4) or, for an Interface, inside its `binding`.
+business terms; precise code locations belong in the element's `x-notes` (see
+§6, "`x-notes`") or, for an Interface, inside its `binding`.
 
 | Contour element | Find it in code as | Name it (plain language) |
 |---|---|---|
@@ -249,12 +294,14 @@ For every Function, write:
 - `behavior` — the business rules the steps and outcomes don't already express
   (e.g. "Sum of quantity × unit price per line item; no discounts or tax").
   Business language; it may name a mechanism where that is the business-relevant
-  fact, but code identifiers belong in `sources`/`binding`, not here.
+  fact, but code identifiers belong in `x-notes`/`binding`, not here.
 - `requirements` / `guardrails` — optional lists of names (§5).
 
-Optionally attach a compact **`sources`** note (code locations: file · symbol ·
-lines) so Verify can find the implementation. Keep it out of the element name,
-`description`, and `behavior`.
+Record where each Function lives in code — and the measured cyclomatic
+complexity (§5.1) — in its **`x-notes`** (§6, "`x-notes`"): `sources` (file ·
+symbol · lines) so Verify can find the implementation, `cyclomaticComplexity`,
+and any finding that does not belong in the model proper. Keep these out of the
+element name, `description`, and `behavior`.
 
 Match steps to the code's real sequence: a repository save is `modifies` its
 Data Object; a call to a same-Component service method is `calls`; a publish is
@@ -286,7 +333,8 @@ boundary, to an obligation. Do this per Function:
   could not measure it, say so.
 - State the branch count and complexity in the Function's `behavior` (e.g.
   "Cyclomatic complexity 6; five business branches, each an alternative below").
-  You may keep the raw measurement alongside the Function's `sources` note. Use
+  Record the raw measurement in the Function's `x-notes.cyclomaticComplexity`
+  (value, tool, measured-or-estimated — see §6, "`x-notes`"). Use
   CC as the **budget**: #named outcomes + non-business branches should account
   for the measured decision points, or the gap is a missed branch.
 
@@ -327,7 +375,7 @@ flattened `if`/`else` modeled as a double call (§4 smell).
 - **Non-business branch** — pure defensive/technical plumbing (null check before
   a library call, framework retry, serialization guard) with no business meaning.
   → Not a Requirement, Guardrail, or alternative; it is a technical detail of a
-  step, noted in `behavior`/`sources` if it matters. Malformed-request and
+  step, noted in `behavior`/`x-notes` if it matters. Malformed-request and
   auth-failure branches are the binding's concern, not alternatives. Do not
   manufacture a Requirement for plumbing — noise weakens the model.
 
@@ -435,7 +483,8 @@ Interface, Event, Data Object, Actor) in **plain, non-technical business
 language** — the kind of sentence a product owner would recognise. Technical
 shape and mechanism live only in a Data Object's/Event's `schema`, an Interface's
 `binding`/`exposes`, and (in business terms) a Function's `behavior`; plus an
-optional `sources` note for code locations. System, Component, Actor, and
+optional `x-notes` sub-object for code locations and other developer/LLM notes
+(see "`x-notes`" below). System, Component, Actor, and
 Function have **no** `schema`, and a Function has **no** `binding`.
 
 ### What a Function can work with
@@ -473,6 +522,151 @@ you read them off the code's shape and the Interfaces you found.
   Function, or Interface that doesn't exist). The neighbour's own model holds
   everything else; the two meet at that Interface.
 
+  **Every outbound call materializes a neighbour — no exceptions.** Whenever a
+  Function reaches outside this System (an external gateway, a third-party API,
+  another internal System), the `Interface / Function` you name in its `uses`
+  step is a promise that those elements exist. Create the half-open neighbour at
+  the moment you write that step, not "later": the neighbour System, the
+  Interface (`serves` this System as its Actor, `exposes` the touched Functions),
+  and each touched Function (with a named `result` and any outcome a `becomes`
+  maps). On the MCP target this is concrete elements — a `System`, its
+  `Interface`, its `Function`s, and an `Actor` named for the calling System that
+  the Interface `serves` (the engine requires the Interface's `serves` to be an
+  Actor of the neighbour's own System or `System`, so the calling System is
+  stored as that Actor). Skipping this does not surface as an error — the call
+  simply vanishes from every generated view — so it must be caught by the §7.3
+  check 5 sweep before finishing.
+
+  **Look the neighbour up before you create it — reuse, don't duplicate.** A
+  neighbour is referenced by many steps and survives across re-runs, so
+  materializing one is upsert-by-name, never blind insert. Before registering a
+  neighbour System, its Interface, or a touched Function, check whether it
+  already exists and reuse it:
+    - *MCP target* — resolve by name first: `search_specifications` with
+      `exactName` (and `elementType`) for the neighbour `System`, its `Interface`
+      and each touched `Function`; for the calling-System `Actor` inside the
+      neighbour, filter by that neighbour's `systemId`. If found, store against
+      the existing `id` (an upsert that augments it — e.g. adding a newly-touched
+      Function to the Interface's `exposes` or a new outcome to a Function) rather
+      than creating a second element. Because engine names are unique per System,
+      a blind re-create either collides or silently makes a near-duplicate; a
+      lookup avoids both. A single run that touches the same neighbour from
+      several Functions resolves it **once** and reuses the ids for the rest.
+    - *Local-YAML target* — scan the document (and any file you are patching in
+      place) for an existing `Neighbour` block of that System name; if present,
+      extend it (add the touched Function/outcome/Interface entry) instead of
+      appending a second block. One `Neighbour` block per neighbour System.
+
+  **Search order for every external dependency, then ask — never invent.**
+  Whenever Reverse identifies a dependency reaching outside the focal Component
+  (an outbound call, a consumed/produced event, an external store), resolve what
+  it really is before materializing anything, in this order:
+    1. **This System** — search the focal Component's own System for a Component,
+       Interface, Event or Function that matches (the dependency may be a sibling
+       Component of the same System, reached via `System`). Match on the concrete
+       evidence: event/topic name, operation, service name — not a guessed label.
+    2. **Other Systems** — search the whole target (`search_specifications` with
+       **no element-type filter**, by the real name/topic) for an existing
+       element elsewhere, e.g. the producer of a Kafka event you consume. Reuse
+       the real element and wire the cross-System edge to it.
+    3. **The producing code**, when it is available in the workspace — identify
+       the real producing service/Component and its System from source (publisher
+       class, topic config, AsyncAPI), and reuse or name the neighbour after that
+       real thing.
+    4. **Ask the user** when steps 1–3 do not resolve it: name the dependency and
+       the evidence you have (topic, event type, caller/callee) and ask which
+       existing Component/System it is, or whether a new neighbour should be
+       created and under what name. **Do not fabricate a System or Component from
+       a topic string, class name, or payload field to fill the gap**, and do not
+       guess a plausible-sounding platform name — an unresolved dependency is a
+       question for the user (or an explicit finding in the report, §8), never an
+       invention. (This is the failure that produced bogus "Customer Data
+       Platform"/"Customer Migration Platform" neighbours for events really
+       produced by the Account System's Customer Account Service.)
+
+  Only create a new neighbour after this protocol — i.e. when the search finds
+  nothing and the user has confirmed it should exist and named it. This keeps a
+  re-run of Reverse over an already-modelled record idempotent: an existing
+  neighbour is augmented, not duplicated.
+
+### `x-notes` — notes and findings on any element
+
+Every element — System, Component, Function, Interface, Event, Data Object,
+Actor, a `Neighbour` and the elements it touches, and every Requirement/Guardrail
+definition — may carry one optional **`x-notes`** sub-object: a free-form
+notebook for the LLM and for developers, holding what is useful *about* the
+element but is not part of the Contour model (source repository, source files,
+schema-registry links, measured cyclomatic complexity, findings, open questions).
+The `x-` prefix marks it as an extension, the way `x-` fields work in OpenAPI.
+
+Rules:
+
+1. **Non-normative.** `x-notes` has no Contour meaning: it creates no
+   relationship, appears in no diagram, takes no part in the §7.3 consistency
+   checks or `contour-check.py`, and never changes a Verify verdict. Nothing the
+   model depends on may live only here — a business rule is a Requirement, a
+   boundary a Guardrail, an ending an `alternative`, business prose `behavior`.
+2. **Technical detail is welcome here** — it is the one place paths, class names,
+   URLs and tool output may sit on an element without breaking the
+   non-technical `description` rule.
+3. **Free-form map, recommended keys.** Any keys are allowed; reuse the keys
+   below where they fit so notes stay comparable across records. Key names are
+   camelCase.
+4. **Evidence only.** Record what you actually found or measured. Omit a key
+   rather than guess; never invent a URL, file path, line range, or number. A
+   measurement carries how it was obtained (`measured: true|false`, `tool`).
+5. **No secrets or personal data** — links and locations only, no credentials,
+   tokens, or connection strings.
+6. **Put each note on the element it concerns**, and don't repeat the element's
+   `description`/`behavior`: the repository on the Component, a code location on
+   the Function, a registry link on the Event/Data Object, a spec link on the
+   Interface.
+7. **Merge, don't replace.** On an update run, keep every `x-notes` key you did
+   not produce (developers add notes by hand), refresh the keys you own
+   (`sources`, `cyclomaticComplexity`, `revision`) when you re-read the code, and
+   migrate a legacy top-level `sources` field into `x-notes.sources`.
+
+| Key | Typically on | Holds |
+|---|---|---|
+| `repository` | Component (System if one repo serves all) | Repo URL, plus `path` of the module in a monorepo |
+| `revision` | Component | Commit SHA / tag the record was derived from (lets Verify tell a stale record from drift) |
+| `sources` | any element | List of code locations: `{ file, symbol, lines }` |
+| `cyclomaticComplexity` | Function | `{ value, tool, measured, businessBranches }` — the §5.1 measurement |
+| `schemaRegistry` | Event, Data Object, Interface | Link (and version) of the artifact in the schema registry |
+| `specs` / `documentation` | Interface, Component, any | Links to API specs, design docs, Confluence pages, tickets |
+| `tests` | Function, Requirement, Guardrail | Locations of tests that exercise it |
+| `findings` | any element | List of findings: doc/code discrepancies, unmeasured values, unresolved questions, risks |
+| `notes` | any element | Free text |
+
+```yaml
+Function: Place Order
+  description: Accepts a customer's order and reserves the stock for it.
+  result: Placed
+  alternatives: { ... }
+  x-notes:
+    sources:
+      - { file: order-service/src/main/java/.../PlaceOrderService.java, symbol: PlaceOrderService.place, lines: 41-118 }
+    cyclomaticComplexity: { value: 6, tool: "lizard 1.17", measured: true, businessBranches: 5 }
+    tests: [ order-service/src/test/java/.../PlaceOrderServiceTest.java ]
+    findings:
+      - Design doc says orders under $5 are rejected; code uses $1.00 (modelled as coded).
+
+Component: Order Service
+  x-notes:
+    repository: https://git.example.com/shop/order-service
+    revision: 9f3c2ab
+    documentation: [ https://wiki.example.com/display/SHOP/Order+Service ]
+
+Event: Order Placed
+  x-notes:
+    schemaRegistry: https://registry.example.com/artifacts/shop/order-placed (v3)
+```
+
+Where it goes: in local YAML, an `x-notes` key on the element; on the MCP target,
+an `"x-notes"` key inside that element's (or definition's) `record` body. Use it
+for element-specific findings too — a §8 finding about one element should also
+sit in that element's `x-notes.findings` so it travels with the record.
+
 ---
 
 ## 7. Write the record
@@ -500,7 +694,8 @@ Produce/patch one document conforming to `contour.schema.json`:
   every shape.
 - Every `description` is non-technical business prose (see §6); `behavior` states
   business rules and the branch/complexity account; technical shape stays in
-  `schema`/`binding` and code locations in an optional `sources` note.
+  `schema`/`binding` and code locations, links, measurements and findings in the
+  optional `x-notes` sub-object (§6).
 - When updating an existing file, edit in place and preserve untouched elements;
   don't rewrite the whole file if only a few elements changed.
 
@@ -513,8 +708,11 @@ Produce/patch one document conforming to `contour.schema.json`:
 > framework spec. Emit the v0.5-correct record, flag the specific field the
 > validator rejects in the report (§8), and recommend the schema be extended to
 > match `contour.md`; do **not** drop detail the spec calls for. Likewise an
-> optional `sources` note for code locations is a convenience this skill uses;
-> if a strict validator rejects it, flag it rather than discarding the locations.
+> `x-notes` sub-object (§6) is an extension this skill uses on every element;
+> current `contour.schema.json` allows it (and any other `x-*` key) on every
+> element and definition. If an older schema or validator rejects it, flag it
+> rather than discarding the notes, and recommend adding an `^x-` pattern
+> property and an `x-notes` object to every element.
 
 Validate before finishing: if a JSON-Schema validator or `yq`/`ajv` is available,
 run it against `contour.schema.json`; otherwise self-check the required fields
@@ -552,7 +750,12 @@ validates references against already-persisted state:
    `elementType`, owning `systemId`/`componentId`, and `record` body:
    System → its Components → each Component's Data Objects and Events (targets of
    `reads`/`modifies`/`produces`/`consumes`) → Interfaces (whose `exposes` names
-   Functions) → Functions (whose `steps` reference the above) → Actors. Provide
+   Functions) → Functions (whose `steps` reference the above) → Actors. The
+   "System" at the head of that order is normally one you **resolve and reuse**,
+   not create: resolve the Component's exact name first (no element-type filter),
+   attach it to its existing owning System's `groups`, and only store a System
+   when its named grouping genuinely does not exist and you have confirmed the
+   name (governing rule; §2). Provide
    an element **before** anything that names it; a target that doesn't exist yet
    yields a validation error. (Interfaces and Functions are mutually referential
    — an Interface `exposes` a Function and a Function `uses` an Interface — so
@@ -564,7 +767,11 @@ validates references against already-persisted state:
    outcomes in `result`/`alternatives` inside the `record` body. Carry each
    Actor's `uses` and each Component's/Interface's `rationale` in the `record`
    body too, and store a depended-on System as a `Neighbour` (half-open), not as
-   a Component or Actor.
+   a Component or Actor. **For a neighbour, resolve-by-name before storing** (see
+   §6, "Look the neighbour up before you create it"): `search_specifications`
+   with `exactName`/`elementType` (filter the neighbour's inner Actor by its
+   `systemId`) and upsert against any existing `id`, so a re-run or a neighbour
+   shared by several steps augments one neighbour instead of duplicating it.
    If the engine rejects a v0.5 field (`result`, `alternatives`, `becomes`,
    `serves`, `binding`, `exposes`, Actor `uses`, `rationale`, `Neighbour`) as
    unknown, that is the engine lagging the spec — flag it in the report (§8) and
@@ -577,6 +784,17 @@ validates references against already-persisted state:
    `render_element_diagram` to sanity-check the shape.
 4. If a store is rejected, read the validation problem, fix the offending field
    or ordering, and retry — do not force or skip validation.
+
+**No re-parent; correct the home before building, not after.** The engine has no
+operation to move an element to a different System, and it blocks edges that
+cross System boundaries, so discovering mid-run that a Component belongs to a
+different System than you assumed means **delete and recreate** under the right
+System — expensive rework the §2 resolution step exists to prevent. If you must
+do it, delete in dependency order: **leaf elements before their Component, the
+Component before its System.** Deleting a System while its Components still exist
+orphans them (they keep a `systemId` that no longer resolves) and breaks later
+validation until they are removed too. Resolving the owning System up front
+(governing rule) is how you avoid this entirely.
 
 Treat MCP writes as medium-risk mutations of a shared store: state what you are
 about to create/update before a large batch, and stop on repeated validation
@@ -600,8 +818,22 @@ real defect, not a cosmetic one:
 3. No two Functions share an `operation` within one Interface.
 4. Requests and response bodies reference only the Component's own Data Objects,
    their nested types, or projections of them.
-5. A `uses` step names an Interface that `serves: System` and `exposes` the
-   target Function.
+5. A `uses` step names an Interface that `exposes` the target Function and
+   `serves` the caller — `System` within this System, or, when it crosses to
+   another System, that neighbour System **by name**. Either way the named
+   Interface, Function, and (for a cross-System step) the neighbour System must
+   **exist in the record**: a `uses` step that resolves to nothing is a defect,
+   not an acceptable gap. For every cross-System `uses` step, confirm a
+   half-open `Neighbour` block (§6, "Actor `uses`, rationale, and the Neighbour
+   block") was emitted for the target System, holding the Interface it routes
+   through and the target Function (name + outcomes) — and that the neighbour's
+   Interface `serves` this System as its Actor. Sweep **every** `uses` target —
+   in `steps` and in alternative `effects` — against the emitted elements; a
+   named `Interface / Function` with no matching stored Interface/Function/
+   Neighbour means the neighbour was missed and must be created before finishing.
+   (This is the single most common Reverse omission: an outbound call to an
+   external gateway named in a step but never materialized as a neighbour, so
+   the step silently drops out of every view.)
 6. `becomes` keys are outcomes of the callee (or `Unreachable` on a `uses`);
    `becomes` values are alternatives of the calling Function.
 7. Every `uses` step maps `Unreachable`.
@@ -643,7 +875,10 @@ End with a concise summary the user can act on:
 - Anything you could **not** determine from the code (ambiguous ownership,
   unmeasurable complexity, unclear external boundary, a caller you couldn't
   classify as Actor vs `System`) — stated plainly, not guessed.
-- Whether any v0.5 field was rejected by the schema/engine, with a recommendation
+- What was recorded in `x-notes` (repository/revision, code locations,
+  measured complexity, registry links) and which keys you left out because the
+  evidence wasn't available.
+- Whether any v0.5 field (or `x-notes`) was rejected by the schema/engine, with a recommendation
   to extend `contour.schema.json` / the contour-engine record schema to match
   `contour.md`.
 - Where the record was written (file path, or the engine + element/definition
@@ -653,6 +888,24 @@ End with a concise summary the user can act on:
 
 ## Guardrails for this skill
 
+- **Reverse outputs a Component; it never mints a System.** The code is a
+  lifecycle unit — a Component. Resolve the Component by its **exact name with no
+  element-type filter** and enrich the match in place (usually a half-open stub);
+  resolve its owning **System by name and reuse it**, attaching via `groups`. A
+  name like "X Service (ABBR)" is a Component, not a System. Create a System only
+  when its named grouping does not exist *and* you have confirmed the name with
+  the user — never as a wrapper derived from the service itself. This is the
+  governing rule; the System/Component mistakes below are all instances of it.
+- **Neighbours are real Components, never invented Systems.** A depended-on or
+  event-producing neighbour is resolved to a real producing **Component** (engine
+  lookup, or the producing service's own source) under its real System — never a
+  System or Component you coin from a Kafka topic, class name, or payload field.
+  On identifying an external dependency, search for it **in the focal System,
+  then in other Systems, then in the producing code**, verifying against that
+  code where available (topic, event type, status value); if it still does not
+  resolve, **ask the user** which existing Component/System it is or whether to
+  create one. An unresolved dependency is a question for the user or an explicit
+  finding — never a placeholder System.
 - **Ask for documentation before investigating**, but never block on it — proceed
   from code if none is offered, and always let code override docs.
 - **Describe what the code does, not what it should do.** Reverse is extraction;
@@ -660,7 +913,14 @@ End with a concise summary the user can act on:
 - **Keep every `description` non-technical.** Business-language descriptions
   only; `behavior` states business rules, outcomes, and the branch/complexity
   account; schemas go in `schema`, technology in the Interface `binding`, code
-  identifiers in an optional `sources` note — never in a name or `description`.
+  identifiers, links and measurements in the optional `x-notes` sub-object —
+  never in a name or `description`.
+- **`x-notes` is a non-normative notebook, never the model.** Anything the model
+  depends on — a rule, an outcome, a boundary — goes in a Requirement,
+  Guardrail, `alternative` or `behavior`, not in `x-notes`. Record only what you
+  verified (no invented links, locations or numbers), never secrets, and on
+  update merge into existing `x-notes` — never delete or overwrite keys you did
+  not write.
 - **A Function carries nothing technical.** It has `description`, `steps`,
   `result`, `alternatives`, `behavior` (and `requirements`/`guardrails`) — no
   `binding`, no `schema`, no protocol or path. Technology lives on the Interface.

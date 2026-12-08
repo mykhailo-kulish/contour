@@ -1,21 +1,16 @@
 ---
 name: contour-workshop
 description: >
-  Record-first change workflow for Contour. Takes a change request stated in
-  business language, scopes it against an existing Contour record (local Contour
-  YAML or the contour-engine via its MCP tools), workshops the change with the
-  user as a record delta — Requirements, Guardrails, Actor uses, Functions'
-  steps and outcomes, Data Objects, Events, Interfaces, allocation — validates
-  and commits that delta to the record first (on the contour-engine, as a Change
-  Set: staged, previewed, committed as one unit, marked implemented when the
-  code lands), and only then propagates it into
-  source code, deriving the code plan and the tests from the delta and closing
-  the loop with a scoped conformance check. Code never leads the record: if
-  implementation shows the delta was wrong, the record is amended first and the
-  change re-propagated. Use when asked to change, extend, add a feature to, or
-  redesign a system "via Contour", "record-first", "contour-first", to amend a
-  Contour record and implement it, or to propagate a Contour record change into
-  code.
+  Record-first change workflow for Contour. Takes a business-language change
+  request, scopes it against an existing Contour record (local YAML or
+  contour-engine via MCP), workshops it with the user as a record delta
+  (staged, previewed, committed as one unit, marked implemented when the code
+  lands), then propagates it into source code, deriving the code plan and tests
+  from the delta and closing with a scoped conformance check. Code never leads
+  the record: if implementation shows the delta was wrong, amend the record
+  first and re-propagate. Use when asked to change, extend, or redesign a
+  system "via Contour" / "record-first", or to propagate a Contour record
+  change into code.
 ---
 
 # Contour Workshop
@@ -87,8 +82,24 @@ is ahead of the code; **implemented** = they agree again. The tools:
 | 3 | `stage_change(changeSetId, targetKind, operation, id?, payload, expectedVersion, changeNote)` | Change Set Not Open, Outside Change Set System, Version Conflict |
 | 3–4 | `diff_change_set(id)` / `preview_change_set(id)` | Not Found |
 | 5 | `commit_change_set(id)` | Baseline Moved, Rejected, Not A Draft |
-| 8 | `mark_change_set_implemented(id, revision)` | Not Committed |
+| 3 | `link_change_set_branch(changeSetId, repository, branch, componentId?, baseSha?, prUrl?)` — one per Component repository, once the work is on a real branch | Change Set Not Open, Outside Change Set System |
+| 8 | `report_branch_merged(repository, branch, mergeSha)` — normally sent by the git webhook; call it yourself only when told a branch merged | Not Found, Commit Failed |
+| 8 | `mark_change_set_implemented(id, revision)` — for a Change Set with no branch, or `force` for a merge the engine was never told about | Not Committed, Unmerged Branches |
+| 0, 8 | `list_component_baselines(systemId)` / `set_component_baseline(componentId, repository, revision)` | — |
 | any | `abandon_change_set(id)` — only your own draft | Not A Draft |
+
+**Change Sets are branches; the baseline is main.** Each Component's baseline is
+the main-branch revision its record is anchored to (`list_component_baselines`);
+a Change Set's git branches are registered with `link_change_set_branch` (one per
+repository, so one Change Set may have several). Once any branch is registered,
+the Change Set is implemented only when **every** branch has merged into main:
+the merge — reported by the git webhook, or `report_branch_merged` — moves each
+Component's baseline, commits the Change Set if it is still a draft, and marks it
+implemented at the merge SHA. A top-down design may start with no branch (an
+ephemeral Change Set); `commit_change_set` then warns that nothing ties it to code.
+Register branches as soon as the work moves to real repositories, and from then on
+the same rule applies. Never mark a branch-linked Change Set implemented by hand
+unless the user says it merged and the webhook did not arrive (`force`).
 
 A change spanning Systems is **one Change Set per System**, linked by the same
 `ticket` and committed in dependency order (the System whose Interface or Event
@@ -117,7 +128,8 @@ Then establish two preconditions. Both are about not building on sand:
    to proceed with them explicitly out of scope. Existing gaps are fine; list
    them so new gaps from this change can be told apart later.
 2. **The record describes the code as it is, in the area being changed.** Compare
-   the Component's `x-notes.revision` with the code's current revision. If they
+   the Component's baseline revision (`list_component_baselines`; on a local YAML
+   or an engine without one, `x-notes.revision`) with the main branch's current revision. If they
    differ, or there is no revision, run a **scoped** `contour-verify` over the
    elements the change will touch (step 2 tells you which) before workshopping.
    Drift found there is resolved first — via `contour-reverse` for the affected
@@ -466,7 +478,10 @@ On pass, refresh `x-notes` on touched elements — `sources`,
 `cyclomaticComplexity`, `tests`, the Component's `revision` (once the code
 change has a revision) — merging, never replacing keys you did not write.
 
-- **contour-engine**: put those note refreshes in a **new** Change Set (same
+- **contour-engine, branch-linked Change Set**: do not mark it implemented. Open the
+  pull request from the branch registered in step 3 and stop; the merge into main
+  finishes the Change Set. Report the open PR and the Change Sets still waiting on it.
+- **contour-engine** (no branch registered): put those note refreshes in a **new** Change Set (same
   ticket, title "… implemented"), preview and commit it, then
   `mark_change_set_implemented(id, revision)` on the **delta's** Change Set with
   the code revision. That status change — committed → implemented — is what says
