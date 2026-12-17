@@ -34,6 +34,7 @@ from both directions.
 contour.md                  the framework paper (current version noted inside)
 contour.schema.json         JSON Schema for the structured-record style
 contour-v0.5-notes.md       working notes and decisions behind v0.5
+contour-v0.7-notes.md       working notes and decisions behind v0.7 (Bundles, homes, inheritance)
 engine/                     the contour-engine model and its implementations (see engine/README.md)
 example/                    worked examples and their companion walkthrough
 experiments/                evidence log, roadmap and experiment notes
@@ -53,6 +54,9 @@ skills/                     the checker and agent skills that apply Contour
 - [`contour-v0.5-notes.md`](contour-v0.5-notes.md) — the working notes
   that led to v0.5: the decisions taken, the rules for completing a
   model in each direction, and the open questions.
+- [`contour-v0.7-notes.md`](contour-v0.7-notes.md) — the working notes
+  behind v0.7: Bundles, where definitions live, how Requirements and
+  Guardrails apply, and the ideas considered and dropped.
 
 ### Models
 
