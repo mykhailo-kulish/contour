@@ -468,14 +468,13 @@ Guardrails also carry the rules about *how* a Function's endings are reached, wh
 Guardrail: All Or Nothing
   category: Consistency
   description: >
-    A change is persisted and announced only after every check has
-    passed. An alternative ending leaves no change and produces no Event,
-    unless it lists effects of its own.
+    Nothing is persisted or announced until every check has passed:
+    an implementation never writes first and undoes it later.
 ```
 
-With it, `Below Minimum` needs no position in `Place Order`'s steps: it needs the total, so it is decided after `Calculate Total`, and it must leave nothing behind, so it is decided before `modifies: Order`.
+With it, `Below Minimum` needs no position in `Place Order`'s steps: it needs the total, so it is decided after `Calculate Total`; it is an alternative, so it changes nothing (Section 3.3); and nothing may be persisted before every check has passed, so it is decided before `modifies: Order`.
 
-Neither field replaces `behavior`: that says what the Function does, a Requirement what must be true of it, a Guardrail what it must not become.
+Neither field replaces the record, and neither restates it. What a Function does and how it can end is functional, and lives in its `steps`, outcomes and `behavior`; a Requirement says what must be true of it, and a Guardrail draws a boundary — logical, business or structural — on how it may be built. A Guardrail that repeats what the steps or outcomes already say adds a second place for the same fact to drift.
 
 #### Bundles
 
@@ -534,8 +533,8 @@ Component: order-service
 Function: Place Order
   requirements: [Minimum Order Value]
 
-Interface: Customer API
-  bundles: [Customer Channel]
+Actor: Customer
+  bundles: [Customer Channel]             # binds Customer API, which serves Customer
 
 DataObject: Order
   bundles: [GDPR]                         # global, on one element
@@ -546,10 +545,11 @@ DataObject: Order
 A Requirement and a Guardrail are referenced the same way but apply differently, and the difference follows from what each one is.
 
 - **A Requirement binds the element it is referenced from, and only that element.** It is an obligation on that element as a whole: `Checkout Responds Within 2 Seconds` on a System says the System must deliver it, not that every Function must answer in two seconds. Satisfying it may depend on what the element contains, but the obligation is not copied onto the contents. This is the same reasoning that puts `Minimum Order Value` on `Place Order` rather than `Calculate Total`: an obligation belongs to the element that owns the decision, and letting it flow downward would blur exactly that placement. To bind a contained element, reference the Requirement there.
-- **A Guardrail binds the element it is referenced from and everything that element contains.** It is a boundary, and a boundary that the contents of an element could cross would bound nothing. A Guardrail on a System binds every Component, Function, Data Object, Event and Interface of that System; on a Component, every Function it `performs`, every Data Object it `owns`, every Event it `produces`, and every Interface that sits on it. Containment is the only path: `calls`, `uses`, `exposes` and `consumes` reach other elements without containing them, and Actors and `Neighbour` blocks are outside the boundary altogether. A contained element cannot opt out; when a Guardrail should bind only part of a Component, it is referenced on that part instead.
-- **A Bundle expands where it is referenced**, and each of its members then applies by its own kind: its Requirements bind that element, its Guardrails bind that element and its contents.
+- **A Guardrail binds the element it is referenced from and everything that element contains.** It is a boundary, and a boundary that the contents of an element could cross would bound nothing. A Guardrail on a System binds every Component, Function, Data Object, Event and Interface of that System; on a Component, every Function it `performs`, every Data Object it `owns`, every Event it `produces`, and every Interface that sits on it. Containment is the only path down: `calls`, `uses`, `exposes` and `consumes` reach other elements without containing them, and a `Neighbour` block is outside the boundary altogether. A contained element cannot opt out; when a Guardrail should bind only part of a Component, it is referenced on that part instead.
+- **A Requirement or Guardrail on an Actor binds every Interface that serves that Actor.** An Actor is outside the System and contains nothing, but what the System owes it — a channel it can use, a limit on what it may see — is delivered through the Interfaces that serve it, so that is where its rules bind. They go no further: an Interface reaches the Functions it exposes without containing them, so the Actor's rules do not bind those Functions. The Actor's channel Requirement (*Web And Mobile*) and its access Guardrail (*Own Orders Only*) therefore land on its Interface, which is where top-down design chooses the binding (Section 3.7).
+- **A Bundle expands where it is referenced**, and each of its members then applies by its own kind: its Requirements bind that element, its Guardrails bind that element and its contents — or, on an Actor, the Interfaces that serve it.
 
-What binds an element is therefore its **effective set**: the Requirements it references directly or through its Bundles, and the Guardrails it references directly, through its Bundles, or inherits from what contains it. A reader, a checker and an agent all work from the effective set, and each entry keeps its provenance — *direct*, *via Customer Channel*, *inherited from order-service* — so the reason a rule binds an element is never lost:
+What binds an element is therefore its **effective set**: the Requirements it references directly or through its Bundles, the Guardrails it references directly, through its Bundles, or inherits from what contains it, and — for an Interface — the Requirements and Guardrails of the Actor it serves. A reader, a checker and an agent all work from the effective set, and each entry keeps its provenance — *direct*, *via Customer Channel*, *inherited from order-service*, *from Actor Customer* — so the reason a rule binds an element is never lost:
 
 ```
 Place Order (Function, performed by order-service)
@@ -560,11 +560,11 @@ Place Order (Function, performed by order-service)
     All Or Nothing                              inherited from Order Management
     Service Baseline › No New Message Brokers   inherited from Order Management
 
-Customer API (Interface, sits on order-service)
+Customer API (Interface, sits on order-service, serves Customer)
   Requirements
-    Web And Mobile                              via Customer Channel
+    Web And Mobile                              from Actor Customer, via Customer Channel
   Guardrails
-    Own Orders Only                             via Customer Channel
+    Own Orders Only                             from Actor Customer, via Customer Channel
     Payment Logic Stays in Billing              inherited from order-service
     All Or Nothing                              inherited from Order Management
     Service Baseline › No New Message Brokers   inherited from Order Management
@@ -611,7 +611,7 @@ This is what lets `Validate Order`'s `uses: Inventory gRPC / Check Stock` resolv
 
 **Completing a model, from either side.** Top-down, from needs to structure: one Interface per Actor and channel, the binding chosen by the Actor's channel Requirement, exposing exactly what the Actor uses; Components derived from Requirements and Guardrails (what must change, scale or be released apart is split; what a Guardrail and principle 4 keep together stays together); everything allocated exactly once; and where allocation splits a `calls` edge across Components, a redesign — expose the callee on an Interface serving `System` and rewrite the step as `uses`, deciding what `Unreachable` becomes, or put both Functions in one Component. The redesign is a decision, not a mechanical rewrite, because the caller gains a failure it didn't have. Bottom-up, from code to needs: deployables become Components, entry points Interfaces, handlers Functions, stores Data Objects; an Interface's caller becomes an Actor unless it is a Component of this System; an Actor's `uses` is read off what the Interfaces serving it expose, reviewed for anything exposed by accident; and rationale is recovered, never invented.
 
-**Contradictions and gaps.** A checker reads one model and reports two kinds of finding, and the distinction is what makes one model serve both directions. A **contradiction** is wrong however the model was started — an unresolved reference, a Data Object with two owners, a response map missing an outcome, an Interface spanning two Components (Section 3.3's list). A **gap** is not filled in yet, and each gap names the next step from each direction: no Components at all; a Function, Data Object or Event not yet allocated; an Interface none of whose Functions is performed yet; an Actor with Interfaces but no `uses`, or `uses` but no Interface; a Function an Actor uses that nothing serving it exposes, or the reverse; a Function exposed to `System` that no step uses; a Component or Interface without rationale; a deprecated Requirement or Guardrail still in some element's effective set; a reference that the effective set already holds — a Guardrail listed on an element that also inherits it, or a definition listed both directly and through a Bundle. A gap prints like this:
+**Contradictions and gaps.** A checker reads one model and reports two kinds of finding, and the distinction is what makes one model serve both directions. A **contradiction** is wrong however the model was started — an unresolved reference, a Data Object with two owners, a response map missing an outcome, an Interface spanning two Components (Section 3.3's list). A **gap** is not filled in yet, and each gap names the next step from each direction: no Components at all; a Function, Data Object or Event not yet allocated; an Interface none of whose Functions is performed yet; an Actor with Interfaces but no `uses`, or `uses` but no Interface; a Function an Actor uses that nothing serving it exposes, or the reverse; a Function exposed to `System` that no step uses; a Component or Interface without rationale; a deprecated Requirement or Guardrail still in some element's effective set; a reference that the effective set already holds — a Guardrail listed on an element that also inherits it, a rule listed on an Interface that it already gets from the Actor it serves, or a definition listed both directly and through a Bundle. A gap prints like this:
 
 ```
 GAP [N3] Actor Billing uses Fetch Order, but no Interface serving it exposes it

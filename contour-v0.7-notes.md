@@ -33,6 +33,9 @@ referenced by name from each element. With many Systems that breaks down:
   - A Guardrail binds that element and everything it contains: System → its
     elements; Component → what it performs, owns, produces, and the Interfaces
     on it. `calls`, `uses`, `exposes`, `consumes` are not containment.
+  - A Requirement or Guardrail on an Actor binds every Interface that serves
+    that Actor, and goes no further (an Interface does not contain the
+    Functions it exposes).
   - A Bundle expands where referenced; each member then applies by its kind.
   - What binds an element is its **effective set**, each entry with provenance
     (direct, via a Bundle, inherited from a container).
@@ -43,6 +46,12 @@ referenced by name from each element. With many Systems that breaks down:
   Operability, Compliance. Not checked.
 - **`status: deprecated`.** Still applies; reported as a gap wherever it is in
   an effective set.
+- **Records and Guardrails don't overlap.** What a Function does and how it
+  ends is functional and lives in its steps and outcomes; a Guardrail is a
+  boundary on how it may be built. `All Or Nothing` is trimmed to its
+  boundary ("nothing is persisted or announced until every check has
+  passed"); that an alternative changes nothing is the record's own rule
+  (Section 3.3).
 - **Checker.** New contradiction (consistency check 11: references resolve
   within reach). New gaps: deprecated definition in effect; redundant reference
   (already inherited or already via a Bundle).
