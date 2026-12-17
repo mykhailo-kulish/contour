@@ -249,7 +249,7 @@ A Function's **outcomes** are every distinguishable way it can end, named in bus
 
 An alternative is reached either by its own condition, or by a `becomes` mapping from a called Function — in which case its sentence restates, in the caller's terms, what the callee reported. An alternative is not necessarily a failure: `Check Stock` ending *Short* is a successful answer to "is it in stock?". But it is always a *business* ending: malformed requests and failed authentication are the binding's concern and never appear as alternatives.
 
-The record says *that* each alternative can happen, not *where* in the steps its condition is decided. Where that matters, a Guardrail says so once for every Function it applies to — for example, that nothing is persisted or announced unless every check has passed (Section 3.6, and the `All Or Nothing` guardrail in Section 5). The position of each check then follows from what the condition needs and what the guardrail forbids.
+The record says *that* each alternative can happen, not *where* in the steps its condition is decided. Where that matters, a Guardrail says so once for every Function it applies to — for example, that nothing is persisted or announced unless every check has passed (the `All Or Nothing` guardrail, Section 3.6). The position of each check then follows from what the condition needs and what the guardrail forbids.
 
 #### Core type notation
 
@@ -281,7 +281,7 @@ An **Interface** is a channel through which one caller reaches Functions the Sys
 
   When a binding's own conventions say how Functions are reached and their outcomes presented — a Web UI, say, where each Function is a screen or action and each alternative is shown to the person in its own words — `exposes` may simply list the Function names.
 
-An Interface may also carry `requirements` and `guardrails`, as any element can; they apply to every Function reached through it.
+An Interface may also carry `requirements` and `guardrails`, as any element can. They bind the channel itself — what it accepts, what it returns, and how — not the Functions it exposes: an Interface reaches those Functions but does not contain them (Section 3.6).
 
 ```yaml
 Interface: Customer API
@@ -359,7 +359,7 @@ Because Interfaces, steps and outcomes are structured, their consistency is mech
 6. `becomes` keys are outcomes of the callee, or `Unreachable` on a `uses`; `becomes` values are alternatives of the calling Function.
 7. Every `uses` step maps `Unreachable`.
 8. `consumes` appears only as the first step, at most once, on an Event another Component produces; a Function that has it is exposed by no Interface and used by no Actor — it is started by an Event, not by a caller.
-9. A `calls` step stays within one Component; allocation never splits it (principle 9 — the redesign rule, Section 3.7).
+9. A `calls` step stays within one Component; allocation never splits it (the `calls` relation, Section 3; the redesign rule, Section 3.7).
 10. Allocation is single: one performer per Function, one owner per Data Object, one producing Component per Event; `reads`/`modifies` stay with the owner, and an Event is produced where its Function runs.
 11. Every name in `requirements`, `guardrails` and `bundles` resolves within the element's reach: a definition or Bundle of its own System, or a global Bundle. A member of a global Bundle is reached only through its Bundle, never by its own name, and another System's definitions are never reached; a System Bundle holds only its own System's definitions, and no Bundle holds another.
 
@@ -421,7 +421,7 @@ Two kinds of statement don't belong inside any single element's `description` or
 
 The distinction is worth holding onto, because the two fail differently. A missed Requirement means the element doesn't do its job. A crossed Guardrail means the element does its job the wrong way — often by absorbing responsibility that belongs somewhere else, which is exactly the drift a model is supposed to prevent.
 
-Both are named, defined once, and *referenced* by the elements they apply to — the same way a `schema` field can point at an external spec instead of restating it inline. Neither is an element, so principle 2's count of seven elements and nine relations is untouched. Either may be referenced from **any** element: an Interface can carry a boundary about what must never be returned through it, a Data Object one about where it may be copied to, just as readily as a Function can carry one about responsibility it must not absorb.
+Both are named, defined once, and *referenced* from the elements they are attached to — the same way a `schema` field can point at an external spec instead of restating it inline. Neither is an element, so principle 2's count of seven elements and nine relations is untouched. Either may be referenced from **any** element: an Interface can carry a boundary about what must never be returned through it, a Data Object one about where it may be copied to, just as readily as a Function can carry one about responsibility it must not absorb.
 
 Each definition may also name a **`category`** — the area of the System it is about — so that definitions can be found and read together. A Requirement and a Guardrail share the same categories, because a category names a topic and the kind already says which side of it the definition is on:
 
@@ -438,7 +438,7 @@ Each definition may also name a **`category`** — the area of the System it is 
 
 The list is a recommended vocabulary, not a check: a definition with no category, or one outside the list, is still valid.
 
-A definition may be marked **`status: deprecated`** when it is being retired. It still applies wherever it is referenced — deprecation is a request to stop using it, not a removal — and the checker reports every element it still applies to (Section 3.7).
+A definition may be marked **`status: deprecated`** when it is being retired. It still applies wherever it is in effect — deprecation is a request to stop using it, not a removal — and the checker reports every element it still binds (Section 3.7).
 
 ```yaml
 Requirement: Minimum Order Value
@@ -457,12 +457,12 @@ Guardrail: Payment Logic Stays in Billing
 Function: Place Order
   description: Accepts a new order, checks it, and creates it.
   requirements: [Minimum Order Value]
-  guardrails: [Payment Logic Stays in Billing]   # illustration; not in example/order-management.yaml
+  guardrails: [Payment Logic Stays in Billing]   # illustration; below, it is attached to order-service instead
 ```
 
 `Place Order`, not `Calculate Total`, is where the Minimum Order Value requirement belongs: `Calculate Total` should only produce a fact — the order's total — not decide anything about it. Rejecting an order because that fact falls below a threshold is a business decision, and that decision belongs to whichever Function owns it. `Place Order` calls `Calculate Total` (per its `steps` list in Section 3.3) to get the total, then is the one responsible for satisfying the Requirement against it — which is why its record has an alternative, `Below Minimum`, that the Requirement's test drives it into.
 
-Guardrails also carry the rules about *how* a Function's endings are reached, which keeps the Function itself a simple path. One guardrail on a Component can say what every one of its Functions must respect (see *How they apply*, below):
+Guardrails also carry the rules about *how* a Function's endings are reached, which keeps the Function itself a simple path. One guardrail on a System or Component can say what every Function in it must respect (see *How they apply*, below):
 
 ```yaml
 Guardrail: All Or Nothing
@@ -519,21 +519,25 @@ Bundle: GDPR
       description: Personal data the element keeps is erasable on a verified request.
 
 # In Order Management's model
-Bundle: Order Placement Rules             # a System Bundle: this System's own definitions
-  category: Business
-  requirements: [Minimum Order Value]
-  guardrails: [All Or Nothing]
+Bundle: Customer Channel                  # a System Bundle: this System's own definitions
+  category: Data
+  requirements: [Web And Mobile]
+  guardrails: [Own Orders Only]
 
 System: Order Management
+  guardrails: [All Or Nothing]
   bundles: [Service Baseline]             # global
 
 Component: order-service
   guardrails: [Payment Logic Stays in Billing]
 
 Function: Place Order
-  bundles: [Order Placement Rules]
+  requirements: [Minimum Order Value]
 
-Data Object: Order
+Interface: Customer API
+  bundles: [Customer Channel]
+
+DataObject: Order
   bundles: [GDPR]                         # global, on one element
 ```
 
@@ -545,17 +549,28 @@ A Requirement and a Guardrail are referenced the same way but apply differently,
 - **A Guardrail binds the element it is referenced from and everything that element contains.** It is a boundary, and a boundary that the contents of an element could cross would bound nothing. A Guardrail on a System binds every Component, Function, Data Object, Event and Interface of that System; on a Component, every Function it `performs`, every Data Object it `owns`, every Event it `produces`, and every Interface that sits on it. Containment is the only path: `calls`, `uses`, `exposes` and `consumes` reach other elements without containing them, and Actors and `Neighbour` blocks are outside the boundary altogether. A contained element cannot opt out; when a Guardrail should bind only part of a Component, it is referenced on that part instead.
 - **A Bundle expands where it is referenced**, and each of its members then applies by its own kind: its Requirements bind that element, its Guardrails bind that element and its contents.
 
-What binds an element is therefore its **effective set**: the Requirements it references directly or through its Bundles, and the Guardrails it references directly, through its Bundles, or inherits from what contains it. A reader, a checker and an agent all work from the effective set, and each entry keeps its provenance — *direct*, *via Order Placement Rules*, *inherited from order-service* — so the reason a rule binds an element is never lost:
+What binds an element is therefore its **effective set**: the Requirements it references directly or through its Bundles, and the Guardrails it references directly, through its Bundles, or inherits from what contains it. A reader, a checker and an agent all work from the effective set, and each entry keeps its provenance — *direct*, *via Customer Channel*, *inherited from order-service* — so the reason a rule binds an element is never lost:
 
 ```
 Place Order (Function, performed by order-service)
   Requirements
-    Minimum Order Value                         via Order Placement Rules
+    Minimum Order Value                         direct
   Guardrails
-    All Or Nothing                              via Order Placement Rules
     Payment Logic Stays in Billing              inherited from order-service
+    All Or Nothing                              inherited from Order Management
+    Service Baseline › No New Message Brokers   inherited from Order Management
+
+Customer API (Interface, sits on order-service)
+  Requirements
+    Web And Mobile                              via Customer Channel
+  Guardrails
+    Own Orders Only                             via Customer Channel
+    Payment Logic Stays in Billing              inherited from order-service
+    All Or Nothing                              inherited from Order Management
     Service Baseline › No New Message Brokers   inherited from Order Management
 ```
+
+`Service Baseline`'s Requirement, `Every Failure Is Traceable`, appears in neither: it binds the System it is attached to, not the elements inside it.
 
 Because Guardrails follow containment, **allocation is a boundary decision**. Moving a Function to another Component leaves its record unchanged (Section 3), but changes the Guardrails it inherits; a change that re-allocates must report what the moved element gains and loses, the same as one that adds a reference.
 
@@ -638,7 +653,7 @@ The mapping below is a **proposal**, to be checked against the target's own rule
 
 LikeC4 is the recommended first target. Its text-based model, custom element and relationship kinds, and generated views let the Context view be exported as a default view per System, with Functionality-level detail on request. ArchiMate is the target for readers already working in it, through its exchange format.
 
-**What an export loses.** Whatever the target has no place for: an Interface serving exactly one caller, Functions that are business-only, `steps`, results and alternatives, Requirements and Guardrails, the distinction between a contradiction and a gap, and the half-open neighbour. An export is a picture of the structure, not a substitute for the record.
+**What an export loses.** Whatever the target has no place for: an Interface serving exactly one caller, Functions that are business-only, `steps`, results and alternatives, Requirements, Guardrails and Bundles, the distinction between a contradiction and a gap, and the half-open neighbour. An export is a picture of the structure, not a substitute for the record.
 
 ---
 
@@ -672,7 +687,7 @@ Place Order (via Customer API)
   produces Order Placed
   ends "Placed" · 201
 Exit from Place Order as a whole:
-  total under $1.00 (guardrail All Or Nothing) -> "Below Minimum" · 422
+  total under $1.00 (Minimum Order Value; placed by All Or Nothing) -> "Below Minimum" · 422
 ```
 
 Endings reached through `becomes` sit at a fixed point on the path — a shortage reported by `Check Stock` becomes `Validate Order`'s *Short*, which becomes `Place Order`'s *Out Of Stock* and a 409. `Place Order`'s own alternative, `Below Minimum`, is an exit from the Function as a whole, its position governed by the guardrail.
@@ -714,7 +729,7 @@ Where a limitation has been observed in practice, the bullet points to the evide
 - **Categories are a convention.** The recommended categories (Section 3.6) sort definitions for readers and tools; nothing checks that a definition is filed under the right one, or that a category's Requirements and Guardrails agree with each other.
 - **Full reconstruction of an existing system is optional, and unproven.** Taking a system that already exists and regenerating code that matches its real prior behavior, using the record alone with no reference to the original source, is a further possibility the model happens to support, not something this paper claims works: no such round-trip has been attempted. Until it is, "enough detail to match prior behavior" is a guess: a Function's `behavior` field, in particular, could easily be under-specified for anything beyond toy-sized logic, or could balloon into effectively re-writing the source in prose. Experiment 3 gives the first real data points, and they point toward under-specification: on that evidence, a record-only rebuild of that subsystem would have shipped several real defects (Experiments §3, §4). Answering that isn't a precondition for the change-propagation or build-from-spec claims the rest of the paper depends on.
 - **No distinction between a current and a target record.** A record can describe a Component as it is or as it is meant to become, and legacy extraction needs both. Treating Components as an allocation of the System's Functions (Section 3) narrows the gap — a Function's record is the same before and after it moves, and only `performs` changes — but the model still has no way to hold both allocations at once. Experiment 3's record described a target Component that did not yet exist as its own lifecycle, and the decomposition status of its dependencies had to be carried outside the metamodel (Experiments §3).
-- **Existing consumers aren't a first-class constraint.** An Event schema or an Interface's requests and responses already bound to live consumers constrain the Component's own choices, such as identifier type. Nothing in the record marks that constraint, so in Experiment 3 it surfaced only when a real consumer schema was checked (Experiments §3).
+- **Existing consumers aren't a first-class constraint.** An Event schema or an Interface's requests and responses already bound to live consumers constrain the Component's own choices, such as identifier type. Nothing structural marks that constraint, so in Experiment 3 it surfaced only when a real consumer schema was checked (Experiments §3). A Compatibility Requirement or Guardrail (Section 3.6) can now state it in words, but nothing ties it to the consumers it protects or checks a schema change against them.
 - **The two primary claims rest on three preliminary experiments, each a single run.** Two propagated changes and two independent builds on one small codebase, plus one build from a record of a real legacy subsystem — the latter checked against the record and, statically, against the legacy source, but never run against the legacy system's behavior. On the small codebase, what this leaves open is precision. On the legacy subsystem, it also leaves open whether a record can carry detailed behavior at all (Experiments §4).
 
 ---
