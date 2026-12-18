@@ -18,12 +18,21 @@ referenced by name from each element. With many Systems that breaks down:
 
 - **Bundles.** A named set of Requirements and Guardrails, referenced as one
   through a `bundles` list on any element. Record-tier, like its members: no
-  new element, no new relation. Applied whole; no nesting.
+  new element, no new relation. Applied whole, together with any Bundles it
+  includes.
+- **Bundles include Bundles.** A Bundle may list other Bundles in its own
+  `bundles`. Rules shared by related Bundles live once, in a small Bundle they
+  include (`Clean Core` in both Domain-Driven Design and Hexagonal
+  Architecture). No cycles. A rule reached by several paths is one entry in the
+  effective set, with every path as provenance, and is always named by the
+  Bundle it lives in.
 - **One home per definition.**
   - Requirements and Guardrails live in a **System**. A **System Bundle** groups
-    that System's own definitions.
+    that System's own definitions and may include its other Bundles and any
+    global Bundle.
   - Shared rules live only as members of a **global Bundle**, reached only
-    through that Bundle. A single shared rule is a Bundle of one.
+    through that Bundle or one that includes it. A single shared rule is a
+    Bundle of one. A global Bundle includes only global Bundles.
   - A global Bundle applies only where an element references it; publishing it
     applies it nowhere.
   - Global members are reported as `Bundle › Name`, so a System's own
@@ -36,7 +45,8 @@ referenced by name from each element. With many Systems that breaks down:
   - A Requirement or Guardrail on an Actor binds every Interface that serves
     that Actor, and goes no further (an Interface does not contain the
     Functions it exposes).
-  - A Bundle expands where referenced; each member then applies by its kind.
+  - A Bundle expands where referenced, with every Bundle it includes; each
+    member then applies by its kind.
   - What binds an element is its **effective set**, each entry with provenance
     (direct, via a Bundle, inherited from a container).
   - Moving a Function between Components changes its inherited Guardrails:
@@ -55,6 +65,24 @@ referenced by name from each element. With many Systems that breaks down:
 - **Checker.** New contradiction (consistency check 11: references resolve
   within reach). New gaps: deprecated definition in effect; redundant reference
   (already inherited or already via a Bundle).
+
+## Why Bundles nest
+
+Writing sample Bundles for DDD and Hexagonal Architecture put the same two
+rules into both (core has no infrastructure; adapters make no business
+decisions). With one home per rule and no nesting, the only choices were to
+write each rule twice and let the texts drift, or to factor them into a third
+Bundle that every System has to remember to attach next to either style.
+
+Two fixes were weighed:
+
+- **A global library of rules that Bundles reference.** Removes duplicates, but
+  gives shared rules a second kind of home, and v0.7 had dropped it for that.
+- **Bundles including Bundles** (adopted). Every rule keeps one home; shared
+  rules are factored into a small Bundle that each style includes, so each
+  style stays complete on its own. It also gives composition — a company
+  baseline as one Bundle of Bundles. The cost is cycles to forbid and paths to
+  show in provenance.
 
 ## Why Requirements don't flow down and Guardrails do
 
@@ -77,13 +105,15 @@ would blur that placement.
 | `check` (structural / asserted / graded) | Deferred: needs a predicate vocabulary of its own |
 | `required` Bundles with exemptions | Left open (Section 6) |
 | Removing part of a Bundle on one element | Makes Bundles dishonest; split the Bundle instead |
+| Global rules in a library, referenced by Bundles | A second kind of home for shared rules; nested Bundles remove duplicates while keeping one home |
 | `tags`, search, storage, picker | Engine concerns, not the model's meaning |
 
 ## Still to do
 
-1. `contour.schema.json`: `Bundle` (global and System), `bundles` on elements,
+1. `contour.schema.json`: `Bundle` (global and System), `bundles` on elements and Bundles,
    `category`, `status`; how a System's model refers to the global library.
-2. `skills/contour-check.py`: resolve Bundles, compute effective sets with
+2. `skills/contour-check.py`: resolve Bundles and the Bundles they include
+   (rejecting cycles), compute effective sets with
    inheritance, check 11, the new gaps.
 3. `skills/*/contour-reverse`, `contour-verify`: know Bundles and inheritance
    when recovering and verifying.
