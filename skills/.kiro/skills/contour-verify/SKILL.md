@@ -89,7 +89,13 @@ Build an in-memory map of:
   this System as its Actor. A cross-System `uses` step resolves against this
   block, not against a Component of the model under check;
 - each Requirement/Guardrail **definition text** keyed by name, plus the list of
-  elements that reference it.
+  elements that reference it;
+- each element's optional **`x-notes`** sub-object (repository, revision,
+  `sources`, `cyclomaticComplexity`, `schemaRegistry`, `findings`, …). It is a
+  developer/LLM notebook, **non-normative**: use it only as *hints* to locate
+  code and as the previous measurements to re-check (§1, §4.1) — it is never part
+  of the specification being graded, creates no edge, and is ignored by
+  `contour-check.py`.
 
 If the record references a definition that isn't defined, or a `uses` step names
 an Interface/Function that doesn't exist, that is itself a finding (dangling
@@ -106,6 +112,14 @@ services for Functions, entities/tables for Data Objects, publishers/consumers
 for Events, outbound clients for `uses`/`depends-on`). Treat its output as your
 reads, then read the business-logic files yourself — the outcome and
 Requirement/Guardrail checks depend on reading the actual branching code.
+
+Start from each element's `x-notes` where present: `repository`/`revision` say
+which codebase and commit the record was derived from, and `sources` names the
+file · symbol · lines to look at first. Treat them as hints, not evidence — open
+the code and confirm. A hint that no longer resolves (file moved, symbol gone,
+repository differs) is not a failure by itself; search for the element normally
+and report the stale note as a gap to refresh. If `revision` differs from the
+code you are checking, say so — it frames how much drift to expect.
 
 Map each record element to its code location (or to **"not found"** — a
 first-class result). Keep the mapping; the report references it.
@@ -220,7 +234,10 @@ business decision points in the code — `if` / `else if` / `switch`-`case` /
 guard clause / early return / ternary / `&&`/`||` short-circuit / loop condition
 / exception path. Measuring cyclomatic complexity (a tool such as `radon`,
 `gocyclo`, ESLint `complexity`, `lizard`, PMD if available and read-only, else a
-hand count) gives you the branch budget: **CC tells you how many branches must be
+hand count) gives you the branch budget (re-measure — a value in the Function's
+`x-notes.cyclomaticComplexity` is the earlier claim, not evidence; a materially
+different number now is a gap to report, and a rise usually means new branches the
+record doesn't yet describe): **CC tells you how many branches must be
 accounted for.** Tie each business branch to the **outcome** it produces
 (`result`, an `alternative`, or a `becomes` mapping) and the obligation that
 governs it. If the code has more business branches than the record's
@@ -336,13 +353,23 @@ a hard failure, unless it hides a contradiction.
    obligation text, code not found, complexity unmeasured, a caller you couldn't
    classify as Actor vs `System`). State plainly; never convert an unchecked
    item into a pass.
-8. Where the record came from (file path, or engine + element/definition names)
+8. **`x-notes` observations** — stale or wrong `repository`/`revision`/`sources`
+   hints, complexity values that no longer match, and any element `findings`
+   still open in the notes. These are gaps to refresh, never contradictions, and
+   never change the verdict. Propose the corrected values; Verify does not write
+   them.
+9. Where the record came from (file path, or engine + element/definition names)
    and the code boundary checked.
 
 ---
 
 ## Guardrails for this skill
 
+- **`x-notes` is a hint, never evidence or specification.** Use it to find code
+  faster; never grade a Requirement/Guardrail from a note (e.g. a listed test or
+  an old complexity value proves nothing until you check it), never fail the
+  verdict over a stale note, and never treat a note as a rule the code must obey.
+  Verify does not edit `x-notes` — it reports corrections.
 - **Verify is read-only.** Do not modify code or the record. Fixing drift is a
   separate, explicitly-requested step. (`contour-check.py` is read-only too — it
   reads the record file and reports; it never edits.)

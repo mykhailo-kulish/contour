@@ -1,6 +1,7 @@
 // Check Model — checks one stored System (everything scoped to it) and reports contradictions
 // (wrong however the model was started) separately from gaps (not filled in
 // yet), each gap carrying its next step from each direction (contour.md 3.7).
+import type { PoolClient, QueryResultRow } from "pg";
 import { query } from "./db.js";
 import { ElementType, SYSTEM_CALLER, Verb } from "./contour.js";
 import { isPastTense } from "./validation.js";
@@ -41,26 +42,30 @@ class Model {
 // Everything one System holds — the System and every element whose systemId is it — plus the edges
 // touching them. An edge's endpoint in another System (a neighbour reached by uses or consumes) is
 // resolvable through byId but is not one of this System's elements, so it is never itself checked.
-async function load(systemId: string): Promise<Model> {
+// `client` reads inside an open transaction (Commit Change Set checks the merged state it is about
+// to commit); without one, the committed state is read.
+async function load(systemId: string, client?: PoolClient): Promise<Model> {
+  const q = <T extends QueryResultRow>(text: string, params: unknown[] = []) =>
+    client ? client.query<T>(text, params) : query<T>(text, params);
   const m = new Model();
-  m.elements = (await query<El>(
+  m.elements = (await q<El>(
     "SELECT id, name, element_type FROM contour_element WHERE COALESCE(system_id, id) = $1", [systemId])).rows;
   const ids = m.elements.map((e) => e.id);
-  m.rels = (await query<Rel>(
+  m.rels = (await q<Rel>(
     `SELECT from_element_id, to_element_id, verb FROM contour_relationship
      WHERE from_element_id = ANY($1::uuid[]) OR to_element_id = ANY($1::uuid[])`, [ids])).rows;
-  const recs = (await query<{ element_id: string; body: Record<string, unknown> }>(
+  const recs = (await q<{ element_id: string; body: Record<string, unknown> }>(
     "SELECT element_id, body FROM contour_record WHERE element_id = ANY($1::uuid[])", [ids])).rows;
   for (const r of recs) m.records.set(r.element_id, r.body ?? {});
   for (const e of m.elements) m.byId.set(e.id, e);
   const outside = [...new Set(m.rels.flatMap((r) => [r.from_element_id, r.to_element_id]))].filter((id) => !m.byId.has(id));
   if (outside.length) {
-    for (const e of (await query<El>("SELECT id, name, element_type FROM contour_element WHERE id = ANY($1::uuid[])", [outside])).rows) {
+    for (const e of (await q<El>("SELECT id, name, element_type FROM contour_element WHERE id = ANY($1::uuid[])", [outside])).rows) {
       m.byId.set(e.id, e);
     }
   }
-  for (const r of (await query<{ name: string }>("SELECT name FROM contour_requirement")).rows) m.reqNames.add(r.name);
-  for (const g of (await query<{ name: string }>("SELECT name FROM contour_guardrail")).rows) m.guardNames.add(g.name);
+  for (const r of (await q<{ name: string }>("SELECT name FROM contour_requirement")).rows) m.reqNames.add(r.name);
+  for (const g of (await q<{ name: string }>("SELECT name FROM contour_guardrail")).rows) m.guardNames.add(g.name);
   return m;
 }
 
@@ -75,8 +80,10 @@ function producersOf(m: Model, eventId: string): El[] {
     m.out(c.id, Verb.produces).some((e) => e.id === eventId));
 }
 
-export async function checkModel(systemId: string): Promise<{ contradictions: Contradiction[]; gaps: Gap[] }> {
-  const m = await load(systemId);
+export async function checkModel(
+  systemId: string, client?: PoolClient,
+): Promise<{ contradictions: Contradiction[]; gaps: Gap[] }> {
+  const m = await load(systemId, client);
   const contradictions: Contradiction[] = [];
   const gaps: Gap[] = [];
 

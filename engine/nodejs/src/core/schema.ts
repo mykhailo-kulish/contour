@@ -76,7 +76,7 @@ CREATE INDEX IF NOT EXISTS ix_guardrail_tsv ON contour_guardrail USING gin (sear
 -- an "after" against (Requirement: Record History Is Kept; Guardrail: History Is Append Only).
 -- The live row remains the current version; these tables hold only the superseded ones.
 CREATE TABLE IF NOT EXISTS contour_element_version (
-  element_id  uuid NOT NULL REFERENCES contour_element(id) ON DELETE CASCADE,
+  element_id  uuid NOT NULL,
   version     integer NOT NULL,
   body        jsonb NOT NULL,
   change_note text,
@@ -96,4 +96,159 @@ CREATE TABLE IF NOT EXISTS contour_definition_version (
   PRIMARY KEY (definition_id, version)
 );
 CREATE INDEX IF NOT EXISTS ix_definition_version_def ON contour_definition_version (definition_id);
+
+-- Version rows are complete and self-describing (Requirements: Every Version Carries Its Own
+-- Provenance, Version History Is Complete, Deleted Elements Keep Their History). Every write appends
+-- the version it creates — the current one included — with its own note, author and time; a delete
+-- appends a final row marked deleted. The element FK is dropped so history outlives its element
+-- (Guardrail: History Is Append Only). created_at stays the time the row was written; authored_at
+-- is when that version came into being (they differ only for rows written before this change).
+ALTER TABLE contour_element_version DROP CONSTRAINT IF EXISTS contour_element_version_element_id_fkey;
+ALTER TABLE contour_element_version
+  ADD COLUMN IF NOT EXISTS authored_at   timestamptz,
+  ADD COLUMN IF NOT EXISTS name          varchar(512),
+  ADD COLUMN IF NOT EXISTS element_type  varchar(32),
+  ADD COLUMN IF NOT EXISTS system_id     uuid,
+  ADD COLUMN IF NOT EXISTS relationships jsonb,
+  ADD COLUMN IF NOT EXISTS change_set_id uuid,
+  ADD COLUMN IF NOT EXISTS deleted       boolean NOT NULL DEFAULT false;
+ALTER TABLE contour_definition_version
+  ADD COLUMN IF NOT EXISTS authored_at   timestamptz,
+  ADD COLUMN IF NOT EXISTS name          varchar(512),
+  ADD COLUMN IF NOT EXISTS changed_by    varchar(64),
+  ADD COLUMN IF NOT EXISTS change_set_id uuid,
+  ADD COLUMN IF NOT EXISTS deleted       boolean NOT NULL DEFAULT false;
+
+-- One-time data migrations already applied to this database (see migrate.ts).
+CREATE TABLE IF NOT EXISTS contour_schema_migration (
+  id         varchar(128) PRIMARY KEY,
+  applied_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Change Sets (Data Objects: Contour Change Set, Contour Staged Change). A Change Set belongs to one
+-- System (Change Set Stays In One System); its staged changes are held here, apart from the
+-- model's current state, until it commits (Draft Changes Never Affect Current State). The System
+-- is not a foreign key, so a Change Set stays on record if its System is later removed.
+CREATE TABLE IF NOT EXISTS contour_change_set (
+  id             uuid PRIMARY KEY,
+  system_id      uuid NOT NULL,
+  title          varchar(512) NOT NULL,
+  ticket         varchar(128),
+  status         varchar(16) NOT NULL DEFAULT 'draft'
+                 CHECK (status IN ('draft', 'committed', 'implemented', 'abandoned')),
+  opened_by      varchar(64),
+  opened_at      timestamptz NOT NULL DEFAULT now(),
+  committed_at   timestamptz,
+  implemented_at timestamptz,
+  abandoned_at   timestamptz,
+  revision       varchar(128)
+);
+CREATE INDEX IF NOT EXISTS ix_change_set_system ON contour_change_set (system_id, opened_at DESC);
+
+-- One staged store or delete per target per Change Set; staging the same target again replaces the
+-- payload but keeps the version the first staging was based on, so a moved baseline is still seen.
+CREATE TABLE IF NOT EXISTS contour_staged_change (
+  change_set_id uuid NOT NULL REFERENCES contour_change_set(id) ON DELETE CASCADE,
+  target_kind   varchar(16) NOT NULL CHECK (target_kind IN ('Element', 'Requirement', 'Guardrail')),
+  target_id     uuid NOT NULL,
+  operation     varchar(8) NOT NULL CHECK (operation IN ('store', 'delete')),
+  base_version  integer NOT NULL,
+  payload       jsonb,
+  change_note   text,
+  seq           bigserial,
+  staged_at     timestamptz NOT NULL DEFAULT now(),
+  staged_by     varchar(64),
+  PRIMARY KEY (change_set_id, target_kind, target_id)
+);
+CREATE INDEX IF NOT EXISTS ix_staged_change_target ON contour_staged_change (target_kind, target_id);
+-- Console Writes Name Their Modeler: who staged each change (added after the table was created).
+ALTER TABLE contour_staged_change ADD COLUMN IF NOT EXISTS staged_by varchar(64);
+CREATE INDEX IF NOT EXISTS ix_element_version_change_set ON contour_element_version (change_set_id)
+  WHERE change_set_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_definition_version_change_set ON contour_definition_version (change_set_id)
+  WHERE change_set_id IS NOT NULL;
+
+-- Git linkage. A Change Set belongs to one System, but a System's Components live in different
+-- repositories, so a Change Set carries any number of branch refs (none while a top-down design is
+-- still ephemeral). Once refs are registered, the Change Set is implemented only when every ref has
+-- merged into its repository's main branch. The engine never talks to git: merges are reported by a
+-- webhook or by the Report Branch Merged tool.
+CREATE TABLE IF NOT EXISTS contour_change_set_ref (
+  id            uuid PRIMARY KEY,
+  change_set_id uuid NOT NULL REFERENCES contour_change_set(id) ON DELETE CASCADE,
+  component_id  uuid,
+  repository    varchar(512) NOT NULL,
+  branch        varchar(256) NOT NULL,
+  base_sha      varchar(64),
+  head_sha      varchar(64),
+  pr_url        text,
+  merge_sha     varchar(64),
+  merged_at     timestamptz,
+  registered_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (change_set_id, repository, branch)
+);
+CREATE INDEX IF NOT EXISTS ix_change_set_ref_branch ON contour_change_set_ref (repository, branch);
+
+-- The baseline a Component's record is anchored to: the main-branch revision it was last merged or
+-- verified at. Moved only by a merged ref (or an explicit Set Baseline).
+CREATE TABLE IF NOT EXISTS contour_component_baseline (
+  component_id  uuid PRIMARY KEY,
+  repository    varchar(512) NOT NULL,
+  branch        varchar(256) NOT NULL DEFAULT 'main',
+  revision      varchar(64) NOT NULL,
+  change_set_id uuid,
+  updated_at    timestamptz NOT NULL DEFAULT now()
+);
+`;
+
+// One-time backfill to the self-describing version rows above, for history written before them.
+// Before, a row at version N held the body of N but the change note, author and time of the write
+// that produced N+1 (it was written when N was superseded), and the current version had no row.
+// This moves each note/author/time onto the version that write created — exact, not inferred — and
+// appends the missing current-version row from the live state. Name, type, System and
+// relationships of past versions were never recorded and stay null. Run once, inside migrate()'s
+// transaction, guarded by contour_schema_migration.
+export const PROVENANCE_BACKFILL_ID = "version-provenance-v1";
+export const PROVENANCE_BACKFILL_SQL = `
+CREATE TEMP TABLE _ev ON COMMIT DROP AS
+  SELECT element_id, version, change_note, changed_by, created_at FROM contour_element_version;
+UPDATE contour_element_version v SET
+  change_note = p.change_note, changed_by = p.changed_by, authored_at = p.created_at
+FROM _ev p WHERE p.element_id = v.element_id AND p.version = v.version - 1;
+UPDATE contour_element_version v SET
+  change_note = NULL, changed_by = NULL,
+  authored_at = CASE WHEN v.version = 1 THEN (SELECT e.created_at FROM contour_element e WHERE e.id = v.element_id) END
+WHERE NOT EXISTS (SELECT 1 FROM _ev p WHERE p.element_id = v.element_id AND p.version = v.version - 1);
+INSERT INTO contour_element_version
+  (element_id, version, body, change_note, changed_by, created_at, authored_at,
+   name, element_type, system_id, relationships, deleted)
+SELECT e.id, e.version, r.body, p.change_note, p.changed_by, now(), e.updated_at,
+       e.name, e.element_type, e.system_id,
+       COALESCE((SELECT jsonb_agg(jsonb_build_object('verb', x.verb, 'toElementId', x.to_element_id)
+                                  ORDER BY x.verb, x.to_element_id)
+                 FROM contour_relationship x WHERE x.from_element_id = e.id), '[]'::jsonb),
+       false
+FROM contour_element e
+JOIN contour_record r ON r.element_id = e.id
+LEFT JOIN _ev p ON p.element_id = e.id AND p.version = e.version - 1
+ON CONFLICT (element_id, version) DO NOTHING;
+
+CREATE TEMP TABLE _dv ON COMMIT DROP AS
+  SELECT definition_id, version, change_note, created_at FROM contour_definition_version;
+UPDATE contour_definition_version v SET change_note = p.change_note, authored_at = p.created_at
+FROM _dv p WHERE p.definition_id = v.definition_id AND p.version = v.version - 1;
+UPDATE contour_definition_version v SET
+  change_note = NULL,
+  authored_at = CASE WHEN v.version = 1 THEN COALESCE(
+    (SELECT d.created_at FROM contour_requirement d WHERE d.id = v.definition_id AND v.kind = 'Requirement'),
+    (SELECT d.created_at FROM contour_guardrail d WHERE d.id = v.definition_id AND v.kind = 'Guardrail')) END
+WHERE NOT EXISTS (SELECT 1 FROM _dv p WHERE p.definition_id = v.definition_id AND p.version = v.version - 1);
+INSERT INTO contour_definition_version
+  (definition_id, kind, version, description, change_note, created_at, authored_at, name, deleted)
+SELECT d.id, d.kind, d.version, d.description, p.change_note, now(), d.updated_at, d.name, false
+FROM (SELECT id, 'Requirement' AS kind, version, description, name, updated_at FROM contour_requirement
+      UNION ALL
+      SELECT id, 'Guardrail', version, description, name, updated_at FROM contour_guardrail) d
+LEFT JOIN _dv p ON p.definition_id = d.id AND p.version = d.version - 1
+ON CONFLICT (definition_id, version) DO NOTHING;
 `;

@@ -4,23 +4,47 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import * as svc from "../core/service.js";
+import * as cs from "../core/changeSets.js";
+import * as proj from "../core/projection.js";
 import { checkModel } from "../core/checkModel.js";
-import { exportGraph } from "../core/render.js";
+import { exportGraph, GRAPH_VIEWS } from "../core/render.js";
+import { exportGraphWithChanges } from "../core/graphHistory.js";
 import {
-  ElementRejected, InvalidDefinition, NameTaken, NoSuchRevision, NotFound, StillReferenced,
+  BaselineMoved, ChangeSetNotOpen, ElementRejected, InvalidDefinition, NameTaken, NoSuchRevision, NotADraft, NotCommitted,
+  NoSuchChangeSet, NotFound, OutsideChangeSetSystem, StillReferenced, UnmergedBranches, VersionConflict,
 } from "../core/errors.js";
 import type { ElementRow, DefinitionRow, RelationshipRow } from "../core/service.js";
 
-const el = (e: ElementRow) => ({
+const el = (e: ElementRow & { change?: string }) => ({
   id: e.id, name: e.name, version: e.version, systemId: e.system_id, elementType: e.element_type,
+  ...(e.change ? { change: e.change } : {}),
 });
 const rel = (r: RelationshipRow) => ({
   id: r.id, fromElementId: r.from_element_id, toElementId: r.to_element_id, verb: r.verb,
   from: { id: r.from_element_id, name: r.from_name, elementType: r.from_type, systemId: r.from_system_id },
   to: { id: r.to_element_id, name: r.to_name, elementType: r.to_type, systemId: r.to_system_id },
 });
-const def = (d: DefinitionRow) => ({ id: d.id, name: d.name, description: d.description, version: d.version });
+const def = (d: DefinitionRow & { change?: string }) => ({
+  id: d.id, name: d.name, description: d.description, version: d.version, ...(d.change ? { change: d.change } : {}),
+});
+const noSuchCs = (e: unknown) => (e instanceof NoSuchChangeSet ? text({ outcome: "No Such Change Set", detail: e.message }) : null);
 const text = (obj: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(obj, null, 2) }] });
+const versionDto = (v: svc.ElementVersionRow | svc.DefinitionVersionRow) => ({
+  version: v.version, name: v.name, current: v.current, deleted: v.deleted, changeNote: v.changeNote,
+  changedBy: v.changedBy, authoredAt: v.createdAt, changeSetId: v.changeSetId,
+  ...("changeSetTitle" in v ? { changeSetTitle: v.changeSetTitle } : {}),
+});
+
+// Provenance and the stale-write check every write tool shares.
+const BY = "Contour MCP Server";
+const EXPECTED_VERSION =
+  "The version you read (0 if the item should not exist yet). When the stored item has moved on, nothing is written and the outcome is Version Conflict with currentVersion. Omit to skip the check.";
+const conflict = (e: VersionConflict) =>
+  text({ outcome: "Version Conflict", currentVersion: e.currentVersion, detail: e.message });
+const writeArgs = {
+  changeNote: z.string().optional(),
+  expectedVersion: z.number().int().min(0).optional().describe(EXPECTED_VERSION),
+};
 
 export function buildMcpServer(): McpServer {
   const mcp = new McpServer({ name: "contour-engine", version: "0.5.0" });
@@ -32,30 +56,44 @@ export function buildMcpServer(): McpServer {
       record: z.record(z.any()).optional(), relationships: z.array(z.record(z.any())).optional(),
       id: z.string().optional(), systemId: z.string().optional(),
       changeNote: z.string().optional(),
+      expectedVersion: z.number().int().min(0).optional().describe(EXPECTED_VERSION),
     },
     async (a) => {
       try {
         const el2 = await svc.storeElement({
           element: { id: a.id, name: a.name, elementType: a.elementType as never, systemId: a.systemId },
           record: a.record ?? {}, relationships: (a.relationships ?? []) as never,
-          changeNote: a.changeNote, changedBy: "Contour MCP Server",
+          changeNote: a.changeNote, changedBy: BY, expectedVersion: a.expectedVersion,
         });
         return text({ outcome: "Stored", element: el(el2) });
       } catch (e) {
         if (e instanceof ElementRejected) return text({ outcome: "Rejected", violations: e.violations });
+        if (e instanceof VersionConflict) return conflict(e);
         throw e;
       }
     });
 
-  mcp.tool("delete_element", "Remove one stored element, its record and every relationship referencing it.",
-    { id: z.string() },
-    async (a) => text({ outcome: (await svc.deleteElement(a.id)) ? "Deleted" : "Already Absent" }));
-
-  mcp.tool("retrieve_element", "Return one stored element by id — its record plus immediate relationships.",
-    { id: z.string() },
+  mcp.tool("delete_element",
+    "Remove one stored element, its record and every relationship referencing it. Its version history is kept: a final version marked deleted is recorded.",
+    { id: z.string(), changeNote: z.string().optional(), expectedVersion: z.number().int().min(0).optional().describe(EXPECTED_VERSION) },
     async (a) => {
       try {
-        const { element, record, relationships } = await svc.retrieveElement(a.id);
+        const gone = await svc.deleteElement(a.id, { changeNote: a.changeNote, changedBy: BY, expectedVersion: a.expectedVersion });
+        return text({ outcome: gone ? "Deleted" : "Already Absent" });
+      } catch (e) {
+        if (e instanceof VersionConflict) return conflict(e);
+        throw e;
+      }
+    });
+
+  mcp.tool("retrieve_element",
+    "Return one stored element by id — its record plus immediate relationships. With version, the element as it was at that version (its body and the outgoing relationships that version recorded), a removed element's included.",
+    { id: z.string(), version: z.number().int().min(1).optional(), changeSetId: z.string().optional().describe("Read through this Change Set: a draft is overlaid (staged records in place of current ones, marked added/removed/changed; derived relationships stay the baseline's); a committed one is the current model marked with what it changed.") },
+    async (a) => {
+      try {
+        const { element, record, relationships } = a.changeSetId && a.version == null
+          ? await proj.retrieveElementThrough(a.id, a.changeSetId)
+          : await svc.retrieveElement(a.id, a.version);
         return text({
           outcome: "Found", element: el(element),
           record: record ? { id: record.id, elementId: record.element_id, body: record.body } : null,
@@ -63,15 +101,51 @@ export function buildMcpServer(): McpServer {
         });
       } catch (e) {
         if (e instanceof NotFound) return text({ outcome: "Not Found", detail: String(e.message) });
+        if (e instanceof NoSuchRevision) return text({ outcome: "No Such Revision", detail: e.message });
+        return noSuchCs(e) ?? (() => { throw e; })();
+      }
+    });
+
+  mcp.tool("list_element_versions",
+    "List every version of one element, newest first — version, name, change note, who wrote it, when, its Change Set and whether it is the removal. A removed element's history is still listed. Pick two versions to compare with diff_element.",
+    { id: z.string() },
+    async (a) => {
+      try { return text({ outcome: "Listed", items: (await svc.listElementVersions(a.id)).map(versionDto) }); }
+      catch (e) { if (e instanceof NotFound) return text({ outcome: "Not Found", detail: e.message }); throw e; }
+    });
+
+  mcp.tool("list_definition_versions",
+    "List every version of one Requirement or Guardrail by name, newest first — its name and description then, change note, who wrote it, when and whether it is the removal.",
+    { kind: z.enum(["Requirement", "Guardrail"]), name: z.string() },
+    async (a) => {
+      try {
+        const items = (await svc.listDefinitionVersions(a.kind, a.name)).map((v) => ({ ...versionDto(v), description: v.description }));
+        return text({ outcome: "Listed", items });
+      } catch (e) { if (e instanceof NotFound) return text({ outcome: "Not Found", detail: e.message }); throw e; }
+    });
+
+  mcp.tool("diff_definition",
+    "Compare two versions of one Requirement or Guardrail: old and new name and text, plus every element in every System that references it (impact) — their records did not change, but what they must satisfy did. Omitted toVersion = latest, omitted fromVersion = the one before.",
+    {
+      kind: z.enum(["Requirement", "Guardrail"]), name: z.string(),
+      fromVersion: z.number().int().min(1).optional(), toVersion: z.number().int().min(1).optional(),
+    },
+    async (a) => {
+      try { return text({ outcome: "Diffed", ...(await svc.diffDefinition(a.kind, a.name, a.fromVersion, a.toVersion)) }); }
+      catch (e) {
+        if (e instanceof NotFound) return text({ outcome: "Not Found", detail: e.message });
+        if (e instanceof NoSuchRevision) return text({ outcome: "No Such Revision", detail: e.message });
         throw e;
       }
     });
 
   mcp.tool("retrieve_elements",
     "Return the full records of a set of elements by id in a bounded number of queries (not one per element): each found element with its record and immediate relationships. Ids with no element are simply absent.",
-    { ids: z.array(z.string()) },
+    { ids: z.array(z.string()), changeSetId: z.string().optional().describe("Read through this Change Set: a draft is overlaid (staged records in place of current ones, marked added/removed/changed; derived relationships stay the baseline's); a committed one is the current model marked with what it changed.") },
     async (a) => {
-      const got = await svc.retrieveElements(a.ids);
+      let got;
+      try { got = a.changeSetId ? await proj.retrieveElementsThrough(a.ids, a.changeSetId) : await svc.retrieveElements(a.ids); }
+      catch (e) { return noSuchCs(e) ?? (() => { throw e; })(); }
       return text({
         outcome: "Found",
         items: got.map((g) => ({
@@ -84,10 +158,13 @@ export function buildMcpServer(): McpServer {
 
   mcp.tool("retrieve_system_scope",
     "Return a light, batch index of one System's scope — the System and every element in it — for building the System's tree. Each entry carries only the summary (id, name, elementType) and the record's reference lists the tree nests by (uses, requirements, guardrails); no full record body and no relationships (fetch those per element with retrieve_element). Read in a bounded number of queries, not one per element.",
-    { systemId: z.string() },
+    { systemId: z.string(), changeSetId: z.string().optional().describe("Read through this Change Set: a draft is overlaid (staged records in place of current ones, marked added/removed/changed; derived relationships stay the baseline's); a committed one is the current model marked with what it changed.") },
     async (a) => {
-      try { return text({ outcome: "Retrieved", ...(await svc.retrieveSystemScope(a.systemId)) }); }
-      catch (e) { if (e instanceof NotFound) return text({ outcome: "System Not Found", detail: String(e.message) }); throw e; }
+      try {
+        const scope = a.changeSetId ? await proj.retrieveSystemScopeThrough(a.systemId, a.changeSetId) : await svc.retrieveSystemScope(a.systemId);
+        return text({ outcome: "Retrieved", ...scope });
+      }
+      catch (e) { if (e instanceof NotFound) return text({ outcome: "System Not Found", detail: String(e.message) }); return noSuchCs(e) ?? (() => { throw e; })(); }
     });
 
   mcp.tool("check_model_tool", "Check one stored System — everything scoped to it: contradictions and gaps, separately.",
@@ -99,8 +176,8 @@ export function buildMcpServer(): McpServer {
     });
 
   mcp.tool("diff_element",
-    "Compare two stored revisions of one element (a System included) and return a typed, field-keyed delta — what changed in the record keyed by its own fields and relationship verbs, each change carrying a code implication — plus the from/to bodies. Read-only; use the version integers from an element's history.",
-    { id: z.string(), fromVersion: z.number(), toVersion: z.number() },
+    "Compare two stored versions of one element (a System included, a removed element too) and return a typed, field-keyed delta — what changed in the record keyed by its own fields and relationship verbs, steps compared step by step, plus changes to the element's name, type, System, outgoing relationships and removal — each change carrying a code implication, with the from/to bodies. Omitted toVersion = latest, omitted fromVersion = the one before. Read-only.",
+    { id: z.string(), fromVersion: z.number().int().min(1).optional(), toVersion: z.number().int().min(1).optional() },
     async (a) => {
       try {
         const d = await svc.diffElement(a.id, a.fromVersion, a.toVersion);
@@ -112,13 +189,17 @@ export function buildMcpServer(): McpServer {
       }
     });
 
-  mcp.tool("store_requirement", "Store one Requirement definition — id, name, description.",
-    { id: z.string(), name: z.string(), description: z.string() },
+  mcp.tool("store_requirement", "Store one Requirement definition — id, name, description. Every write records a version with its change note.",
+    { id: z.string(), name: z.string(), description: z.string(), ...writeArgs },
     async (a) => {
-      try { return text({ outcome: "Stored", requirement: def(await svc.storeRequirement(a.id, a.name, a.description)) }); }
-      catch (e) {
+      try {
+        const d = await svc.storeRequirement(a.id, a.name, a.description,
+          { changeNote: a.changeNote, changedBy: BY, expectedVersion: a.expectedVersion });
+        return text({ outcome: "Stored", requirement: def(d) });
+      } catch (e) {
         if (e instanceof InvalidDefinition) return text({ outcome: "Invalid", detail: e.message });
         if (e instanceof NameTaken) return text({ outcome: "Name Taken", detail: e.message });
+        if (e instanceof VersionConflict) return conflict(e);
         throw e;
       }
     });
@@ -130,20 +211,30 @@ export function buildMcpServer(): McpServer {
       catch (e) { if (e instanceof NotFound) return text({ outcome: "Not Found", detail: e.message }); throw e; }
     });
 
-  mcp.tool("delete_requirement", "Remove one Requirement definition.",
-    { name: z.string() },
+  mcp.tool("delete_requirement", "Remove one Requirement definition. Its version history is kept: a final version marked deleted is recorded.",
+    { name: z.string(), ...writeArgs },
     async (a) => {
-      try { return text({ outcome: (await svc.deleteRequirement(a.name)) ? "Deleted" : "Already Absent" }); }
-      catch (e) { if (e instanceof StillReferenced) return text({ outcome: "Still Referenced", detail: e.message }); throw e; }
+      try {
+        const gone = await svc.deleteRequirement(a.name, { changeNote: a.changeNote, changedBy: BY, expectedVersion: a.expectedVersion });
+        return text({ outcome: gone ? "Deleted" : "Already Absent" });
+      } catch (e) {
+        if (e instanceof StillReferenced) return text({ outcome: "Still Referenced", detail: e.message });
+        if (e instanceof VersionConflict) return conflict(e);
+        throw e;
+      }
     });
 
-  mcp.tool("store_guardrail", "Store one Guardrail definition — id, name, description.",
-    { id: z.string(), name: z.string(), description: z.string() },
+  mcp.tool("store_guardrail", "Store one Guardrail definition — id, name, description. Every write records a version with its change note.",
+    { id: z.string(), name: z.string(), description: z.string(), ...writeArgs },
     async (a) => {
-      try { return text({ outcome: "Stored", guardrail: def(await svc.storeGuardrail(a.id, a.name, a.description)) }); }
-      catch (e) {
+      try {
+        const d = await svc.storeGuardrail(a.id, a.name, a.description,
+          { changeNote: a.changeNote, changedBy: BY, expectedVersion: a.expectedVersion });
+        return text({ outcome: "Stored", guardrail: def(d) });
+      } catch (e) {
         if (e instanceof InvalidDefinition) return text({ outcome: "Invalid", detail: e.message });
         if (e instanceof NameTaken) return text({ outcome: "Name Taken", detail: e.message });
+        if (e instanceof VersionConflict) return conflict(e);
         throw e;
       }
     });
@@ -155,11 +246,17 @@ export function buildMcpServer(): McpServer {
       catch (e) { if (e instanceof NotFound) return text({ outcome: "Not Found", detail: e.message }); throw e; }
     });
 
-  mcp.tool("delete_guardrail", "Remove one Guardrail definition.",
-    { name: z.string() },
+  mcp.tool("delete_guardrail", "Remove one Guardrail definition. Its version history is kept: a final version marked deleted is recorded.",
+    { name: z.string(), ...writeArgs },
     async (a) => {
-      try { return text({ outcome: (await svc.deleteGuardrail(a.name)) ? "Deleted" : "Already Absent" }); }
-      catch (e) { if (e instanceof StillReferenced) return text({ outcome: "Still Referenced", detail: e.message }); throw e; }
+      try {
+        const gone = await svc.deleteGuardrail(a.name, { changeNote: a.changeNote, changedBy: BY, expectedVersion: a.expectedVersion });
+        return text({ outcome: gone ? "Deleted" : "Already Absent" });
+      } catch (e) {
+        if (e instanceof StillReferenced) return text({ outcome: "Still Referenced", detail: e.message });
+        if (e instanceof VersionConflict) return conflict(e);
+        throw e;
+      }
     });
 
   mcp.tool("search_specifications", "Find stored elements by free text and structural filters, one page at a time.",
@@ -180,19 +277,155 @@ export function buildMcpServer(): McpServer {
     async (a) => text({ outcome: "Found", items: (await svc.searchGuardrails(a.query)).map(def) }));
 
   mcp.tool("resolve_requirements", "Resolve Requirement definitions by an exact set of names in one query (not one lookup per name). Names with no match are simply absent.",
-    { names: z.array(z.string()) },
-    async (a) => text({ outcome: "Resolved", items: (await svc.resolveRequirements(a.names)).map(def) }));
+    { names: z.array(z.string()), changeSetId: z.string().optional().describe("Read through this Change Set: a draft is overlaid (staged records in place of current ones, marked added/removed/changed; derived relationships stay the baseline's); a committed one is the current model marked with what it changed.") },
+    async (a) => {
+      try { return text({ outcome: "Resolved", items: (a.changeSetId ? await proj.resolveRequirementsThrough(a.names, a.changeSetId) : await svc.resolveRequirements(a.names)).map(def) }); }
+      catch (e) { return noSuchCs(e) ?? (() => { throw e; })(); }
+    });
 
   mcp.tool("resolve_guardrails", "Resolve Guardrail definitions by an exact set of names in one query (not one lookup per name). Names with no match are simply absent.",
-    { names: z.array(z.string()) },
-    async (a) => text({ outcome: "Resolved", items: (await svc.resolveGuardrails(a.names)).map(def) }));
+    { names: z.array(z.string()), changeSetId: z.string().optional().describe("Read through this Change Set: a draft is overlaid (staged records in place of current ones, marked added/removed/changed; derived relationships stay the baseline's); a committed one is the current model marked with what it changed.") },
+    async (a) => {
+      try { return text({ outcome: "Resolved", items: (a.changeSetId ? await proj.resolveGuardrailsThrough(a.names, a.changeSetId) : await svc.resolveGuardrails(a.names)).map(def) }); }
+      catch (e) { return noSuchCs(e) ?? (() => { throw e; })(); }
+    });
 
-  mcp.tool("export_graph", "Export one stored element as a neutral graph (nodes + edges in Contour's own vocabulary, no notation): a System id yields the whole-System graph, any other element id yields a graph scoped to that element and its relationships. One-way and lossy (Contour §4) — a consumer turns the graph into views; the engine draws nothing.",
+  mcp.tool("export_graph", "Export one stored element as a neutral graph (nodes + edges in Contour's own vocabulary, no notation): a System id yields the whole-System graph, any other element id yields a graph scoped to that element and its relationships. One-way and lossy (Contour §4) — a consumer turns the graph into views; the engine draws nothing. With view systems (a System id), the whole landscape as only Systems with derived depends-on / consumes edges (labelled by verb; count, hint, coupling call|event); with view components (a Component id), that Component, the Components it depends on and those that depend on it (any System), with the same derived edges. Edges are derived from stored uses and consumes, never stored; view is ignored for any other element. With changeSetId, the same projection marked with that Change Set's delta: nodes and edges it added or removed carry change: added | removed (removed ones put back from their recorded versions), elements it changed carry change: changed; a draft is shown as it would land; a committed one also reports movedSince — how many touched elements have changed since.",
+    { id: z.string(), changeSetId: z.string().optional(), view: z.enum(GRAPH_VIEWS as unknown as [string, ...string[]]).optional() },
+    async (a) => {
+      try {
+        const view = (a.view ?? "functions") as import("../core/render.js").GraphView;
+        const graph = a.changeSetId ? await exportGraphWithChanges(a.id, a.changeSetId, view) : await exportGraph(a.id, view);
+        return text({ outcome: "Exported", graph });
+      } catch (e) {
+        if (e instanceof NotFound) return text({ outcome: "Not Found" });
+        if (e instanceof NoSuchChangeSet) return text({ outcome: "No Such Change Set", detail: e.message });
+        throw e;
+      }
+    });
+
+  // --- Change Sets: draft a change to one System, review it before and after, commit it as one unit.
+  const changeSetFailure = (e: unknown) => {
+    if (e instanceof NotFound) return text({ outcome: "Not Found", detail: e.message });
+    if (e instanceof NotADraft) return text({ outcome: "Not A Draft", status: e.status, detail: e.message });
+    if (e instanceof NotCommitted) return text({ outcome: "Not Committed", status: e.status, detail: e.message });
+    if (e instanceof UnmergedBranches) return text({ outcome: "Unmerged Branches", unmerged: e.unmerged, detail: e.message });
+    throw e;
+  };
+
+  mcp.tool("open_change_set",
+    "Open a Change Set for one System: a named group of changes (to that System's elements and to the Requirement/Guardrail definitions they reference) that is staged apart from the model, reviewed with diff_change_set, and applied together by commit_change_set. Nothing staged is visible to any other read until it commits. Register the git branch(es) that will carry the code with link_change_set_branch; the merge into main then commits and implements it.",
+    { systemId: z.string(), title: z.string().min(1), ticket: z.string().optional() },
+    async (a) => {
+      try { return text({ outcome: "Opened", changeSet: await cs.openChangeSet({ ...a, openedBy: BY }) }); }
+      catch (e) { if (e instanceof NotFound) return text({ outcome: "System Not Found", detail: e.message }); throw e; }
+    });
+
+  mcp.tool("stage_change",
+    "Stage one change in an open Change Set: store or delete an element of its System (payload { name, elementType, record, relationships? } — the same shape store_element takes; omit id for a new element and one is assigned), or store/delete a Requirement or Guardrail (payload { name, description } / { name }). Validity is decided on the merged state at commit, so staged elements may reference each other. Staging the same target again replaces its payload. expectedVersion, when given, must be the target's current version.",
+    {
+      changeSetId: z.string(),
+      targetKind: z.enum(["Element", "Requirement", "Guardrail"]),
+      operation: z.enum(["store", "delete"]),
+      id: z.string().optional(),
+      payload: z.record(z.any()).optional(),
+      expectedVersion: z.number().int().min(0).optional().describe(EXPECTED_VERSION),
+      changeNote: z.string().optional(),
+    },
+    async (a) => {
+      try { return text({ outcome: "Staged", staged: await cs.stageChange(a) }); }
+      catch (e) {
+        if (e instanceof ChangeSetNotOpen) return text({ outcome: "Change Set Not Open", detail: e.message });
+        if (e instanceof OutsideChangeSetSystem) return text({ outcome: "Outside Change Set System", detail: e.message });
+        if (e instanceof VersionConflict) return conflict(e);
+        throw e;
+      }
+    });
+
+  mcp.tool("diff_change_set",
+    "Show what a Change Set changes, before and after, across everything it touches: per element and definition, the typed delta with code implications (a draft against current state; a committed one against the versions it replaced, elements it healed included and marked cascaded), and every element in every System referencing a changed definition (impact). Read-only.",
     { id: z.string() },
     async (a) => {
-      try { return text({ outcome: "Exported", graph: await exportGraph(a.id) }); }
-      catch (e) { if (e instanceof NotFound) return text({ outcome: "Not Found" }); throw e; }
+      try { return text({ outcome: "Diffed", ...(await cs.diffChangeSet(a.id)) }); }
+      catch (e) { return changeSetFailure(e); }
     });
+
+  mcp.tool("preview_change_set",
+    "Show a draft Change Set as it would land, without applying anything: the diff_change_set before/after and impact, plus whether commit_change_set would succeed now (wouldCommit) and every reason it would not — targets that moved (moved), writes the metamodel would refuse (rejected), contradictions it would introduce into the System (contradictions) — and the gaps it would open. A Change Set that is no longer a draft is shown as diff_change_set shows it. Read-only.",
+    { id: z.string() },
+    async (a) => {
+      try { return text({ outcome: "Previewed", ...(await cs.previewChangeSet(a.id)) }); }
+      catch (e) { return changeSetFailure(e); }
+    });
+
+  mcp.tool("commit_change_set",
+    "Apply a draft Change Set as one unit: every staged change is written in one transaction (definitions, then elements, then deletions), each version tagged with the Change Set. Refused as a whole — the draft left as it was — when a target moved since it was staged (Baseline Moved, naming each), or when the merged result contradicts the metamodel or introduces a contradiction into the System (Rejected). The result carries warnings, e.g. when no git branch is registered for the Change Set.",
+    { id: z.string() },
+    async (a) => {
+      try {
+        const changeSet = await cs.commitChangeSet(a.id, { committedBy: BY });
+        return text({ outcome: "Committed", changeSet, warnings: await cs.commitWarnings(a.id) });
+      }
+      catch (e) {
+        if (e instanceof BaselineMoved) return text({ outcome: "Baseline Moved", moved: e.moved, detail: e.message });
+        if (e instanceof ElementRejected) return text({ outcome: "Rejected", violations: e.violations });
+        return changeSetFailure(e);
+      }
+    });
+
+  mcp.tool("abandon_change_set",
+    "Drop a draft Change Set and everything staged in it. The model is untouched; the Change Set stays on record as abandoned.",
+    { id: z.string() },
+    async (a) => {
+      try { return text({ outcome: "Abandoned", changeSet: await cs.abandonChangeSet(a.id) }); }
+      catch (e) { return changeSetFailure(e); }
+    });
+
+  mcp.tool("mark_change_set_implemented",
+    "Record that the code for a committed Change Set has landed. When git branches are registered for the Change Set (link_change_set_branch), every one must have merged into its main branch (report_branch_merged) or the outcome is Unmerged Branches — pass force only for a merge the engine was never told about. revision defaults to the latest merge SHA.",
+    { id: z.string(), revision: z.string().optional(), force: z.boolean().optional() },
+    async (a) => {
+      try { return text({ outcome: "Marked", changeSet: await cs.markChangeSetImplemented(a.id, a.revision, { force: a.force }) }); }
+      catch (e) { return changeSetFailure(e); }
+    });
+
+  mcp.tool("link_change_set_branch",
+    "Register a git branch that carries (part of) a draft or committed Change Set's code: repository (clone URL or host/org/repo), branch, optionally the Component it implements, the base SHA the branch started from, head SHA and PR URL. A Change Set may have branches in several repositories; once any is registered, the Change Set becomes implemented only when all have merged into main. Re-registering the same repository and branch updates it. A Change Set with no branch stays valid (an ephemeral design).",
+    {
+      changeSetId: z.string(), repository: z.string(), branch: z.string(), componentId: z.string().optional(),
+      baseSha: z.string().optional(), headSha: z.string().optional(), prUrl: z.string().optional(),
+    },
+    async (a) => {
+      try { return text({ outcome: "Linked", ref: await cs.linkChangeSetBranch(a) }); }
+      catch (e) {
+        if (e instanceof ChangeSetNotOpen) return text({ outcome: "Change Set Not Open", detail: e.message });
+        if (e instanceof OutsideChangeSetSystem) return text({ outcome: "Outside Change Set System", detail: e.message });
+        return changeSetFailure(e);
+      }
+    });
+
+  mcp.tool("report_branch_merged",
+    "Report that a registered branch merged into its repository's main branch (the same thing the git webhook does). Idempotent. Moves the Component's baseline to the merge SHA. When it was the last unmerged branch of a Change Set, the Change Set is finished: a draft is committed first, then marked implemented at the merge SHA. A refused commit leaves the merge recorded and says so (Commit Failed).",
+    { repository: z.string(), branch: z.string(), mergeSha: z.string(), prUrl: z.string().optional(), changeSetId: z.string().optional() },
+    async (a) => {
+      try { return text({ outcome: "Reported", results: await cs.reportBranchMerged({ ...a, mergedBy: BY }) }); }
+      catch (e) { return changeSetFailure(e); }
+    });
+
+  mcp.tool("set_component_baseline",
+    "Anchor a Component's record to a main-branch revision it was verified against (e.g. after contour-reverse or contour-verify). Merged branches move it automatically.",
+    { componentId: z.string(), repository: z.string(), revision: z.string(), branch: z.string().optional() },
+    async (a) => { await cs.setComponentBaseline(a); return text({ outcome: "Set" }); });
+
+  mcp.tool("list_component_baselines",
+    "List the git baseline (repository, main branch, revision) of each Component of a System that has one.",
+    { systemId: z.string() },
+    async (a) => text({ outcome: "Listed", baselines: await cs.getComponentBaselines(a.systemId) }));
+
+  mcp.tool("list_change_sets",
+    "List a System's Change Sets, newest first — title, ticket, status, who opened it — and, for drafts, the targets they stage (an advisory that someone is already changing them). With elementIds, only those that touched (or, a draft, stage) any of these elements.",
+    { systemId: z.string(), status: z.enum(["draft", "committed", "implemented", "abandoned"]).optional(), elementIds: z.array(z.string()).optional() },
+    async (a) => text({ outcome: "Listed", items: await cs.listChangeSets(a.systemId, a.status, a.elementIds) }));
 
   return mcp;
 }

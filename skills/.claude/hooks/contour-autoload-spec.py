@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Claude Code UserPromptSubmit hook: when a prompt asks to model, reverse-engineer
-or verify with Contour, print contour.md so Claude Code adds it to the context
-before the contour-reverse or contour-verify skill runs. Silent otherwise; loads
+"""Claude Code UserPromptSubmit hook: when a prompt asks to model, reverse-engineer,
+verify, or make a record-first change with Contour, print contour.md so Claude Code
+adds it to the context before the contour-reverse, contour-verify or
+contour-workshop skill runs. Silent otherwise; loads
 the spec once per session. Ported from skills/.kiro/hooks/contour-autoload-spec.json.
 """
 import sys, os, json, re
@@ -28,13 +29,15 @@ if raw.strip():
 
 text = prompt.lower()
 
-# Only fire for Contour analyze/verify intent.
+# Only fire for Contour reverse/verify/workshop intent.
 if "contour" not in text:
     sys.exit(0)
 
 intent = ("analyze", "analyse", "verify", "audit", "check", "reconcile",
           "model", "extract", "reverse", "document", "record", "spec",
-          "requirement", "guardrail", "cyclomatic", "branch")
+          "requirement", "guardrail", "cyclomatic", "branch",
+          "workshop", "change", "propagat", "amend", "extend", "feature",
+          "implement", "redesign", "delta")
 if not any(w in text for w in intent):
     sys.exit(0)
 
@@ -65,7 +68,8 @@ except Exception:
     pass
 
 print("The request relates to the Contour framework. Before applying the "
-      "contour-reverse or contour-verify skill, use the framework spec below "
+      "contour-reverse, contour-verify or contour-workshop skill, use the "
+      "framework spec below "
       "(contour.md, Contour v0.6) as the normative reference: the seven "
       "elements, nine relationship verbs (the Component-to-Component one spelled "
       "depends-on), the two zoom levels (Context view and Functionality view), "

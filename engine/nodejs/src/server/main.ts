@@ -14,6 +14,7 @@ import fastifyStatic from "@fastify/static";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { buildMcpServer } from "./mcp.js";
 import { registerBffApi } from "./bffApi.js";
+import { registerGitHook } from "./gitHook.js";
 import { migrate } from "./migrate.js";
 
 const PORT = Number(process.env.PORT || 8000);
@@ -58,13 +59,14 @@ async function main() {
 
   // --- Built-in Console: the Meanings UI's Web UI binding transport (in-process core) ---
   await registerBffApi(app);
+  await registerGitHook(app);
 
   // --- Static SPA (the Console UI, built by Vite into dist/ui) ---
   const uiDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "ui");
   app.register(fastifyStatic, { root: uiDir, prefix: "/" });
   app.setNotFoundHandler((req, reply) => {
     // SPA fallback for client-side routes (not for API paths).
-    if (req.url.startsWith("/mcp") || req.url.startsWith("/bff")) {
+    if (req.url.startsWith("/mcp") || req.url.startsWith("/bff") || req.url.startsWith("/hooks")) {
       reply.code(404).send({ error: "not found" });
       return;
     }

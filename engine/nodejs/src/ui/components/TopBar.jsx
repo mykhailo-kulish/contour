@@ -25,7 +25,7 @@ function Crumb({ label, onPick, active, sep }) {
   );
 }
 
-export function TopBar({ crumbs, totalWrong, totalGaps, onCheck, onCopyLink, copied, saved }) {
+export function TopBar({ crumbs, totalWrong, totalGaps, onCheck, onCopyLink, copied, saved, projectionControl }) {
   const wrongColor = totalWrong > 0 ? C.red : C.green;
   const wrongBg = totalWrong > 0 ? C.redBg : C.greenBg;
   return (
@@ -56,6 +56,8 @@ export function TopBar({ crumbs, totalWrong, totalGaps, onCheck, onCopyLink, cop
       </nav>
 
       <div style={{ flex: "1 1 40px" }} />
+
+      {projectionControl}
 
       <span style={{ fontSize: 13, color: C.textDim }}>{saved}</span>
 

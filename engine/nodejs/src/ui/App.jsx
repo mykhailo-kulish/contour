@@ -5,25 +5,31 @@
 // Requirements and Guardrails. Name resolution, status and Check Model are
 // scoped per System. Meanings stores and validates nothing itself — the top
 // bar's "Check model" is Contour's authoritative verdict for the System in view.
-import { useMemo, useState, useEffect, useRef } from "react";
-import { api, Rejected } from "./api.js";
+import { useCallback, useMemo, useState, useEffect, useRef } from "react";
+import { api, Rejected, modelerName, setModelerName } from "./api.js";
 import { C } from "./theme.js";
 import { useModel } from "./useModel.js";
 import { issues, dataTouched } from "./model.js";
-import { parseUrl, writeUrl, selFromView } from "./url.js";
+import { filterRows, normalize } from "./treeFilter.js";
+import { buildUrl, parseUrl, writeUrl, selFromView } from "./url.js";
+import { ProjectionSelect, ProjectionBanner, StartChangeSetDialog } from "./components/ChangeSetControls.jsx";
 import { TopBar } from "./components/TopBar.jsx";
 import { Tree } from "./components/Tree.jsx";
 import { Inspector } from "./components/Inspector.jsx";
 import { Editor } from "./components/Editor.jsx";
 
 export function App() {
-  const m = useModel();
+  // The Change Set every view is projected through (null = the current baseline). An open draft is
+  // also the active Change Set: Save stages into it. Part of the shareable view (?cs=<id>).
+  const [openChangeSet, setOpenChangeSet] = useState(() => parseUrl()?.changeSet || null);
+  const m = useModel(openChangeSet);
   const elements = m.elements;
 
+  const [treeFilter, setTreeFilter] = useState("");  // the tree filter box text (Filter Model Tree); never stored or put in the URL
   const [sel, setSel] = useState(null);          // selected element id (incl. def pseudo-ids)
   const [open, setOpen] = useState({});          // expand state: key -> bool (sys:/actor:/comp:/grp:)
   const [groupBy, setGroupBy] = useState({});    // systemId -> "actor" | "component" (default actor)
-  const [pane, setPane] = useState("form");      // center pane: "form" | "diagram" (part of the shareable view)
+  const [pane, setPane] = useState("form");      // center pane: "form" | "diagram" | "history" | "changes" (part of the shareable view)
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);   // transient "Link copied" feedback
   // Shareable View URL (requirement: Shareable View URL). The view parsed from
@@ -56,6 +62,7 @@ export function App() {
       restoringRef.current = true;
       if (v.grouping === "component" && v.systemId) setGrouping(v.systemId, "component");
       if (v.pane) setPane(v.pane);
+      setOpenChangeSet(v.changeSet || null);
       const target = selFromView(v);
       // Resolve to the nearest valid view: the asked element, else its System,
       // else the first System — never an error (requirement: degrade gracefully).
@@ -67,8 +74,8 @@ export function App() {
   }, [systems]);
 
   // Definition pseudo-elements for Requirement/Guardrail (edited as name+desc).
-  const reqEls = useMemo(() => m.reqDefs.map((d) => ({ id: "req:" + d.id, defId: d.id, name: d.name, kind: "Requirement", body: { description: d.description }, description: d.description, requirements: [], guardrails: [] })), [m.reqDefs]);
-  const grEls = useMemo(() => m.grDefs.map((d) => ({ id: "gr:" + d.id, defId: d.id, name: d.name, kind: "Guardrail", body: { description: d.description }, description: d.description, requirements: [], guardrails: [] })), [m.grDefs]);
+  const reqEls = useMemo(() => m.reqDefs.map((d) => ({ id: "req:" + d.id, defId: d.id, name: d.name, kind: "Requirement", body: { description: d.description }, description: d.description, requirements: [], guardrails: [], change: d.change || null })), [m.reqDefs]);
+  const grEls = useMemo(() => m.grDefs.map((d) => ({ id: "gr:" + d.id, defId: d.id, name: d.name, kind: "Guardrail", body: { description: d.description }, description: d.description, requirements: [], guardrails: [], change: d.change || null })), [m.grDefs]);
 
   const allById = useMemo(() => {
     const map = { ...(elements || {}) };
@@ -85,16 +92,24 @@ export function App() {
   const currentView = useMemo(() => {
     if (!current) return null;
     if (current.kind === "Requirement" || current.kind === "Guardrail") {
-      return { defKind: current.kind === "Requirement" ? "req" : "gr", defId: current.defId, pane };
+      return { defKind: current.kind === "Requirement" ? "req" : "gr", defId: current.defId, pane, ...(openChangeSet ? { changeSet: openChangeSet } : {}) };
     }
     const systemId = current.systemId || (current.kind === "System" ? current.id : null);
     if (!systemId) return null;
     const grouping = groupBy[systemId] || "actor";
     const view = { systemId, elementId: current.id, grouping };
-    // The pane only matters for an element that has a diagram.
-    if (current.id !== systemId) view.pane = pane;
+    // The pane only matters for an element that has a diagram — or, for any element, its History.
+    if (current.id !== systemId || pane === "history" || pane === "changes") view.pane = pane;
+    if (openChangeSet) view.changeSet = openChangeSet;
     return view;
-  }, [current, groupBy, pane]);
+  }, [current, groupBy, pane, openChangeSet]);
+
+  // Follow a link to another view (e.g. a version's Change Set): a new history entry, applied
+  // the way Back/Forward applies one.
+  const goTo = useCallback((view) => {
+    window.history.pushState({ view }, "", buildUrl(view));
+    window.dispatchEvent(new PopStateEvent("popstate", { state: { view } }));
+  }, []);
 
   // Keep the address bar in step with the view, in place (no reload). A plain
   // selection/grouping/pane change replaces history; the Back button is handled
@@ -109,9 +124,12 @@ export function App() {
     const onPop = () => {
       const v = parseUrl();
       if (v) {
-        restoringRef.current = true;
+        // Only a change of selection consumes the "restoring" guard; a view of the element already
+        // open (e.g. a System's History → its Changes tab) must not leave it set.
+        restoringRef.current = selFromView(v) !== prevSelRef.current;
         if (v.grouping === "component" && v.systemId) setGrouping(v.systemId, "component");
         setPane(v.pane || "form");
+        setOpenChangeSet(v.changeSet || null);
         const target = selFromView(v);
         if (target && allById[target]) { selectAndReveal(target, v.grouping); return; }
         if (v.systemId && allById[v.systemId]) { selectAndReveal(v.systemId, v.grouping); return; }
@@ -156,13 +174,20 @@ export function App() {
   // System → Actors (+ their Functions) + four group nodes (always present,
   // with counts): Data Objects, Events, Requirements, Guardrails. Indentation
   // follows the template: 4 + level*14, add rows at +28.
-  const isOpen = (key) => !!open[key];
+  // While a filter is on, every branch is built open (so matches inside collapsed branches are found)
+  // without writing `open`: clearing the filter returns the tree exactly as the Modeler left it.
+  const filtering = normalize(treeFilter) !== "";
+  const isOpen = (key) => filtering || !!open[key];
   const ind = (level) => 4 + level * 14;
 
   const rows = [];
+  let unopenedSystems = 0;
   systems.forEach((sys) => {
     const sysKey = "sys:" + sys.id;
-    const sysOpen = isOpen(sysKey);
+    // A System whose scope was never loaded has nothing to search inside: it is matched by its name only.
+    const loaded = Object.keys(scopeOf(sys.id)).length > 0;
+    if (filtering && !loaded) unopenedSystems += 1;
+    const sysOpen = filtering ? loaded : isOpen(sysKey);
     const bk = byKindIn(sys.id);
 
     const branch = [];
@@ -355,7 +380,7 @@ export function App() {
     if (!name) return;
     try {
       setSaving(true);
-      const res = await api.place({ element: { name, elementType: kind, systemId }, record: {}, relationships: [] });
+      const res = await m.place({ element: { name, elementType: kind, systemId }, record: {}, relationships: [] });
       await m.reload();
       if (res?.element?.id) setSel(res.element.id);
     } catch (e) {
@@ -395,12 +420,21 @@ export function App() {
     await m.save(payload);
   }
 
+  // Console Writes Name Their Modeler: ask once for the self-declared name before the first write.
+  function ensureName() {
+    if (modelerName()) return;
+    const n = window.prompt("Your name — shown on the changes you make (until sign-in exists, it is not verified):");
+    if (n && n.trim()) setModelerName(n.trim());
+  }
+
   async function onSave(payload) {
+    ensureName();
     setSaving(true);
     try { const id = await m.save(payload); if (id) setSel(id); } catch { /* surfaced */ } finally { setSaving(false); }
   }
 
   async function onDefine(buf) {
+    ensureName();
     if (buf && buf.__newDef) { return await createDefinition(buf.__newDef, buf.attachTo); }
     setSaving(true);
     try {
@@ -414,7 +448,7 @@ export function App() {
     if (!name) return;
     try {
       setSaving(true);
-      const res = await api.place({ element: { name, elementType: "Function", systemId: actor.systemId }, record: {}, relationships: [] });
+      const res = await m.place({ element: { name, elementType: "Function", systemId: actor.systemId }, record: {}, relationships: [] });
       await saveElementPayload(actor, { uses: [...(actor.uses || []), name] });
       await m.reload();
       if (res?.element?.id) setSel(res.element.id);
@@ -510,10 +544,42 @@ export function App() {
     return map;
   }, [systems]);
 
+  // ---- Change Set projection (the selection every view reads through) ----
+  const draft = !!(m.projection && m.projection.status === "draft");
+  const projectionReadOnly = !!(m.projection && m.projection.status !== "draft");
+  const draftHere = draft && m.projection.systemId === currentSystemId; // a Change Set changes one System
+  const [startDialog, setStartDialog] = useState(null); // { payload, systemId } while "Start a new Change Set" is open
+  const [projBusy, setProjBusy] = useState(false);
+  const [csList, setCsList] = useState([]);            // the System's open drafts and committed Change Sets
+  const [csListKey, setCsListKey] = useState(0);       // bumped after a start / commit / revert
+  useEffect(() => {
+    if (!currentSystemId) { setCsList([]); return; }
+    let live = true;
+    api.changeSets(currentSystemId).then((xs) => { if (live) setCsList(xs.map((x) => x.changeSet)); }).catch(() => {});
+    return () => { live = false; };
+  }, [currentSystemId, csListKey, m.projection?.staged]);
+  // Tree rows carry the selected Change Set's mark (+ / − / ~) for each element it touched.
+  const markedRows = useMemo(() => rows.map((r) => {
+    const ch = r.id != null && allById[r.id]?.change;
+    return ch ? { ...r, change: ch } : r;
+  }), [rows, allById]);
+  // Filter Model Tree: narrow what is drawn; selection and expand state are untouched.
+  const filtered = useMemo(() => filterRows(markedRows, treeFilter), [markedRows, treeFilter]);
+  const filterInfo = !filtered.active || filtered.matches === 0 ? "" :
+    `${filtered.matches} match${filtered.matches === 1 ? "" : "es"}` +
+    (unopenedSystems ? ` · ${unopenedSystems} System${unopenedSystems === 1 ? "" : "s"} not opened, matched by name only` : "");
+
   return (
     <div style={{ minHeight: "100vh", background: C.bg, color: C.text, display: "flex", flexDirection: "column" }}>
       <TopBar
         crumbs={crumbs.length ? crumbs : [{ label: "Meanings", pick: () => {}, active: true }]}
+        projectionControl={currentSystemId ? (
+          <ProjectionSelect
+            changeSets={csList}
+            value={openChangeSet && (!m.projection || m.projection.systemId === currentSystemId) ? openChangeSet : ""}
+            onChange={(id) => setOpenChangeSet(id || null)}
+          />
+        ) : null}
         totalWrong={totalWrong}
         totalGaps={totalGaps}
         onCheck={() => m.runCheck(currentSystemId)}
@@ -521,6 +587,43 @@ export function App() {
         copied={copied}
         saved={check ? `Checked: ${check.contradictions?.length || 0} contradiction(s), ${check.gaps?.length || 0} gap(s)` : "Validated by Contour on save"}
       />
+
+      {(m.projection || m.projectionMissing) && (
+        <ProjectionBanner
+          projection={m.projection}
+          missing={m.projectionMissing}
+          busy={projBusy}
+          onCommit={async () => {
+            setProjBusy(true);
+            const ok = await m.commitProjection();
+            setProjBusy(false);
+            if (ok) { setOpenChangeSet(null); setCsListKey((k) => k + 1); }
+          }}
+          onRevert={async () => {
+            if (!window.confirm(`Revert “${m.projection.title}”? The Change Set and every change staged in it are deleted. This cannot be undone.`)) return;
+            setProjBusy(true);
+            const ok = await m.revertProjection();
+            setProjBusy(false);
+            if (ok) { setOpenChangeSet(null); setCsListKey((k) => k + 1); }
+          }}
+          onLeave={() => setOpenChangeSet(null)}
+        />
+      )}
+
+      {startDialog && (
+        <StartChangeSetDialog
+          onCancel={() => setStartDialog(null)}
+          onStart={async ({ title, ticket, name }) => {
+            setModelerName(name);
+            try {
+              const id = await m.startChangeSet({ systemId: startDialog.systemId, title, ticket, first: startDialog.payload || undefined });
+              setStartDialog(null);
+              setOpenChangeSet(id);
+              setCsListKey((k) => k + 1);
+            } catch { /* surfaced by useModel */ }
+          }}
+        />
+      )}
 
       {m.error && (
         <div style={{ background: C.redBg, color: C.red, padding: "10px 24px", fontSize: 14, display: "flex", justifyContent: "space-between" }}>
@@ -531,11 +634,12 @@ export function App() {
 
       <div style={{ display: "flex", flexWrap: "wrap", flex: 1, alignItems: "stretch" }}>
         <Tree
-          rows={rows}
+          rows={filtered.rows}
           selected={current?.id}
           onSelect={setSel}
           onToggle={toggle}
-          footer={
+          filter={{ value: treeFilter, onChange: setTreeFilter, info: filterInfo }}
+          footer={filtering ? null :
             <button onClick={createSystem}
               style={{ textAlign: "left", background: "transparent", border: 0, color: C.accent, textTransform: "uppercase", letterSpacing: "0.4px", fontWeight: 500, borderRadius: 4, padding: "0 10px", minHeight: 36, fontSize: 13, cursor: "pointer" }}>
               + New System
@@ -564,6 +668,16 @@ export function App() {
             systemNameById={systemNameById}
             view={pane}
             onView={setPane}
+            readOnly={projectionReadOnly || current.change === "removed" || (draft && !draftHere)}
+            readOnlyReason={current.change === "removed"
+              ? "This element is removed in the selected Change Set — shown as it last was; read-only."
+              : projectionReadOnly ? `Read-only: viewing the committed Change Set “${m.projection.title}” over the current baseline. Choose Baseline to edit.`
+              : draft && !draftHere ? `The open Change Set “${m.projection.title}” belongs to another System; go back to the baseline to edit this one.` : ""}
+            draftTitle={draft ? m.projection.title : null}
+            onStartChangeSet={currentSystemId && !draft ? (payload) => setStartDialog({ payload, systemId: currentSystemId }) : undefined}
+            openChangeSet={openChangeSet}
+            onOpenChangeSet={setOpenChangeSet}
+            onGoTo={goTo}
           />
         )}
 
