@@ -244,6 +244,38 @@ textarea.in{height:auto;padding:12px 14px;font-size:15px;line-height:1.5;resize:
 .sheet-sec{margin:24px 16px;display:flex;flex-direction:column;gap:14px}
 .sheet-sec h2{margin:0;font-size:12px;letter-spacing:.8px;color:var(--c-dim);font-weight:500}
 .demo{display:flex;flex-wrap:wrap;gap:16px;align-items:center;background:var(--c-bg);border:1px solid var(--c-line);border-radius:var(--r);padding:20px}
+
+/* refinements: exact real-UI parts */
+.ghost{background:transparent;border:1px solid var(--c-line-strong);color:var(--c-dim);border-radius:var(--r);height:36px;padding:0 10px;font-size:12px;cursor:pointer}
+.ghost.acc{border-color:var(--c-accent-line);color:var(--c-accent)}.ghost.lg{height:40px;padding:0 12px;font-size:13px}
+.rail{display:flex;flex-direction:column;gap:8px;margin-left:4px;border-left:2px solid var(--c-line);padding-left:14px}
+.col2{display:flex;flex-direction:column;gap:6px}
+.chk{display:inline-flex;align-items:center;gap:6px;font-size:13px;min-height:36px}.chk input{width:18px;height:18px;accent-color:var(--c-accent)}
+.tn{font-family:var(--mono);font-size:12px;color:var(--c-accent);background:var(--c-code);border-radius:var(--r);padding:4px 8px}
+.gtitle{font-size:12px;letter-spacing:.96px;color:var(--c-dim)}
+.seg{display:inline-flex}.seg button{height:32px;padding:0 14px;background:transparent;color:var(--c-dim);border:1px solid var(--c-line-strong);font-size:12px;font-weight:500;letter-spacing:.4px;text-transform:uppercase;cursor:pointer}
+.seg .l{border-radius:4px 0 0 4px}.seg .r{border-radius:0 4px 4px 0;border-left:0}.seg .on{background:var(--c-accent-bg);color:var(--c-accent);border-color:var(--c-accent-line)}
+.seg2{display:inline-flex;gap:2px;background:var(--c-panel);border:1px solid var(--c-line);border-radius:var(--r);padding:2px}
+.seg2 button{background:transparent;color:var(--c-dim);border:1px solid transparent;border-radius:3px;padding:6px 16px;font-size:13px;font-weight:500;cursor:pointer}
+.seg2 button.on{background:var(--c-accent-bg);color:var(--c-accent);border-color:var(--c-accent)}
+.seg2 button.on:last-child{background:var(--c-amber-bg);color:var(--c-amber);border-color:var(--c-amber)}
+.lnk{background:transparent;border:0;padding:0;color:var(--c-teal);font-size:13px;cursor:pointer;text-align:left}
+.lab{display:flex;gap:8px;align-items:center;color:var(--c-dim);font-size:13px}
+.d{color:var(--c-dim);font-size:13px}
+.vlist,.cslist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.vrow{display:flex;gap:12px;align-items:baseline;padding:8px 12px;border-radius:var(--r);background:var(--c-panel);border:1px solid var(--c-line)}
+.vrow.sel{border-color:var(--c-accent-line)}
+.ccard{background:var(--c-panel);border:1px solid var(--c-line);border-radius:var(--r);padding:10px 14px}
+.ccard header{display:flex;gap:10px;align-items:center;margin-bottom:6px}
+.ccard p{margin:0;font-size:13px;color:var(--c-dim)}
+.cv{margin:0 0 6px;font-family:var(--mono);font-size:12px;white-space:pre-wrap;background:var(--c-code);border-radius:var(--r);padding:6px 8px}
+.kchip{font-size:12px;font-weight:500;text-transform:uppercase;letter-spacing:.4px;border-radius:var(--r-chip);padding:2px 10px}
+.kchip.added{color:var(--c-green);background:var(--c-green-bg)}.kchip.changed{color:var(--c-amber);background:var(--c-amber-bg)}.kchip.removed{color:var(--c-red);background:var(--c-red-bg)}
+.csrow{width:100%;text-align:left;display:flex;gap:12px;align-items:center;cursor:pointer;padding:10px 12px;border-radius:var(--r);background:var(--c-panel);border:1px solid var(--c-line)}
+.csrow.open{border-color:var(--c-accent-line)}
+.schip{font-size:12px;font-weight:500;text-transform:uppercase;letter-spacing:.4px;border-radius:var(--r-chip);padding:2px 10px}
+.rev{display:flex;flex-direction:column;gap:14px;padding:12px 0 4px 16px;border-left:2px solid var(--c-accent-line);margin:6px 0 10px}
+.verdict{background:var(--c-panel);border:1px solid var(--c-line);border-radius:var(--r);padding:8px 12px;font-size:14px}
 </style>
 </head>
 <body>
@@ -260,6 +292,7 @@ textarea.in{height:auto;padding:12px 14px;font-size:15px;line-height:1.5;resize:
   <button data-s="bundle">Bundle</button>
   <button data-s="dia">Diagram</button>
   <button data-s="hist">History</button>
+  <button data-s="chg">Changes</button>
   <button data-s="cs">Change Set</button>
 </nav>
 
@@ -506,105 +539,45 @@ textarea.in{height:auto;padding:12px 14px;font-size:15px;line-height:1.5;resize:
 </div></div></section>
 
 <!-- ═════════════ INTERFACE ═════════════ -->
-<section class="screen" id="s-iface"><div class="frame"><div class="shell">
-  <aside class="tree" id="tree-iface"></aside>
-  <main class="editor">
-    <div style="display:flex;flex-direction:column;gap:8px"><span class="kind">Interface</span><input class="name" value="Orders API"></div>
-    <div class="vtabs"><button class="on">Form</button><button>Diagram</button><button>History</button></div>
-    <div class="field area"><label>Description</label><textarea class="in" rows="3">The channel customers use to place and cancel orders.</textarea></div>
-    <div class="hrow" style="gap:16px">
-      <div class="field" style="flex:1 1 220px"><label>Serves</label><select class="sel-ctl"><option>Customer</option></select><span class="help">The one caller this channel is for.</span></div>
-      <div class="field" style="flex:1 1 220px"><label>Component (derived)</label><input class="in" value="order-service" disabled></div>
-    </div>
-    <div class="sec"><div class="sechead"><b>Binding</b><span>Style and the keys it interprets.</span></div>
-      <div class="field" style="max-width:260px"><label>Style</label><select class="sel-ctl"><option>OpenAPI</option></select></div>
-      <div class="hrow"><input class="in dense" style="flex:0 1 200px" value="basePath"><input class="in dense" style="flex:1 1 240px" value="/orders/v1"><button class="icon">✕</button></div>
-      <button class="add sm">+ Add key</button></div>
-    <div class="sec"><div class="sechead"><b>Exposes</b><span>The Functions it makes reachable.</span></div>
-      <div class="block">
-        <div class="hrow"><div class="field" style="flex:1 1 200px"><label>Function</label><select class="sel-ctl dense"><option>Cancel Order</option></select></div><div class="field" style="flex:1 1 200px"><label>Operation</label><input class="in dense mono" value="DELETE /orders/{id}"></div><button class="icon">✕</button></div>
-        <span class="blabel">REQUEST</span><div class="preview">{ id: uuid }</div>
-        <span class="blabel">RESPONSES</span>
-        <div class="hrow"><span style="flex:0 1 150px;font-weight:500;font-size:13px">Cancelled</span><input class="in dense" style="flex:0 1 80px" value="200"><input class="in dense mono" style="flex:1 1 200px" value="Order { id, status }"></div>
-        <div class="hrow"><span style="flex:0 1 150px;font-weight:500;font-size:13px">Already Shipped</span><input class="in dense" style="flex:0 1 80px" value="409"><input class="in dense mono" style="flex:1 1 200px" placeholder="(no body)"></div>
-      </div>
-      <button class="add lg">+ Expose a Function</button></div>
-    <div class="savebar"><button class="btn primary">Save</button></div>
-  </main>
-  <aside class="inspector"><div class="igroup"><span class="ilabel">STILL TO FILL IN</span><div style="display:flex;gap:10px;align-items:center;color:var(--c-green)"><i class="dot g" style="width:10px;height:10px"></i>Nothing missing here</div></div></aside>
-</div></div></section>
+<section class="screen" id="s-iface"><div class="frame"><div class="shell"><aside class="tree" id="tree-iface"></aside><main class="editor"><div style="display:flex;flex-direction:column;gap:8px"><span class="kind">Interface</span><input class="name" value="Orders API"></div><div class="vtabs"><button class="on">Form</button><button class="">Diagram</button><button class="">History</button></div><div class="field area"><label>Description</label><textarea class="in" rows="3">The channel customers use to place and cancel orders.</textarea></div><div class="sec"><div class="sechead"><b>Serves: the one caller this channel is for</b><span>An Actor of this System, or System for this System’s own Components.</span></div><div class="field" style="max-width:320px"><label>Serves</label><select class="sel-ctl"><option>Customer</option></select></div></div><div class="sec"><div class="sechead"><b>Binding: the channel’s technology</b><span>style is fixed; every other key is interpreted by that style.</span></div><div class="field" style="max-width:320px"><label>Style</label><input class="in" value="OpenAPI" list="x"></div>
+ <div class="hrow"><input class="in dense" style="flex:0 1 200px" placeholder="key (e.g. base, auth, errors)" value="base"><span style="color:var(--c-dim)">:</span><input class="in dense" style="flex:1 1 240px" value="/orders/v1"><button class="icon">✕</button></div>
+ <div class="hrow"><input class="in dense" style="flex:0 1 200px" value="auth"><span style="color:var(--c-dim)">:</span><input class="in dense" style="flex:1 1 240px" value="OAuth2 bearer"><button class="icon">✕</button></div>
+ <button class="add sm">+ Add binding key</button></div><div class="sec"><div class="sechead"><b>Exposes: the Functions it makes reachable</b><span>Each with its operation, request and per-outcome responses. <span style="color:var(--c-dim)">Sits on <span style="color:var(--c-text)">order-service</span></span></span></div>
+ <div class="block">
+  <div class="hrow" style="align-items:flex-end"><div class="field" style="flex:1 1 220px"><label>Function</label><select class="sel-ctl"><option>Cancel Order</option></select></div><button class="ghost acc lg">Open ›</button><button class="icon lg">✕</button></div>
+  <div class="field" style="max-width:420px"><label>Operation</label><input class="in" value="DELETE /{id}"><span class="help">In the style’s own terms (e.g. GET /{id}, GetOrder).</span></div>
+  <div class="rail"><span class="muted">Request: what the caller sends.</span>
+    <div class="block" style="background:var(--c-bg)"><span class="blabel">REQUEST FIELDS</span><div class="fld"><input class="in dense" style="flex:0 1 150px" value="id"><select class="sel-ctl dense" style="flex:0 1 230px"><option>Basic type</option></select><select class="sel-ctl dense" style="flex:0 1 140px"><option>uuid</option></select><select class="sel-ctl dense" style="flex:0 1 170px"><option>Single value</option></select><label class="chk"><input type="checkbox"> Optional</label><code class="tn">id: uuid</code><button class="icon">✕</button></div><button class="add sm">+ Add field</button></div>
+    <div class="col2"><span class="muted">As written in Contour</span><div class="preview">{ id: uuid }</div></div></div>
+  <div class="rail"><span class="muted">Responses: what the caller gets back for each outcome.</span>
+    <div class="block on-panel" style="padding:10px 12px;gap:8px"><div class="hrow"><span style="flex:0 1 180px;font-size:13px;font-weight:500">Cancelled</span><span style="color:var(--c-dim)">→</span><input class="in dense" style="flex:0 1 200px" placeholder="e.g. 200, 404, OK, NOT_FOUND" value="200"><button class="ghost">Remove body</button><button class="icon">✕</button></div><div class="rail"><div class="preview">Order { id, status }</div></div></div><div class="block on-panel" style="padding:10px 12px;gap:8px"><div class="hrow"><span style="flex:0 1 180px;font-size:13px;font-weight:500">Already Shipped</span><span style="color:var(--c-dim)">→</span><input class="in dense" style="flex:0 1 200px" placeholder="e.g. 200, 404, OK, NOT_FOUND" value="409"><button class="ghost acc">+ Body</button><button class="icon">✕</button></div></div><div class="block on-panel" style="padding:10px 12px;gap:8px"><div class="hrow"><span style="flex:0 1 180px;font-size:13px;font-weight:500">Not Found</span><span style="color:var(--c-dim)">→</span><input class="in dense" style="flex:0 1 200px" placeholder="e.g. 200, 404, OK, NOT_FOUND" value=""><button class="ghost acc">+ Body</button><button class="icon">✕</button></div></div></div>
+ </div>
+ <button class="add lg">+ Expose a Function</button></div><div class="savebar"><button class="btn primary">Save</button><span class="hint" style="font-size:13px">Unsaved changes — Contour will validate on save.</span></div></main><aside class="inspector"><div class="igroup"><span class="ilabel">STILL TO FILL IN</span><div style="display:flex;gap:10px;align-items:center;color:var(--c-green)"><i class="dot g" style="width:10px;height:10px"></i>Nothing missing here</div></div></aside></div></div></section>
 
 <!-- ═════════════ DATA OBJECT ═════════════ -->
-<section class="screen" id="s-data"><div class="frame"><div class="shell">
-  <aside class="tree" id="tree-data"></aside>
-  <main class="editor">
-    <div style="display:flex;flex-direction:column;gap:8px"><span class="kind">Data Object</span><input class="name" value="Order"></div>
-    <div class="vtabs"><button class="on">Form</button><button>Diagram</button><button>History</button></div>
-    <div class="field area"><label>What is it?</label><textarea class="in" rows="3">A customer’s purchase, from placement to delivery.</textarea></div>
-    <div class="shape">
-      <div class="sechead"><b>Schema</b><span>Fields, in Contour core type notation.</span></div>
-      <div class="block">
-        <span class="blabel">ORDER</span>
-        <div class="fld"><input class="in dense nm" value="id"><select class="sel-ctl dense kd"><option>uuid</option></select><label class="toggle"><input type="checkbox"> list</label><label class="toggle"><input type="checkbox"> optional</label><button class="icon">✕</button></div>
-        <div class="fld"><input class="in dense nm" value="status"><select class="sel-ctl dense kd"><option>enum</option></select><label class="toggle"><input type="checkbox"> list</label><label class="toggle"><input type="checkbox"> optional</label><button class="icon">✕</button></div>
-        <div class="fld"><input class="in dense nm" value="items"><select class="sel-ctl dense kd"><option>nested type: Order.Item</option></select><label class="toggle"><input type="checkbox" checked> list</label><label class="toggle"><input type="checkbox"> optional</label><button class="icon">✕</button></div>
-        <button class="add sm">+ Add field</button>
-      </div>
-      <div class="block">
-        <span class="blabel">ORDER.ITEM</span>
-        <div class="fld"><input class="in dense nm" value="sku"><select class="sel-ctl dense kd"><option>string</option></select><button class="icon">✕</button></div>
-        <div class="fld"><input class="in dense nm" value="quantity"><select class="sel-ctl dense kd"><option>int</option></select><button class="icon">✕</button></div>
-        <button class="add sm">+ Add field</button>
-      </div>
-      <span class="blabel">AS WRITTEN IN CONTOUR</span>
-      <div class="preview">Order {
+<section class="screen" id="s-data"><div class="frame"><div class="shell"><aside class="tree" id="tree-data"></aside><main class="editor"><div style="display:flex;flex-direction:column;gap:8px"><span class="kind">Data Object</span><input class="name" value="Order"></div><div class="vtabs"><button class="on">Form</button><button class="">Diagram</button><button class="">History</button></div><div class="field area"><label>What is it?</label><textarea class="in" rows="3">A customer’s purchase, from placement to delivery.</textarea></div><div class="shape">
+ <div class="hrow" style="justify-content:space-between"><b style="font-size:13px;font-weight:500">Schema</b><div class="seg"><button class="on l">Describe fields</button><button class="r">Link to an existing spec</button></div></div>
+ <span class="muted">Core type notation: string · integer · decimal · boolean · uuid · date-time · enum(a, b) · T[] · T[1..] · T? · Order · Order.Line Item · Order { id, status }</span>
+ <div class="block"><span class="gtitle">FIELDS</span><div class="fld"><input class="in dense" style="flex:0 1 150px" value="id"><select class="sel-ctl dense" style="flex:0 1 230px"><option>Basic type</option></select><select class="sel-ctl dense" style="flex:0 1 140px"><option>uuid</option></select><select class="sel-ctl dense" style="flex:0 1 170px"><option>Single value</option></select><label class="chk"><input type="checkbox" > Optional</label><code class="tn">id: uuid</code><button class="icon">✕</button></div><div class="fld"><input class="in dense" style="flex:0 1 150px" value="status"><select class="sel-ctl dense" style="flex:0 1 230px"><option>One of a fixed set · enum</option></select><input class="in dense" style="flex:1 1 200px" value="Placed, Cancelled, Shipped"><select class="sel-ctl dense" style="flex:0 1 170px"><option>Single value</option></select><label class="chk"><input type="checkbox" > Optional</label><code class="tn">status: enum(Placed, Cancelled, Shipped)</code><button class="icon">✕</button></div><div class="fld"><input class="in dense" style="flex:0 1 150px" value="items"><select class="sel-ctl dense" style="flex:0 1 230px"><option>Nested type · Owner.Type</option></select><select class="sel-ctl dense" style="flex:0 1 200px"><option>Order.Line Item</option></select><select class="sel-ctl dense" style="flex:0 1 170px"><option>List, at least one · [1..]</option></select><label class="chk"><input type="checkbox" > Optional</label><code class="tn">items: Order.Line Item[1..]</code><button class="icon">✕</button></div><div class="fld"><input class="in dense" style="flex:0 1 150px" value="customer"><select class="sel-ctl dense" style="flex:0 1 230px"><option>Data Object</option></select><select class="sel-ctl dense" style="flex:0 1 200px"><option>Customer</option></select><select class="sel-ctl dense" style="flex:0 1 170px"><option>Single value</option></select><label class="chk"><input type="checkbox" > Optional</label><code class="tn">customer: Customer</code><button class="icon">✕</button></div><div class="fld"><input class="in dense" style="flex:0 1 150px" value="note"><select class="sel-ctl dense" style="flex:0 1 230px"><option>Basic type</option></select><select class="sel-ctl dense" style="flex:0 1 140px"><option>string</option></select><select class="sel-ctl dense" style="flex:0 1 170px"><option>Single value</option></select><label class="chk"><input type="checkbox" checked> Optional</label><code class="tn">note?: string</code><button class="icon">✕</button></div><button class="add sm">+ Add field</button></div>
+ <div class="block"><div class="hrow"><div class="field" style="flex:0 1 260px"><label>Nested type</label><input class="in" style="font-weight:500" value="Line Item"></div><span class="muted">Defined once, here; other schemas refer to it as Order.Line Item.</span><span class="spacer"></span><button class="icon">✕</button></div><div class="fld"><input class="in dense" style="flex:0 1 150px" value="sku"><select class="sel-ctl dense" style="flex:0 1 230px"><option>Basic type</option></select><select class="sel-ctl dense" style="flex:0 1 140px"><option>string</option></select><select class="sel-ctl dense" style="flex:0 1 170px"><option>Single value</option></select><label class="chk"><input type="checkbox" > Optional</label><code class="tn">sku: string</code><button class="icon">✕</button></div><div class="fld"><input class="in dense" style="flex:0 1 150px" value="quantity"><select class="sel-ctl dense" style="flex:0 1 230px"><option>Basic type</option></select><select class="sel-ctl dense" style="flex:0 1 140px"><option>integer</option></select><select class="sel-ctl dense" style="flex:0 1 170px"><option>Single value</option></select><label class="chk"><input type="checkbox" > Optional</label><code class="tn">quantity: integer</code><button class="icon">✕</button></div><button class="add sm">+ Add field</button></div>
+ <button class="add">+ Add nested type</button>
+ <div class="col2"><span class="muted">As written in Contour</span><div class="preview">Order {
   id: uuid
-  status: Placed | Cancelled | Shipped
-  items: Order.Item[1..]
+  status: enum(Placed, Cancelled, Shipped)
+  items: Order.Line Item[1..]
+  customer: Customer
+  note?: string
 }
-Order.Item { sku: string, quantity: int }</div>
-    </div>
-    <div class="savebar"><button class="btn primary">Save</button></div>
-  </main>
-  <aside class="inspector"><div class="igroup"><span class="ilabel">STILL TO FILL IN</span><div style="display:flex;gap:10px;align-items:center;color:var(--c-green)"><i class="dot g" style="width:10px;height:10px"></i>Nothing missing here</div></div>
-    <div class="igroup" style="gap:10px"><span class="ilabel">USED BY FUNCTIONS</span><div class="chips"><button class="ref">Place Order</button><button class="ref">Cancel Order</button></div></div></aside>
-</div></div></section>
+Order.Line Item { sku: string, quantity: integer }</div></div></div>
+ <div class="savebar"><button class="btn primary">Save</button></div></main><aside class="inspector"><div class="igroup"><span class="ilabel">STILL TO FILL IN</span><div style="display:flex;gap:10px;align-items:center;color:var(--c-green)"><i class="dot g" style="width:10px;height:10px"></i>Nothing missing here</div></div><div class="igroup" style="gap:10px"><span class="ilabel">USED BY FUNCTIONS</span><div class="chips"><button class="ref">Place Order</button><button class="ref">Cancel Order</button></div></div></aside></div></div></section>
 
 <!-- ═════════════ REQUIREMENT / GUARDRAIL ═════════════ -->
-<section class="screen" id="s-req"><div class="frame"><div class="shell">
-  <aside class="tree" id="tree-req"></aside>
-  <main class="editor">
-    <div style="display:flex;flex-direction:column;gap:8px"><span class="kind">Requirement</span><input class="name" value="Refund Follows Cancellation"><span class="hint">Defined once, then referenced by name. A positive obligation.</span></div>
-    <div class="field area"><label>What must be true of anything that refers to it?</label><textarea class="in" rows="3">Whenever an order is cancelled after payment, the payment is refunded in full.</textarea></div>
-    <div class="hrow" style="gap:16px">
-      <div class="field" style="flex:1 1 220px"><label>Home</label><input class="in" value="System: Order Management" disabled></div>
-      <div class="field" style="flex:1 1 220px"><label>Category</label><select class="sel-ctl"><option>Payments</option></select></div>
-      <div class="field" style="flex:1 1 220px"><label>Status</label><select class="sel-ctl"><option>Active</option></select></div>
-    </div>
-    <div class="sec"><span class="sec-title">Part of</span><div class="chips"><span class="chip bn"><button class="o">Payment Rules</button></span></div></div>
-    <div class="savebar"><button class="btn primary">Save</button><button class="btn danger">Delete</button></div>
-  </main>
-  <aside class="inspector"><div class="igroup" style="gap:10px"><span class="ilabel">APPLIES TO</span><div class="chips"><button class="ref">Cancel Order</button><button class="ref">Place Order</button></div></div></aside>
-</div></div></section>
+<section class="screen" id="s-req"><div class="frame"><div class="shell"><aside class="tree" id="tree-req"></aside><main class="editor"><div style="display:flex;flex-direction:column;gap:8px"><span class="kind">Requirement</span><input class="name" value="Refund Follows Cancellation"><span class="hint">Defined once, then referenced by name. A positive obligation.</span></div><div class="field area"><label>What must be true of anything that refers to it?</label><textarea class="in" rows="3">Whenever an order is cancelled after payment, the payment is refunded in full.</textarea></div><div class="hrow" style="gap:16px;align-items:flex-end"><div class="field" style="flex:1 1 240px"><label>Category (optional)</label><input class="in" value="Payments"><span class="help">Groups related rules, e.g. Security or Data protection.</span></div><div style="display:flex;flex-direction:column;gap:4px"><span class="muted">Status</span><div class="seg2"><button class="on">Active</button><button>Deprecated</button></div></div></div>
+ <div class="hrow" style="gap:6px 24px;font-size:13px;color:var(--c-dim)"><span>Home: <span style="color:var(--c-text)">System: Order Management</span></span><span>Part of: <button class="lnk">Payment Rules</button></span></div><div class="savebar"><button class="btn primary">Save</button><button class="btn danger">Delete</button></div></main><aside class="inspector"><div class=igroup style=gap:10px><span class=ilabel>APPLIES TO</span><div class=chips><button class=ref>Cancel Order</button><button class=ref>Place Order</button></div></div></aside></div></div></section>
 
 <!-- ═════════════ BUNDLE ═════════════ -->
-<section class="screen" id="s-bundle"><div class="frame"><div class="shell">
-  <aside class="tree" id="tree-bundle"></aside>
-  <main class="editor">
-    <div style="display:flex;flex-direction:column;gap:8px"><span class="kind">Bundle</span><input class="name" value="Payment Rules"><span class="hint">Named for what the rules are for. Applied whole wherever it is listed.</span></div>
-    <div class="field area"><label>What are these rules for, together?</label><textarea class="in" rows="3">Everything that must hold wherever money moves.</textarea></div>
-    <div class="rg">
-      <div class="col"><b style="font-size:13px;font-weight:500">Requirements</b><div class="chips"><span class="chip req"><button class="o">Refund Follows Cancellation</button><button class="x">✕</button></span></div><div class="attach"><select class="sel-ctl"><option>Attach existing…</option></select></div></div>
-      <div class="col"><b style="font-size:13px;font-weight:500">Guardrails</b><div class="chips"><span class="chip gr"><button class="o">No Card Data Stored</button><button class="x">✕</button></span></div><div class="attach"><select class="sel-ctl"><option>Attach existing…</option></select></div></div>
-      <div class="col"><b style="font-size:13px;font-weight:500">Includes Bundles</b><div class="chips"><span class="muted" style="font-size:13px;line-height:36px">None.</span></div><div class="attach"><select class="sel-ctl"><option>Attach existing…</option></select></div></div>
-    </div>
-    <div class="sec"><span class="sec-title">Resolved contents <small>(everything this Bundle brings, including included Bundles)</small></span>
-      <div class="block"><div class="hrow"><span class="chip req"><button class="o">Refund Follows Cancellation</button></span><span class="muted">Requirement · direct</span></div>
-        <div class="hrow"><span class="chip gr"><button class="o">No Card Data Stored</button></span><span class="muted">Guardrail · direct</span></div></div></div>
-    <div class="savebar"><button class="btn primary">Save</button><button class="btn danger">Delete</button></div>
-  </main>
-  <aside class="inspector"><div class="igroup" style="gap:10px"><span class="ilabel">APPLIED BY</span><div class="chips"><button class="ref">Cancel Order</button><button class="ref">Component order-service</button></div></div></aside>
-</div></div></section>
+<section class="screen" id="s-bundle"><div class="frame"><div class="shell"><aside class="tree" id="tree-bundle"></aside><main class="editor"><div style="display:flex;flex-direction:column;gap:8px"><span class="kind">Bundle</span><input class="name" value="Payment Rules"><span class="hint">Named for what the rules are for. Applied whole wherever it is listed.</span></div><div class="field area"><label>What are these rules for, together?</label><textarea class="in" rows="3">Everything that must hold wherever money moves.</textarea></div><div class="hrow" style="gap:16px;align-items:flex-end"><div class="field" style="flex:1 1 240px"><label>Category (optional)</label><input class="in" value="Payments"><span class="help">Groups related rules, e.g. Security or Data protection.</span></div><div style="display:flex;flex-direction:column;gap:4px"><span class="muted">Status</span><div class="seg2"><button class="on">Active</button><button>Deprecated</button></div></div></div>
+ <div class="hrow" style="gap:6px 24px;font-size:13px;color:var(--c-dim)"><span>Home: <span style="color:var(--c-text)">System: Order Management</span></span><span>Part of: <span style="color:var(--c-text)">no Bundle</span></span></div><div class="sec"><div class="sechead"><b>What it holds</b><span>Applied whole wherever an element lists this Bundle.</span></div><div class="rg"><div class="col"><b style="font-size:13px;font-weight:500">Requirements</b><span class="blurb">What everything this Bundle is attached to must achieve.</span><div class="chips"><span class="chip req"><button class="o">Refund Follows Cancellation</button><button class="x">✕</button></span></div><div class="attach"><select class="sel-ctl"><option>Attach existing…</option></select><button class="add lg">New</button></div></div><div class="col"><b style="font-size:13px;font-weight:500">Guardrails</b><span class="blurb">Boundaries everything this Bundle is attached to must stay inside.</span><div class="chips"><span class="chip gr"><button class="o">No Card Data Stored</button><button class="x">✕</button></span></div><div class="attach"><select class="sel-ctl"><option>Attach existing…</option></select><button class="add lg">New</button></div></div><div class="col"><b style="font-size:13px;font-weight:500">Bundles</b><span class="blurb">Other Bundles applied whole as part of this one.</span><div class="chips"><span class="muted" style="font-size:13px;line-height:36px">None attached.</span></div><div class="attach"><select class="sel-ctl"><option>All attached</option></select><button class="add lg">New</button></div></div></div></div><div class="sec"><div class="sechead"><b>Resolved contents</b><span>Everything it applies, through the Bundles it includes. Read-only.</span></div><div class="block" style="gap:6px;padding:12px 16px"><div class="hrow" style="align-items:baseline;gap:2px 10px"><span style="font-size:11px;letter-spacing:.6px;color:var(--c-accent);min-width:92px">REQUIREMENT</span><button class="lnk" style="color:var(--c-text);font-size:14px">Refund Follows Cancellation</button><span class="muted">Payment Rules</span></div><div class="hrow" style="align-items:baseline;gap:2px 10px"><span style="font-size:11px;letter-spacing:.6px;color:var(--c-purple);min-width:92px">GUARDRAIL</span><button class="lnk" style="color:var(--c-text);font-size:14px">No Card Data Stored</button><span class="muted">Payment Rules</span></div><div class="hrow" style="align-items:baseline;gap:2px 10px"><span style="font-size:11px;letter-spacing:.6px;color:var(--c-accent);min-width:92px">REQUIREMENT</span><button class="lnk" style="color:var(--c-text);font-size:14px">Settle Within A Day</button><span class="muted">Payment Rules › Settlement Rules</span></div></div></div><div class="savebar"><button class="btn primary">Save</button><button class="btn danger">Delete</button></div></main><aside class="inspector"><div class=igroup style=gap:10px><span class=ilabel>APPLIED BY</span><div class=chips><button class=ref>Cancel Order</button><button class=ref>order-service</button></div></div></aside></div></div></section>
 
 <!-- ═════════════ DIAGRAM ═════════════ -->
 <section class="screen" id="s-dia"><div class="frame"><div class="shell">
@@ -641,27 +614,16 @@ Order.Item { sku: string, quantity: int }</div>
 </div></div></section>
 
 <!-- ═════════════ HISTORY ═════════════ -->
-<section class="screen" id="s-hist"><div class="frame"><div class="shell">
-  <aside class="tree" id="tree-hist"></aside>
-  <main class="editor">
-    <div style="display:flex;flex-direction:column;gap:8px"><span class="kind">Function</span><input class="name" value="Cancel Order"></div>
-    <div class="vtabs"><button>Form</button><button>Diagram</button><button class="on">History</button></div>
-    <div class="block" style="padding:0">
-      <div class="hist-item"><span class="v">v3</span><span>2026-12-10 14:02</span><span class="who">Mykhailo · “Add refund step”</span><span style="flex:1"></span><span class="pill amber">via Change Set: Refunds</span></div>
-      <div class="hist-item"><span class="v">v2</span><span>2026-11-28 09:40</span><span class="who">Mykhailo · “Name the outcomes”</span></div>
-      <div class="hist-item"><span class="v">v1</span><span>2026-11-20 16:15</span><span class="who">Mykhailo · created</span></div>
-    </div>
-    <div class="hrow" style="gap:16px"><div class="field" style="width:200px"><label>Compare</label><select class="sel-ctl dense"><option>v3</option></select></div><span style="color:var(--c-dim)">with</span><div class="field" style="width:200px"><label>Against</label><select class="sel-ctl dense"><option>v2</option></select></div></div>
-    <div class="block">
-      <div class="diffrow add"><span class="m">+</span><span>Step 2 added — uses Payments API / Refund Payment <span class="muted">· the code must now call the refund endpoint</span></span></div>
-      <div class="diffrow chg"><span class="m">~</span><span>Main result — “Cancelled” (was “Done”) <span class="muted">· rename the response status</span></span></div>
-      <div class="diffrow rem"><span class="m">−</span><span>Alternative “Too Late” removed</span></div>
-    </div>
-    <span class="muted">Read-only: History makes no write and offers no restore.</span>
-  </main>
-  <aside class="inspector"></aside>
-</div></div></section>
+<section class="screen" id="s-hist"><div class="frame"><div class="shell"><aside class="tree" id="tree-hist"></aside><main class="editor"><div style="display:flex;flex-direction:column;gap:8px"><span class="kind">Function</span><input class="name" value="Cancel Order"></div><div class="vtabs"><button class="">Form</button><button class="">Diagram</button><button class="on">History</button></div><section class="sec" style="gap:18px"><ol class="vlist"><li class="vrow sel"><span class="mono" style="color:var(--c-accent);min-width:40px">v3</span><span class="d" style="min-width:170px">2026-12-10 14:02</span><span class="d" style="min-width:130px">Mykhailo</span><span style="flex:1;font-size:14px">Add refund step<span style="margin-left:8px;font-size:13px;color:var(--c-dim)">via Change Set: <a href="#" style="color:var(--c-purple)">Refunds</a></span></span><span style="font-size:12px;color:var(--c-green)">current</span></li><li class="vrow sel"><span class="mono" style="color:var(--c-accent);min-width:40px">v2</span><span class="d" style="min-width:170px">2026-11-28 09:40</span><span class="d" style="min-width:130px">Mykhailo</span><span style="flex:1;font-size:14px">Name the outcomes</span></li><li class="vrow"><span class="mono" style="color:var(--c-accent);min-width:40px">v1</span><span class="d" style="min-width:170px">2026-11-20 16:15</span><span class="d" style="min-width:130px">author not recorded</span><span style="flex:1;font-size:14px"><span style="color:var(--c-faint)">no change note</span></span></li></ol>
+ <div class="hrow" style="gap:12px"><label class="lab">Compare <select class="sel-ctl" style="width:auto"><option>v2</option></select></label><label class="lab">with <select class="sel-ctl" style="width:auto"><option>v3</option></select></label></div>
+ <span class="muted">v2 → v3 — “Add refund step”</span>
+ <div class="sec"><article class="ccard"><header><span class="kchip added">added</span><b style="font-weight:500">Steps</b><span style="color:var(--c-accent)">uses Payments API / Refund Payment</span></header><pre class="cv">uses: Payments API / Refund Payment</pre><p>The code must now call the refund endpoint after the order is read.</p></article><article class="ccard"><header><span class="kchip changed">changed</span><b style="font-weight:500">Main result</b></header><pre class="cv">Done  →  Cancelled</pre><p>The response status is renamed; callers of the old value must be updated.</p></article><article class="ccard"><header><span class="kchip removed">removed</span><b style="font-weight:500">Outcomes</b><span style="color:var(--c-accent)">Too Late</span></header><pre class="cv">when: The order was cancelled twice.</pre><p>The “Too Late” branch is no longer produced; remove its handler.</p></article></div><span class="muted">Read-only: History makes no write and offers no restore.</span></section></main><aside class="inspector"></aside></div></div></section>
 
+<section class="screen" id="s-chg"><div class="frame"><div class="shell"><aside class="tree" id="tree-chg"></aside><main class="editor"><div style="display:flex;flex-direction:column;gap:8px"><span class="kind">System</span><input class="name" value="Order Management"></div><div class="vtabs"><button>Form</button><button>Diagram</button><button>History</button><button class="on">Changes</button></div><section class="sec" style="gap:18px"><div class="sechead"><b>Change Sets</b><span>Newest first. Open one to see it before and after.</span></div><ul class="cslist"><li><button class="csrow open"><span class="schip" style="color:var(--c-amber);background:color-mix(in srgb,var(--c-amber) 16%,transparent)">draft</span><span style="flex:1;font-size:14px">Refunds<span style="color:var(--c-dim);margin-left:8px">SHOP-214</span></span><span class="d">Mykhailo</span><span class="d" style="min-width:160px">2026-12-10 13:50</span></button></li><div class="rev"><div class="hrow" style="align-items:baseline;gap:10px"><b style="font-size:15px;font-weight:500">Cancel Order</b><span class="d">Function</span><button class="ghost acc" style="margin-left:auto">Open diagram with marks ›</button></div>
+ <article class="ccard"><header><span class="kchip added">added</span><b style="font-weight:500">Steps</b><span style="color:var(--c-accent)">uses Payments API / Refund Payment</span></header><p>The code must now call the refund endpoint.</p></article>
+ <div class="hrow" style="align-items:baseline;gap:10px"><b style="font-size:15px;font-weight:500">Refund Follows Cancellation</b><span class="d">Requirement</span><span style="color:var(--c-purple);font-size:12px">cascaded</span></div>
+ <span class="muted">Referenced by</span><ul style="margin:0;padding-left:18px;font-size:14px"><li>Place Order <span style="color:var(--c-dim)">(Function, Order Management)</span></li><li>Refund Payment <span style="color:var(--c-dim)">(Function, Payments)</span></li></ul>
+ <div class="verdict"><b style="color:var(--c-green);font-weight:500">Would commit cleanly.</b></div></div><li><button class="csrow"><span class="schip" style="color:var(--c-green);background:color-mix(in srgb,var(--c-green) 16%,transparent)">committed</span><span style="flex:1;font-size:14px">Order Notes<span style="color:var(--c-dim);margin-left:8px">SHOP-198</span></span><span class="d">Mykhailo</span><span class="d" style="min-width:160px">2026-11-28 09:40</span></button></li><li><button class="csrow"><span class="schip" style="color:var(--c-accent);background:color-mix(in srgb,var(--c-accent) 16%,transparent)">implemented</span><span style="flex:1;font-size:14px">Basket Rework<span style="color:var(--c-dim);margin-left:8px">SHOP-171</span></span><span class="d">Mykhailo</span><span class="d" style="min-width:160px">2026-11-02 11:12</span></button></li><li><button class="csrow"><span class="schip" style="color:var(--c-dim);background:color-mix(in srgb,var(--c-dim) 16%,transparent)">abandoned</span><span style="flex:1;font-size:14px">Gift Wrap<span style="color:var(--c-dim);margin-left:8px">SHOP-160</span></span><span class="d">Mykhailo</span><span class="d" style="min-width:160px">2026-10-21 15:30</span></button></li></ul><span class="muted">Read-only: the Console neither stages, commits nor abandons from here.</span></section></main><aside class="inspector"></aside></div></div></section>
 <!-- ═════════════ CHANGE SET ═════════════ -->
 <section class="screen" id="s-cs"><div class="frame">
   <div class="topbar">
@@ -706,7 +668,7 @@ const T = [
   {l:'Payments',sys:1,dot:'g'},
   {l:'Warehouse',sys:1,dot:'g'},
 ];
-const SEL = {fn:'Cancel Order',actor:'Customer',sys:'Order Management',iface:null,data:'Order',req:'Refund Follows Cancellation',bundle:null,dia:'Cancel Order',hist:'Cancel Order',cs:'Cancel Order'};
+const SEL = {chg:'Order Management',fn:'Cancel Order',actor:'Customer',sys:'Order Management',iface:null,data:'Order',req:'Refund Follows Cancellation',bundle:null,dia:'Cancel Order',hist:'Cancel Order',cs:'Cancel Order'};
 function tree(sel, cs){
   let h = '<input class="filter" placeholder="Filter by name">';
   T.forEach(r=>{

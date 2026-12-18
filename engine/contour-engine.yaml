@@ -958,7 +958,7 @@ System:
           view; the Diagram's History selector and the Changes tab select the same Change Set."
         designReference: "design/meanings-design.html — a self-contained HTML design sheet (tokens as CSS
           variables, the reusable parts, and every Meanings screen composed from them: Function, Actor,
-          System, Interface, Data Object, Requirement/Guardrail, Bundle, Diagram, History and Change Set,
+          System, Interface, Data Object, Requirement/Guardrail, Bundle, Diagram, History, Changes and the active Change Set,
           each with its tree, editor and inspector). It is the visual source of truth: an implementation
           rebuilt from this model reproduces that look, and a change to the look is made there first and
           then carried into designSystem below and the implementation's tokens."
