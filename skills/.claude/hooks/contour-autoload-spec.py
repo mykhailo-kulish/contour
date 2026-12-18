@@ -52,8 +52,19 @@ guard = os.path.join(os.environ.get("TMPDIR", "/tmp"),
 if os.path.exists(guard):
     sys.exit(0)
 
-spec_path = os.path.join(root, "contour.md")
-if not os.path.isfile(spec_path):
+# Find a local copy of the spec, first match wins: the project root, the hook's own
+# folder, then each skill's references/ folder and the skill folder itself.
+import glob
+hook_dir = os.path.dirname(os.path.abspath(__file__))
+skills_dir = os.path.join(os.path.dirname(hook_dir), "skills")
+candidates = [os.path.join(root, "contour.md"), os.path.join(hook_dir, "contour.md")]
+for skill in sorted(glob.glob(os.path.join(skills_dir, "*"))):
+    candidates += [os.path.join(skill, "references", "contour.md"), os.path.join(skill, "contour.md")]
+spec_path = next((c for c in candidates if os.path.isfile(c)), None)
+if not spec_path:
+    print("The request relates to the Contour framework, but no local contour.md was found "
+          "(looked in the project root, the hook folder, and each skill's references/ and folder). "
+          "Place a copy in one of them so the framework spec can be loaded.")
     sys.exit(0)
 
 try:

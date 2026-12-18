@@ -143,7 +143,9 @@ The Claude Code skills are the Kiro skills with the engine's MCP tool
 names in Claude Code's form (`mcp__contour-engine__…` instead of
 `mcp_contour_engine_…`). In Claude Code they run when a request matches
 their description, or directly as `/contour-reverse`,
-`/contour-verify` and `/contour-workshop`. Both hooks expect `contour.md` at the project root.
+`/contour-verify` and `/contour-workshop`. Both hooks look for a local `contour.md` in this order — the project root,
+the hook's own folder, then each skill's `references/` folder and the skill
+folder — and say so when none is found.
 
 ## The contour-engine
 
