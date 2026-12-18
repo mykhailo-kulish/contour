@@ -28,6 +28,7 @@ import {
   BaselineMoved, ChangeSetNotOpen, ElementRejected, InvalidDefinition, NameTaken, NoSuchChangeSet, NoSuchRevision,
   NotADraft, NotFound, OutsideChangeSetSystem, VersionConflict,
 } from "../core/errors.js";
+import * as bun from "../core/bundles.js";
 import type { ElementRow, DefinitionRow, RelationshipRow, RecordRow } from "../core/service.js";
 
 type Marked<T> = T & { change?: string };
@@ -41,7 +42,14 @@ const rel = (r: RelationshipRow) => ({
   to: { id: r.to_element_id, name: r.to_name, elementType: r.to_type, systemId: r.to_system_id },
 });
 const def = (d: Marked<DefinitionRow>) => ({
-  id: d.id, name: d.name, description: d.description, version: d.version, ...(d.change ? { change: d.change } : {}),
+  id: d.id, name: d.name, description: d.description, version: d.version,
+  systemId: d.system_id, bundleId: d.bundle_id, ...(d.bundle_name ? { bundle: d.bundle_name } : {}),
+  category: d.category, status: d.status, ...(d.change ? { change: d.change } : {}),
+});
+const bundleDto = (b: Marked<bun.BundleView>) => ({
+  id: b.id, name: b.name, description: b.description, version: b.version, systemId: b.system_id, category: b.category,
+  status: b.status, requirements: b.requirements, guardrails: b.guardrails, bundles: b.bundles,
+  ...(b.change ? { change: b.change } : {}),
 });
 const recordDto = (record: RecordRow | null) =>
   record ? { id: record.id, elementId: record.element_id, body: record.body } : null;
@@ -177,7 +185,7 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
   app.get("/bff/requirements", async (req, reply) => {
     try {
       const q = req.query as Record<string, string>;
-      return (await svc.searchRequirements(q.query || "")).map(def);
+      return (await svc.searchRequirements(q.query || "", q.systemId || null)).map(def);
     } catch (e) {
       return fail(reply, e);
     }
@@ -185,27 +193,45 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
   app.get("/bff/guardrails", async (req, reply) => {
     try {
       const q = req.query as Record<string, string>;
-      return (await svc.searchGuardrails(q.query || "")).map(def);
+      return (await svc.searchGuardrails(q.query || "", q.systemId || null)).map(def);
     } catch (e) {
       return fail(reply, e);
     }
   });
 
   // --- Open Model -> Resolve Requirements / Resolve Guardrails (through a Change Set, if any) ---
-  app.post("/bff/requirements/resolve", async (req, reply) => {
+  // A System's names resolve within that System: the Console names it (systemId), or the Change Set read through does.
+  const resolver = (kind: "Requirement" | "Guardrail" | "Bundle") => async (req: FastifyRequest, reply: FastifyReply) => {
     try {
-      const names = ((req.body as { names?: string[] })?.names) || [];
+      const body = (req.body as { names?: string[]; systemId?: string }) || {};
+      const names = body.names || [];
       const c = csOf(req);
-      return (c ? await proj.resolveRequirementsThrough(names, c) : await svc.resolveRequirements(names)).map(def);
+      if (kind === "Bundle") {
+        if (c) return (await proj.resolveBundlesThrough(names, c, body.systemId)).map(bundleDto);
+        return body.systemId ? (await bun.resolveBundles(names, body.systemId)).map(bundleDto) : [];
+      }
+      if (c) return (await (kind === "Requirement" ? proj.resolveRequirementsThrough : proj.resolveGuardrailsThrough)(names, c, body.systemId)).map(def);
+      if (!body.systemId) return [];
+      return (await (kind === "Requirement" ? svc.resolveRequirements : svc.resolveGuardrails)(names, body.systemId)).map(def);
+    } catch (e) {
+      return fail(reply, e);
+    }
+  };
+  app.post("/bff/requirements/resolve", resolver("Requirement"));
+  app.post("/bff/guardrails/resolve", resolver("Guardrail"));
+  app.post("/bff/bundles/resolve", resolver("Bundle"));
+  app.get("/bff/bundles", async (req, reply) => {
+    try {
+      const q = req.query as Record<string, string>;
+      return (await bun.searchBundles(q.query || "", q.systemId || null)).map(bundleDto);
     } catch (e) {
       return fail(reply, e);
     }
   });
-  app.post("/bff/guardrails/resolve", async (req, reply) => {
+  // What binds one element: its effective set with provenance (through a Change Set, if any).
+  app.get("/bff/effective/:id", async (req, reply) => {
     try {
-      const names = ((req.body as { names?: string[] })?.names) || [];
-      const c = csOf(req);
-      return (c ? await proj.resolveGuardrailsThrough(names, c) : await svc.resolveGuardrails(names)).map(def);
+      return await cs.resolveEffectiveSet((req.params as { id: string }).id, csOf(req));
     } catch (e) {
       return fail(reply, e);
     }
@@ -344,16 +370,18 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
   const define = (kind: "Requirement" | "Guardrail") => async (req: FastifyRequest, reply: FastifyReply) => {
     try {
       const id = (req.params as { id: string }).id;
-      const body = req.body as { name: string; description: string; changeSetId?: string };
+      const body = req.body as { name: string; description: string; changeSetId?: string; systemId?: string; bundleId?: string; category?: string | null; status?: string };
       if (body.changeSetId) {
         const staged = await cs.stageChange({
           changeSetId: body.changeSetId, targetKind: kind, operation: "store", id,
-          payload: { name: body.name, description: body.description }, stagedBy: modeler(req),
+          payload: { name: body.name, description: body.description, category: body.category, status: body.status }, stagedBy: modeler(req),
         });
         return { outcome: "Staged", definition: { id: staged.targetId, name: body.name, description: body.description, version: staged.baseVersion } };
       }
       const store = kind === "Requirement" ? svc.storeRequirement : svc.storeGuardrail;
-      const d = await store(id, body.name, body.description, { changedBy: modeler(req) });
+      const d = await store(id, body.name, body.description, {
+        changedBy: modeler(req), home: { systemId: body.systemId, bundleId: body.bundleId }, category: body.category, status: body.status,
+      });
       return { outcome: "Defined", definition: def(d) };
     } catch (e) {
       return fail(reply, e);

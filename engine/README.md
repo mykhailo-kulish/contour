@@ -64,6 +64,37 @@ Every edit is written through the core's validated Functions (gaps never block a
 save; only a contradiction is refused), so the Console never persists or
 validates on its own.
 
+## Contour v0.7: homes, Bundles and effective sets
+
+The engine implements the v0.7 organisation of Requirements and Guardrails (`contour.md` 3.6):
+
+- **One home per definition.** A Requirement or Guardrail belongs to a System, or is a member of a global
+  Bundle. Names are unique within the home, so `store_requirement` / `store_guardrail` take `systemId` or
+  `bundleId` when the definition is new, and `retrieve_*`, `delete_*`, `search_*` and `resolve_*` take the
+  home too (`resolve_*` need a `systemId`, or a `changeSetId`).
+- **Bundles.** `store_bundle`, `retrieve_bundle`, `delete_bundle`, `search_bundles`, `resolve_bundles`. A
+  System Bundle lists its System's own definitions by name; a global Bundle holds members of its own
+  (stored with `bundleId`). Bundles include Bundles (acyclic); Bundle names are unique across the library
+  and every System. Elements reference Bundles in a `bundles` list.
+- **Effective sets.** `resolve_effective_set` (and the Console inspector) report what binds an element:
+  Requirements bind only the element that references them; Guardrails also bind what it contains (System ->
+  everything, Component -> what it performs, owns, produces and the Interfaces on it); an Actor's rules bind
+  the Interfaces serving it. Each entry lists every path it arrived by. `preview_change_set` reports what each
+  element gains and loses.
+- **Check Model** runs check 11 (references resolve within reach, no Bundle includes itself) and reports
+  deprecated definitions in effect and redundant references as gaps.
+- **Change Sets** stage Requirements, Guardrails and System Bundles of their own System. A global Bundle and
+  its members belong to no System and are changed on their own (`store_bundle`, `store_requirement` with
+  `bundleId`).
+
+**Migration.** On first start after the upgrade, `migrate` runs `core/migrateV07.ts` once, in one
+transaction: a definition referenced by one System becomes that System's own; one referenced by several
+becomes the member of a global Bundle of one, named after it; one nothing references is parked in the global
+Bundle `Unassigned (pre-v0.7)`; definitions that exactly the same two or more elements reference are packed
+into a System Bundle. Elements that change are re-versioned (note "Contour v0.7 migration"); no effective set
+changes. References to names defined nowhere stay as they are and show up as contradictions. Test it on a copy
+first (`tests/bundles.test.ts` covers the rules; the migration was also run on a copy of the live data).
+
 ## Running it locally
 
 The local start composition brings up the engine and PostgreSQL. From this

@@ -74,8 +74,8 @@ export function App() {
   }, [systems]);
 
   // Definition pseudo-elements for Requirement/Guardrail (edited as name+desc).
-  const reqEls = useMemo(() => m.reqDefs.map((d) => ({ id: "req:" + d.id, defId: d.id, name: d.name, kind: "Requirement", body: { description: d.description }, description: d.description, requirements: [], guardrails: [], change: d.change || null })), [m.reqDefs]);
-  const grEls = useMemo(() => m.grDefs.map((d) => ({ id: "gr:" + d.id, defId: d.id, name: d.name, kind: "Guardrail", body: { description: d.description }, description: d.description, requirements: [], guardrails: [], change: d.change || null })), [m.grDefs]);
+  const reqEls = useMemo(() => m.reqDefs.map((d) => ({ id: "req:" + d.id, defId: d.id, name: d.name, kind: "Requirement", body: { description: d.description }, description: d.description, requirements: [], guardrails: [], systemId: d.systemId || null, change: d.change || null })), [m.reqDefs]);
+  const grEls = useMemo(() => m.grDefs.map((d) => ({ id: "gr:" + d.id, defId: d.id, name: d.name, kind: "Guardrail", body: { description: d.description }, description: d.description, requirements: [], guardrails: [], systemId: d.systemId || null, change: d.change || null })), [m.grDefs]);
 
   const allById = useMemo(() => {
     const map = { ...(elements || {}) };
@@ -397,14 +397,20 @@ export function App() {
   // then (requirement: "Nothing is saved until Save button is pressed"). When
   // there is no element being edited (attachTo omitted), the new definition is
   // simply selected.
+  function selectedSystemId() {
+    const e = allById[sel];
+    return e ? (e.systemId || (e.kind === "System" ? e.id : null)) : null;
+  }
   async function createDefinition(kind, attachTo) {
     const name = window.prompt(`Name for the new ${kind}:`);
     if (!name) return null;
     const id = crypto.randomUUID();
     try {
       setSaving(true);
-      if (kind === "Requirement") await m.defineReq(id, name, "");
-      else await m.defineGr(id, name, "");
+      // The new definition's home is the System being worked in: the element it attaches to, else the selection.
+      const sysId = (attachTo && (attachTo.systemId || (attachTo.kind === "System" ? attachTo.id : null))) || selectedSystemId();
+      if (kind === "Requirement") await m.defineReq(id, name, "", sysId);
+      else await m.defineGr(id, name, "", sysId);
       if (!attachTo) {
         setSel((kind === "Requirement" ? "req:" : "gr:") + id);
       }
@@ -438,8 +444,8 @@ export function App() {
     if (buf && buf.__newDef) { return await createDefinition(buf.__newDef, buf.attachTo); }
     setSaving(true);
     try {
-      if (buf.kind === "Requirement") await m.defineReq(buf.defId, buf.name, buf.description || "");
-      else await m.defineGr(buf.defId, buf.name, buf.description || "");
+      if (buf.kind === "Requirement") await m.defineReq(buf.defId, buf.name, buf.description || "", buf.systemId);
+      else await m.defineGr(buf.defId, buf.name, buf.description || "", buf.systemId);
     } catch { /* surfaced */ } finally { setSaving(false); }
   }
 
@@ -688,7 +694,7 @@ export function App() {
         )}
 
         {elements && current && (
-          <Inspector wrong={inspector.wrong} gaps={inspector.gaps} refs={inspector.refs} refsTitle={inspector.refsTitle} />
+          <Inspector wrong={inspector.wrong} gaps={inspector.gaps} refs={inspector.refs} refsTitle={inspector.refsTitle} elementId={current.id} />
         )}
       </div>
     </div>

@@ -2,7 +2,9 @@
 // (gaps), and a references panel ("USED BY" / "APPLIES TO" …). Driven by the
 // selected element's local issues; the authoritative counts come from the
 // top bar's Check model (Contour).
+import { useEffect, useState } from "react";
 import { C } from "../theme.js";
+import { api } from "../api.js";
 
 function Bullet({ color, children }) {
   return (
@@ -21,7 +23,40 @@ function Label({ color, children }) {
   );
 }
 
-export function Inspector({ wrong, gaps, refs, refsTitle }) {
+// What binds this element (contour.md 3.6): its effective set — Requirements it references directly or
+// through Bundles, Guardrails it references, takes through Bundles or inherits from what contains it —
+// each with the reason it applies. Read from the engine (Resolve Effective Set), never computed here.
+function EffectiveSet({ elementId }) {
+  const [set, setSet] = useState(null);
+  useEffect(() => {
+    setSet(null);
+    if (!elementId || !/^[0-9a-f-]{36}$/i.test(elementId)) return undefined;
+    let live = true;
+    api.effectiveSet(elementId).then((s) => { if (live) setSet(s); }).catch(() => { if (live) setSet(null); });
+    return () => { live = false; };
+  }, [elementId]);
+  if (!set || (!set.requirements.length && !set.guardrails.length)) return null;
+  const group = (title, items) => items.length > 0 && (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <span style={{ fontSize: 12, color: C.textDim }}>{title}</span>
+      {items.map((x) => (
+        <div key={x.id} style={{ fontSize: 13, lineHeight: 1.45, color: C.text }}>
+          {x.name}{x.status === "deprecated" ? " (deprecated)" : ""}
+          <div style={{ fontSize: 12, color: C.textDim }}>{x.provenance.join(" · ")}</div>
+        </div>
+      ))}
+    </div>
+  );
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <Label>WHAT BINDS THIS</Label>
+      {group("Requirements", set.requirements)}
+      {group("Guardrails", set.guardrails)}
+    </div>
+  );
+}
+
+export function Inspector({ wrong, gaps, refs, refsTitle, elementId }) {
   return (
     <aside
       aria-label="Inspector"
@@ -87,6 +122,8 @@ export function Inspector({ wrong, gaps, refs, refsTitle }) {
           </div>
         </div>
       )}
+
+      <EffectiveSet elementId={elementId} />
 
       <div style={{ flex: 1 }} />
     </aside>

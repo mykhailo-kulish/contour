@@ -116,26 +116,24 @@ test("retrieving without a version still returns the current element", { skip },
   assert.ok(cur.relationships.some((r) => r.verb === "calls"));
 });
 
-test("a definition's history and diff name every element in every System that references it", { skip }, async () => {
+test("a definition's history and diff name every element that references it", { skip }, async () => {
   const name = `Minimum Order ${randomUUID().slice(0, 8)}`;
   const id = randomUUID();
-  await svc.storeRequirement(id, name, "At least 10.", { changeNote: "added" });
-  const a = await seed(), b = await seed();
-  for (const s of [a, b]) {
-    await svc.storeElement({
-      element: { id: s.fn.id, name: "Place Order", elementType: fnType, systemId: s.sys.id },
-      record: { description: "p", result: "Placed", requirements: [name] },
-    });
-  }
+  const a = await seed();
+  await svc.storeRequirement(id, name, "At least 10.", { changeNote: "added", home: { systemId: a.sys.id } });
+  await svc.storeElement({
+    element: { id: a.fn.id, name: "Place Order", elementType: fnType, systemId: a.sys.id },
+    record: { description: "p", result: "Placed", requirements: [name] },
+  });
   await svc.storeRequirement(id, name, "At least 20.", { changeNote: "raised" });
 
-  const versions = await svc.listDefinitionVersions("Requirement", name);
+  const versions = await svc.listDefinitionVersions("Requirement", name, { systemId: a.sys.id });
   assert.deepEqual(versions.map((v) => [v.version, v.description, v.changeNote, v.current]),
     [[2, "At least 20.", "raised", true], [1, "At least 10.", "added", false]]);
 
-  const d = await svc.diffDefinition("Requirement", name);
+  const d = await svc.diffDefinition("Requirement", name, null, null, { systemId: a.sys.id });
   assert.deepEqual([d.from, d.to, d.fromDescription, d.toDescription], [1, 2, "At least 10.", "At least 20."]);
-  assert.deepEqual(new Set(d.impact.map((i) => i.systemName)), new Set([a.sys.name, b.sys.name]), "both Systems are named");
+  assert.deepEqual(new Set(d.impact.map((i) => i.systemName)), new Set([a.sys.name]), "the System that holds the rule is named");
   assert.ok(d.impact.every((i) => i.name === "Place Order"));
 
   await assert.rejects(svc.diffDefinition("Requirement", name, 1, 5), (e: unknown) => e instanceof errors.NoSuchRevision);
@@ -144,8 +142,9 @@ test("a definition's history and diff name every element in every System that re
 
 test("a removed definition's history is still readable by its name", { skip }, async () => {
   const name = `Temporary Rule ${randomUUID().slice(0, 8)}`;
-  await svc.storeGuardrail(randomUUID(), name, "Stay put.");
-  await svc.deleteGuardrail(name, { changeNote: "gone" });
+  const sys = (await seed()).sys;
+  await svc.storeGuardrail(randomUUID(), name, "Stay put.", { home: { systemId: sys.id } });
+  await svc.deleteGuardrail(name, { systemId: sys.id }, { changeNote: "gone" });
   const versions = await svc.listDefinitionVersions("Guardrail", name);
   assert.deepEqual(versions.map((v) => [v.version, v.deleted, v.changeNote]), [[2, true, "gone"], [1, false, null]]);
   const d = await svc.diffDefinition("Guardrail", name);

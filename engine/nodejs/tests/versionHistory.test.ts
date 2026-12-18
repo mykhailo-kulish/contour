@@ -157,14 +157,15 @@ test("a healed dependent is versioned with the note of the write that healed it"
 test("definitions record every version, refuse stale writes and keep history on delete", { skip }, async () => {
   const name = `Orders Have A Minimum ${randomUUID().slice(0, 8)}`;
   const id = randomUUID();
-  const r1 = await svc.storeRequirement(id, name, "At least 10.", { changeNote: "added", changedBy: "tester", expectedVersion: 0 });
+  const home = { systemId: (await newSystem()).id };
+  const r1 = await svc.storeRequirement(id, name, "At least 10.", { changeNote: "added", changedBy: "tester", expectedVersion: 0, home });
   assert.equal(r1.version, 1);
-  await svc.storeRequirement(id, name, "At least 20.", { changeNote: "raised", expectedVersion: 1 });
-  await assert.rejects(svc.storeRequirement(id, name, "At least 30.", { expectedVersion: 1 }),
+  await svc.storeRequirement(id, name, "At least 20.", { changeNote: "raised", expectedVersion: 1, home });
+  await assert.rejects(svc.storeRequirement(id, name, "At least 30.", { expectedVersion: 1, home }),
     (e: unknown) => e instanceof errors.VersionConflict && e.currentVersion === 2);
-  assert.equal((await svc.retrieveRequirement(name)).description, "At least 20.");
+  assert.equal((await svc.retrieveRequirement(name, home)).description, "At least 20.");
 
-  assert.equal(await svc.deleteRequirement(name, { changeNote: "dropped", expectedVersion: 2 }), true);
+  assert.equal(await svc.deleteRequirement(name, home, { changeNote: "dropped", expectedVersion: 2 }), true);
   const rows = (await svc.pool.query(
     `SELECT version, description, change_note, changed_by, name, deleted, authored_at
      FROM contour_definition_version WHERE definition_id = $1 ORDER BY version`, [id])).rows;
@@ -180,11 +181,11 @@ test("definitions record every version, refuse stale writes and keep history on 
 test("a referenced definition is still not deletable", { skip }, async () => {
   const sys = await newSystem();
   const name = `Guarded ${randomUUID().slice(0, 8)}`;
-  await svc.storeGuardrail(randomUUID(), name, "Stay inside.");
+  await svc.storeGuardrail(randomUUID(), name, "Stay inside.", { home: { systemId: sys.id } });
   await svc.storeElement({
     element: { name: "Guarded Function", elementType: "Function" as never, systemId: sys.id },
     record: { description: "f", result: "Done", guardrails: [name] },
   });
-  await assert.rejects(svc.deleteGuardrail(name), (e: unknown) => e instanceof errors.StillReferenced);
-  assert.ok(await svc.retrieveGuardrail(name));
+  await assert.rejects(svc.deleteGuardrail(name, { systemId: sys.id }), (e: unknown) => e instanceof errors.StillReferenced);
+  assert.ok(await svc.retrieveGuardrail(name, { systemId: sys.id }));
 });

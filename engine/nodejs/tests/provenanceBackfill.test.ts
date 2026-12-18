@@ -61,8 +61,8 @@ test("notes, authors and times move onto the version their write created", { ski
     [fn, t(2), t(3)]);
   // A Requirement at version 2, written the old way: a snapshot of v1 only.
   await pool.query(
-    `INSERT INTO contour_requirement (id, name, description, version, created_at, updated_at)
-     VALUES ($1, 'Old Rule', 'now', 2, $2, $3)`, [req, t(1), t(5)]);
+    `INSERT INTO contour_requirement (id, name, description, version, created_at, updated_at, system_id)
+     VALUES ($1, 'Old Rule', 'now', 2, $2, $3, $4)`, [req, t(1), t(5), sys]);
   await pool.query(
     `INSERT INTO contour_definition_version (definition_id, kind, version, description, change_note, created_at)
      VALUES ($1, 'Requirement', 1, 'before', 'reworded', $2)`, [req, t(5)]);

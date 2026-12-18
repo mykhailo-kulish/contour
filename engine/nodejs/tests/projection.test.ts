@@ -68,15 +68,15 @@ test("staged definitions are overlaid on resolve", { skip }, async () => {
   const s = await seed();
   const name = `Rule ${randomUUID().slice(0, 8)}`;
   const id = randomUUID();
-  await svc.storeRequirement(id, name, "old text");
+  await svc.storeRequirement(id, name, "old text", { home: { systemId: s.sys.id } });
   await cs.stageChange({ changeSetId: s.set.id, targetKind: "Requirement", operation: "store", id, payload: { name, description: "new text" } });
   const fresh = `Fresh ${randomUUID().slice(0, 8)}`;
   await cs.stageChange({ changeSetId: s.set.id, targetKind: "Requirement", operation: "store", payload: { name: fresh, description: "brand new" } });
-  const got = await proj.resolveRequirementsThrough([name, fresh], s.set.id);
+  const got = await proj.resolveRequirementsThrough([name, fresh], s.set.id, s.sys.id);
   const by = Object.fromEntries(got.map((d) => [d.name, d]));
   assert.deepEqual([by[name].description, by[name].change], ["new text", "changed"]);
   assert.deepEqual([by[fresh].description, by[fresh].change], ["brand new", "added"]);
-  assert.equal((await svc.retrieveRequirement(name)).description, "old text");
+  assert.equal((await svc.retrieveRequirement(name, { systemId: s.sys.id })).description, "old text");
 });
 
 test("a committed Change Set is the current model marked; a removed element reads as its last version", { skip }, async () => {

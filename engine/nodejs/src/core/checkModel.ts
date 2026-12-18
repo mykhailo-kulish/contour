@@ -5,6 +5,7 @@ import type { PoolClient, QueryResultRow } from "pg";
 import { query } from "./db.js";
 import { ElementType, SYSTEM_CALLER, Verb } from "./contour.js";
 import { isPastTense } from "./validation.js";
+import { computeEffective, effectiveGaps, loadEffectiveModel, reachContradictions } from "./effective.js";
 
 export interface Contradiction { rule: string; finding: string; }
 export interface Gap { rule: string; finding: string; topDown: string; bottomUp: string; }
@@ -24,8 +25,6 @@ class Model {
   rels: Rel[] = [];
   records = new Map<string, Record<string, unknown>>();
   byId = new Map<string, El>();
-  reqNames = new Set<string>();
-  guardNames = new Set<string>();
 
   ofType(t: string): El[] { return this.elements.filter((e) => e.element_type === t); }
   out(fromId: string, verb: string): El[] {
@@ -64,8 +63,6 @@ async function load(systemId: string, client?: PoolClient): Promise<Model> {
       m.byId.set(e.id, e);
     }
   }
-  for (const r of (await q<{ name: string }>("SELECT name FROM contour_requirement")).rows) m.reqNames.add(r.name);
-  for (const g of (await q<{ name: string }>("SELECT name FROM contour_guardrail")).rows) m.guardNames.add(g.name);
   return m;
 }
 
@@ -127,11 +124,9 @@ export async function checkModel(
       contradictions.push({ rule: "interface serves existing Actor or System", finding: `Interface '${iface.name}' serves '${serves}', which is neither 'System' nor an existing Actor.` });
     }
   }
-  for (const e of m.elements) {
-    const body = m.record(e.id);
-    for (const rname of names(body.requirements)) if (!m.reqNames.has(rname)) contradictions.push({ rule: "referenced definitions exist", finding: `${e.element_type} '${e.name}' references undefined Requirement '${rname}'.` });
-    for (const gname of names(body.guardrails)) if (!m.guardNames.has(gname)) contradictions.push({ rule: "referenced definitions exist", finding: `${e.element_type} '${e.name}' references undefined Guardrail '${gname}'.` });
-  }
+  // Check 11: every name in requirements, guardrails and bundles resolves within reach; no Bundle includes itself.
+  const eff = await loadEffectiveModel(systemId, client);
+  contradictions.push(...reachContradictions(eff));
   for (const ev of m.ofType(ElementType.Event)) {
     if (ev.name.trim() && !isPastTense(ev.name)) contradictions.push({ rule: "event names are past tense", finding: `Event '${ev.name}' is not past tense.` });
   }
@@ -193,6 +188,9 @@ export async function checkModel(
       if (!m.record(e.id).rationale) gaps.push({ rule: "structure without rationale", finding: `${e.element_type} '${e.name}' has no rationale.`, topDown: "record the Actor uses, Requirements, Guardrails or allocation it derives from", bottomUp: "recover why this structure exists; an unrecoverable rationale is itself a finding" });
     }
   }
+
+  // Gaps from effective sets: deprecated definitions in effect, redundant references.
+  gaps.push(...effectiveGaps(eff, computeEffective(eff)));
 
   return { contradictions, gaps };
 }

@@ -47,6 +47,13 @@ export interface DefinitionRow {
   version: number;
   created_at: Date;
   updated_at: Date;
+  // Contour v0.7: the one home (a System, or a global Bundle), a category and a status.
+  system_id: string | null;
+  bundle_id: string | null;
+  category: string | null;
+  status: string;
+  system_name?: string | null;
+  bundle_name?: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -67,13 +74,13 @@ export async function lockElementWrites(c: PoolClient): Promise<void> {
 
 // Stale Writes Are Refused: when the caller names the version it read, the stored item must still
 // be at it (0 = "did not exist"). Checked under the write lock, before anything is written.
-function checkExpectedVersion(expected: number | null | undefined, current: number): void {
+export function checkExpectedVersion(expected: number | null | undefined, current: number): void {
   if (expected != null && expected !== current) throw new VersionConflict(current);
 }
 
 // The version number a new element or definition starts at: 1, or — when the id was used before
 // and deleted — one past its last recorded version, so its history continues instead of colliding.
-async function nextVersionFor(c: PoolClient, table: string, idColumn: string, id: string): Promise<number> {
+export async function nextVersionFor(c: PoolClient, table: string, idColumn: string, id: string): Promise<number> {
   const r = await c.query<{ v: number }>(
     `SELECT COALESCE(MAX(version), 0)::int + 1 AS v FROM ${table} WHERE ${idColumn} = $1`, [id]);
   return r.rows[0].v;
@@ -430,6 +437,7 @@ export interface ScopeEntry {
   performs: string[];
   requirements: string[];
   guardrails: string[];
+  bundles: string[];
 }
 
 // A record-body field normalized to a list of names. The tree's reference lists may be stored as
@@ -483,6 +491,7 @@ export async function retrieveSystemScope(systemId: string): Promise<{
         performs: nameList(body.performs),
         requirements: nameList(body.requirements),
         guardrails: nameList(body.guardrails),
+        bundles: nameList(body.bundles),
       };
     }),
   };
@@ -611,28 +620,68 @@ export async function diffElement(
 // ---------------------------------------------------------------------------
 // Requirement / Guardrail Functions
 // ---------------------------------------------------------------------------
-// Append the version a definition write created — or, on delete, a final version marked deleted
-// (Every Version Carries Its Own Provenance, Deleted Elements Keep Their History). Insert only.
-async function appendDefinitionVersion(
-  c: PoolClient, kind: "Requirement" | "Guardrail",
+// Contour v0.7 (contour.md 3.6): a definition has exactly one home — a System, or a global Bundle —
+// and its name is unique within that home. A definition is therefore addressed by its home and name,
+// never by name alone.
+export type VersionedKind = "Requirement" | "Guardrail" | "Bundle";
+
+export interface Home { systemId?: string | null; bundleId?: string | null }
+export interface DefinitionWrite extends WriteOptions {
+  // Required when the definition is new; fixed afterwards.
+  home?: Home;
+  category?: string | null;
+  status?: string | null;
+}
+
+const DEFINITION_STATUSES = new Set(["active", "deprecated"]);
+
+// Append the version a definition (or Bundle) write created — or, on delete, a final version marked
+// deleted (Every Version Carries Its Own Provenance, Deleted Elements Keep Their History). Insert only.
+export async function appendDefinitionVersion(
+  c: PoolClient, kind: VersionedKind,
   d: { id: string; version: number; name: string; description: string },
-  prov: WriteOptions & { deleted?: boolean },
+  prov: WriteOptions & { deleted?: boolean; body?: Record<string, unknown> | null },
 ): Promise<void> {
   await c.query(
     `INSERT INTO contour_definition_version
-       (definition_id, kind, version, description, change_note, changed_by, authored_at, name, deleted, change_set_id)
-     VALUES ($1, $2, $3, $4, $5, $6, now(), $7, $8, $9)`,
+       (definition_id, kind, version, description, change_note, changed_by, authored_at, name, deleted, change_set_id, body)
+     VALUES ($1, $2, $3, $4, $5, $6, now(), $7, $8, $9, $10::jsonb)`,
     [d.id, kind, d.version, d.description, prov.changeNote ?? null, prov.changedBy ?? null, d.name,
-      prov.deleted ?? false, prov.changeSetId ?? null],
+      prov.deleted ?? false, prov.changeSetId ?? null, prov.body ? JSON.stringify(prov.body) : null],
   );
 }
+
+// The home a new definition is written to: exactly one of a System or a global Bundle.
+async function resolveHome(c: PoolClient, home: Home | undefined): Promise<{ systemId: string | null; bundleId: string | null }> {
+  const sys = home?.systemId ?? null;
+  const bun = home?.bundleId ?? null;
+  if ((sys === null) === (bun === null)) {
+    throw new InvalidDefinition("A definition has exactly one home: a System (systemId) or a global Bundle (bundleId).");
+  }
+  if (sys !== null) {
+    const r = (await c.query<{ id: string }>(
+      "SELECT id FROM contour_element WHERE id::text = $1 AND element_type = $2", [sys, ElementType.System])).rows[0];
+    if (!r) throw new InvalidDefinition(`systemId ${sys} does not name a stored System.`);
+    return { systemId: r.id, bundleId: null };
+  }
+  const b = (await c.query<{ id: string; system_id: string | null }>(
+    "SELECT id, system_id FROM contour_bundle WHERE id::text = $1", [bun])).rows[0];
+  if (!b) throw new InvalidDefinition(`bundleId ${bun} does not name a stored Bundle.`);
+  if (b.system_id !== null) {
+    throw new InvalidDefinition("Only a global Bundle holds members of its own; a System Bundle groups its System's definitions by name.");
+  }
+  return { systemId: null, bundleId: b.id };
+}
+
+const homeWhere = (h: { systemId: string | null; bundleId: string | null }, firstParam: number) =>
+  h.systemId ? { sql: `system_id = $${firstParam}`, arg: h.systemId } : { sql: `bundle_id = $${firstParam}`, arg: h.bundleId };
 
 // Store Requirement / Store Guardrail. Runs under the engine-wide write lock, so it serializes with
 // element writes and deletes (Concurrent Writes Never Deadlock) — which also closes the race where
 // a definition was deleted between its "still referenced?" check and a concurrent reference.
 async function storeDefinition(
-  table: string, kind: "Requirement" | "Guardrail", defId: string | null, name: string, description: string,
-  opts: WriteOptions = {},
+  table: string, kind: DefKind, defId: string | null, name: string, description: string,
+  opts: DefinitionWrite = {},
 ): Promise<DefinitionRow> {
   if (!name?.trim() || !description?.trim()) {
     throw new InvalidDefinition();
@@ -645,113 +694,149 @@ async function storeDefinition(
 
 // Store Requirement / Store Guardrail inside an open transaction that holds the write lock.
 export async function storeDefinitionTx(
-  c: PoolClient, table: string, kind: "Requirement" | "Guardrail", defId: string | null, name: string,
-  description: string, opts: WriteOptions = {},
+  c: PoolClient, table: string, kind: DefKind, defId: string | null, name: string,
+  description: string, opts: DefinitionWrite = {},
 ): Promise<DefinitionRow> {
   if (!name?.trim() || !description?.trim()) throw new InvalidDefinition();
-  {
-    const byName = (await c.query<DefinitionRow>(`SELECT * FROM ${table} WHERE name = $1`, [name])).rows[0] ?? null;
-    const byId = defId ? (await c.query<DefinitionRow>(`SELECT * FROM ${table} WHERE id = $1`, [defId])).rows[0] ?? null : null;
-    checkExpectedVersion(opts.expectedVersion, byId?.version ?? 0);
+  name = name.trim();
+  const byId = defId ? (await c.query<DefinitionRow>(`SELECT * FROM ${table} WHERE id = $1`, [defId])).rows[0] ?? null : null;
+  checkExpectedVersion(opts.expectedVersion, byId?.version ?? 0);
 
-    let obj: DefinitionRow;
-    if (byId) {
-      if (byName && byName.id !== byId.id) throw new NameTaken(`Another definition already has the name '${name}'.`);
-      obj = (await c.query<DefinitionRow>(
-        `UPDATE ${table} SET name = $2, description = $3, version = version + 1, updated_at = now()
-         WHERE id = $1 RETURNING *`,
-        [byId.id, name, description],
-      )).rows[0];
-    } else {
-      if (byName) throw new NameTaken(`Another definition already has the name '${name}'.`);
-      const id = defId || randomUUID();
-      const version = await nextVersionFor(c, "contour_definition_version", "definition_id", id);
-      obj = (await c.query<DefinitionRow>(
-        `INSERT INTO ${table} (id, name, description, version) VALUES ($1, $2, $3, $4) RETURNING *`,
-        [id, name, description, version],
-      )).rows[0];
+  let home: { systemId: string | null; bundleId: string | null };
+  if (byId) {
+    home = { systemId: byId.system_id, bundleId: byId.bundle_id };
+    if (opts.home && (opts.home.systemId || opts.home.bundleId)) {
+      const asked = await resolveHome(c, opts.home);
+      if (asked.systemId !== home.systemId || asked.bundleId !== home.bundleId) {
+        throw new InvalidDefinition("A definition's home cannot change; store a new definition in the other home.");
+      }
     }
-    await c.query(
-      `UPDATE ${table} SET search_tsv = to_tsvector('english', $2) WHERE id = $1`,
-      [obj.id, `${name} ${description}`],
-    );
-    // Record History Is Kept: the version this write created, with its own provenance.
-    await appendDefinitionVersion(c, kind, obj, opts);
-    return obj;
+  } else {
+    home = await resolveHome(c, opts.home);
   }
-}
+  const status = opts.status ?? byId?.status ?? "active";
+  if (!DEFINITION_STATUSES.has(status)) throw new InvalidDefinition(`Unknown status '${status}' (active or deprecated).`);
+  const category = opts.category !== undefined ? (opts.category?.trim() || null) : byId?.category ?? null;
 
-export const storeRequirement = (id: string | null, name: string, description: string, opts?: WriteOptions) =>
-  storeDefinition("contour_requirement", "Requirement", id, name, description, opts);
-export const storeGuardrail = (id: string | null, name: string, description: string, opts?: WriteOptions) =>
-  storeDefinition("contour_guardrail", "Guardrail", id, name, description, opts);
+  const w = homeWhere(home, 2);
+  const clash = (await c.query<DefinitionRow>(
+    `SELECT * FROM ${table} WHERE name = $1 AND ${w.sql} AND id <> $3`,
+    [name, w.arg, byId?.id ?? "00000000-0000-0000-0000-000000000000"])).rows[0];
+  if (clash) throw new NameTaken(`Another ${kind} of this home already has the name '${name}'.`);
 
-async function retrieveDefinition(table: string, name: string): Promise<DefinitionRow> {
-  const obj = (await query<DefinitionRow>(`SELECT * FROM ${table} WHERE name = $1`, [name])).rows[0];
-  if (!obj) throw new NotFound(`No definition named '${name}'`);
+  let obj: DefinitionRow;
+  if (byId) {
+    obj = (await c.query<DefinitionRow>(
+      `UPDATE ${table} SET name = $2, description = $3, category = $4, status = $5, version = version + 1, updated_at = now()
+       WHERE id = $1 RETURNING *`,
+      [byId.id, name, description, category, status],
+    )).rows[0];
+  } else {
+    const id = defId || randomUUID();
+    const version = await nextVersionFor(c, "contour_definition_version", "definition_id", id);
+    obj = (await c.query<DefinitionRow>(
+      `INSERT INTO ${table} (id, name, description, version, system_id, bundle_id, category, status)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+      [id, name, description, version, home.systemId, home.bundleId, category, status],
+    )).rows[0];
+  }
+  await c.query(
+    `UPDATE ${table} SET search_tsv = to_tsvector('english', $2) WHERE id = $1`,
+    [obj.id, `${name} ${description}`],
+  );
+  // Record History Is Kept: the version this write created, with its own provenance.
+  await appendDefinitionVersion(c, kind, obj, { ...opts, body: { category: obj.category, status: obj.status } });
   return obj;
 }
-export const retrieveRequirement = (name: string) => retrieveDefinition("contour_requirement", name);
-export const retrieveGuardrail = (name: string) => retrieveDefinition("contour_guardrail", name);
 
-async function isReferenced(c: PoolClient, field: string, name: string): Promise<boolean> {
+export const storeRequirement = (id: string | null, name: string, description: string, opts?: DefinitionWrite) =>
+  storeDefinition("contour_requirement", "Requirement", id, name, description, opts);
+export const storeGuardrail = (id: string | null, name: string, description: string, opts?: DefinitionWrite) =>
+  storeDefinition("contour_guardrail", "Guardrail", id, name, description, opts);
+
+const DEFINITION_SELECT = (table: string) => `
+  SELECT d.*, s.name AS system_name, b.name AS bundle_name FROM ${table} d
+  LEFT JOIN contour_element s ON s.id = d.system_id
+  LEFT JOIN contour_bundle b ON b.id = d.bundle_id`;
+
+// One definition by name within its home. Without a home the name must be unambiguous.
+async function retrieveDefinition(table: string, name: string, home?: Home): Promise<DefinitionRow> {
+  const conds = ["d.name = $1"];
+  const args: unknown[] = [name];
+  if (home?.systemId) { args.push(home.systemId); conds.push(`d.system_id::text = $${args.length}`); }
+  if (home?.bundleId) { args.push(home.bundleId); conds.push(`d.bundle_id::text = $${args.length}`); }
+  const rows = (await query<DefinitionRow>(`${DEFINITION_SELECT(table)} WHERE ${conds.join(" AND ")} LIMIT 2`, args)).rows;
+  if (!rows.length) throw new NotFound(`No definition named '${name}'`);
+  if (rows.length > 1) throw new InvalidDefinition(`'${name}' exists in more than one home; name the System (systemId) or global Bundle (bundleId).`);
+  return rows[0];
+}
+export const retrieveRequirement = (name: string, home?: Home) => retrieveDefinition("contour_requirement", name, home);
+export const retrieveGuardrail = (name: string, home?: Home) => retrieveDefinition("contour_guardrail", name, home);
+
+// Is a System's own definition still named by an element of that System, or a member of a Bundle?
+// (A global Bundle's member is held by its Bundle; nothing references it by name.)
+async function isReferenced(c: PoolClient, kind: DefKind, d: DefinitionRow): Promise<boolean> {
+  if (!d.system_id) return false;
+  const field = DEF_TABLE[kind].field;
   const r = await c.query(
-    `SELECT 1 FROM contour_record
-     WHERE jsonb_typeof(body -> $1) = 'array' AND (body -> $1) @> to_jsonb($2::text) LIMIT 1`,
-    [field, name],
+    `SELECT 1 FROM contour_record r JOIN contour_element e ON e.id = r.element_id
+     WHERE COALESCE(e.system_id, e.id) = $1 AND jsonb_typeof(r.body -> $2) = 'array' AND (r.body -> $2) @> to_jsonb($3::text)
+     UNION ALL
+     SELECT 1 FROM contour_bundle_member WHERE kind = $4 AND definition_id = $5 LIMIT 1`,
+    [d.system_id, field, d.name, kind, d.id],
   );
   return r.rowCount! > 0;
 }
 
 // Delete Requirement / Delete Guardrail: refused while referenced; otherwise a final version marked
 // deleted is appended before the row goes, so the definition's history outlives it.
-async function deleteDefinition(
-  table: string, kind: "Requirement" | "Guardrail", field: string, name: string, opts: WriteOptions = {},
-): Promise<boolean> {
+async function deleteDefinition(kind: DefKind, name: string, home: Home | undefined, opts: WriteOptions = {}): Promise<boolean> {
   return withTransaction(async (c) => {
     await lockElementWrites(c);
-    return deleteDefinitionTx(c, table, kind, field, name, opts);
+    return deleteDefinitionTx(c, kind, name, home, opts);
   });
 }
 
 // Delete Requirement / Delete Guardrail inside an open transaction that holds the write lock.
 export async function deleteDefinitionTx(
-  c: PoolClient, table: string, kind: "Requirement" | "Guardrail", field: string, name: string, opts: WriteOptions = {},
+  c: PoolClient, kind: DefKind, name: string, home: Home | undefined, opts: WriteOptions = {},
 ): Promise<boolean> {
-  {
-    const obj = (await c.query<DefinitionRow>(`SELECT * FROM ${table} WHERE name = $1`, [name])).rows[0];
-    if (!obj) return false;
-    checkExpectedVersion(opts.expectedVersion, obj.version);
-    if (await isReferenced(c, field, name)) throw new StillReferenced(`'${name}' is still referenced.`);
-    await appendDefinitionVersion(c, kind, { ...obj, version: obj.version + 1 }, { ...opts, deleted: true });
-    await c.query(`DELETE FROM ${table} WHERE id = $1`, [obj.id]);
-    return true;
-  }
+  const table = DEF_TABLE[kind].table;
+  const conds = ["name = $1"];
+  const args: unknown[] = [name];
+  if (home?.systemId) { args.push(home.systemId); conds.push(`system_id::text = $${args.length}`); }
+  if (home?.bundleId) { args.push(home.bundleId); conds.push(`bundle_id::text = $${args.length}`); }
+  const rows = (await c.query<DefinitionRow>(`SELECT * FROM ${table} WHERE ${conds.join(" AND ")} LIMIT 2`, args)).rows;
+  if (!rows.length) return false;
+  if (rows.length > 1) throw new InvalidDefinition(`'${name}' exists in more than one home; name the System (systemId) or global Bundle (bundleId).`);
+  const obj = rows[0];
+  checkExpectedVersion(opts.expectedVersion, obj.version);
+  if (await isReferenced(c, kind, obj)) throw new StillReferenced(`'${name}' is still referenced.`);
+  await appendDefinitionVersion(c, kind, { ...obj, version: obj.version + 1 }, { ...opts, deleted: true, body: { category: obj.category, status: obj.status } });
+  await c.query(`DELETE FROM ${table} WHERE id = $1`, [obj.id]);
+  return true;
 }
-export const deleteRequirement = (name: string, opts?: WriteOptions) =>
-  deleteDefinition("contour_requirement", "Requirement", "requirements", name, opts);
-export const deleteGuardrail = (name: string, opts?: WriteOptions) =>
-  deleteDefinition("contour_guardrail", "Guardrail", "guardrails", name, opts);
+export const deleteRequirement = (name: string, home?: Home, opts?: WriteOptions) => deleteDefinition("Requirement", name, home, opts);
+export const deleteGuardrail = (name: string, home?: Home, opts?: WriteOptions) => deleteDefinition("Guardrail", name, home, opts);
 
-// The elements whose record references a definition by name — i.e. whose record `field`
-// (`requirements` or `guardrails`) array contains `name`. Read-only; used by the View
-// Requirement / View Guardrail screens to show "referenced by". Same containment predicate as
-// isReferenced, but returning the elements instead of a boolean.
+// The elements that reference a System's own definition by name, and the Bundles that hold it.
+// Read-only; used by the View Requirement / View Guardrail screens to show "referenced by".
 async function definitionReferences(
-  field: "requirements" | "guardrails",
-  name: string,
+  kind: DefKind, name: string, home: Home,
 ): Promise<{ id: string; name: string; elementType: string; systemId: string | null }[]> {
+  if (!home.systemId) return [];
+  const field = DEF_TABLE[kind].field;
   const rows = (await query<{ id: string; name: string; element_type: string; system_id: string | null }>(
     `SELECT e.id, e.name, e.element_type, e.system_id
      FROM contour_record r JOIN contour_element e ON e.id = r.element_id
-     WHERE jsonb_typeof(r.body -> $1) = 'array' AND (r.body -> $1) @> to_jsonb($2::text)
+     WHERE COALESCE(e.system_id, e.id)::text = $1 AND jsonb_typeof(r.body -> $2) = 'array' AND (r.body -> $2) @> to_jsonb($3::text)
      ORDER BY e.element_type ASC, e.name ASC`,
-    [field, name],
+    [home.systemId, field, name],
   )).rows;
   return rows.map((e) => ({ id: e.id, name: e.name, elementType: e.element_type, systemId: e.system_id }));
 }
-export const requirementReferences = (name: string) => definitionReferences("requirements", name);
-export const guardrailReferences = (name: string) => definitionReferences("guardrails", name);
+export const requirementReferences = (name: string, home: Home) => definitionReferences("Requirement", name, home);
+export const guardrailReferences = (name: string, home: Home) => definitionReferences("Guardrail", name, home);
 
 // ---------------------------------------------------------------------------
 // Definition history (List Definition Versions, Diff Definition)
@@ -761,16 +846,26 @@ export const DEF_TABLE: Record<DefKind, { table: string; field: "requirements" |
   Requirement: { table: "contour_requirement", field: "requirements" },
   Guardrail: { table: "contour_guardrail", field: "guardrails" },
 };
-function defKind(kind: string): DefKind {
-  if (kind === "Requirement" || kind === "Guardrail") return kind;
+export function defKind(kind: string): VersionedKind {
+  if (kind === "Requirement" || kind === "Guardrail" || kind === "Bundle") return kind;
   throw new NotFound(`No definition kind '${kind}'`);
 }
+const LIVE_TABLE: Record<VersionedKind, string> = {
+  Requirement: "contour_requirement", Guardrail: "contour_guardrail", Bundle: "contour_bundle",
+};
 
-// The definition id a name refers to: the live definition, or — when it was removed or renamed
-// away — the one whose most recent version carried the name.
-async function definitionIdByName(kind: DefKind, name: string): Promise<string> {
-  const live = (await query<{ id: string }>(`SELECT id FROM ${DEF_TABLE[kind].table} WHERE name = $1`, [name])).rows[0];
-  if (live) return live.id;
+// The definition id a name refers to: the live definition in the given home (or, with no home, the
+// only one), or — when it was removed or renamed away — the one whose most recent version carried the name.
+async function definitionIdByName(kind: VersionedKind, name: string, home?: Home): Promise<string> {
+  const conds = ["name = $1"];
+  const args: unknown[] = [name];
+  if (kind !== "Bundle") {
+    if (home?.systemId) { args.push(home.systemId); conds.push(`system_id::text = $${args.length}`); }
+    if (home?.bundleId) { args.push(home.bundleId); conds.push(`bundle_id::text = $${args.length}`); }
+  }
+  const live = (await query<{ id: string }>(`SELECT id FROM ${LIVE_TABLE[kind]} WHERE ${conds.join(" AND ")} LIMIT 2`, args)).rows;
+  if (live.length === 1) return live[0].id;
+  if (live.length > 1) throw new InvalidDefinition(`'${name}' exists in more than one home; name the System (systemId) or global Bundle (bundleId).`);
   const past = (await query<{ definition_id: string }>(
     `SELECT definition_id FROM contour_definition_version WHERE kind = $1 AND name = $2
      ORDER BY authored_at DESC NULLS LAST, version DESC LIMIT 1`, [kind, name])).rows[0];
@@ -790,10 +885,10 @@ export interface DefinitionVersionRow {
   createdAt: Date | null;
 }
 
-export async function listDefinitionVersions(kind: string, name: string): Promise<DefinitionVersionRow[]> {
+export async function listDefinitionVersions(kind: string, name: string, home?: Home): Promise<DefinitionVersionRow[]> {
   const k = defKind(kind);
-  const id = await definitionIdByName(k, name);
-  const live = (await query<DefinitionRow>(`SELECT * FROM ${DEF_TABLE[k].table} WHERE id = $1`, [id])).rows[0];
+  const id = await definitionIdByName(k, name, home);
+  const live = (await query<{ version: number }>(`SELECT version FROM ${LIVE_TABLE[k]} WHERE id = $1`, [id])).rows[0];
   const rows = (await query<{
     version: number; name: string | null; description: string; deleted: boolean; change_note: string | null;
     changed_by: string | null; change_set_id: string | null; authored_at: Date | null;
@@ -810,23 +905,52 @@ export async function listDefinitionVersions(kind: string, name: string): Promis
 
 export interface ImpactEntry { id: string; name: string; elementType: string; systemId: string | null; systemName: string }
 
-// Every element in every System whose record names one of these definitions (Definition Change
-// Shows Its Impact). Their records did not change, but what they answer to did. Read-only.
-export async function definitionImpact(field: "requirements" | "guardrails", names: string[]): Promise<ImpactEntry[]> {
-  const rows = (await query<{ id: string; name: string; element_type: string; system_id: string | null; system_name: string }>(
-    `SELECT DISTINCT e.id, e.name, e.element_type, e.system_id, s.name AS system_name
-     FROM contour_record r
-     JOIN contour_element e ON e.id = r.element_id
-     JOIN contour_element s ON s.id = COALESCE(e.system_id, e.id)
-     WHERE jsonb_typeof(r.body -> $1) = 'array' AND (r.body -> $1) ?| $2::text[]
-     ORDER BY s.name, e.element_type, e.name`,
-    [field, names],
-  )).rows;
-  return rows.map((e) => ({ id: e.id, name: e.name, elementType: e.element_type, systemId: e.system_id, systemName: e.system_name }));
+// Every element, in every System, that a definition or Bundle binds through a name (Definition
+// Change Shows Its Impact). Their records did not change, but what they answer to did. Read-only.
+//   - a System's own definition: the elements of that System that name it, and — through the System
+//     Bundles that hold it — the elements naming those Bundles;
+//   - a global Bundle's member: the elements naming its Bundle or any Bundle that includes it, in any System;
+//   - a Bundle: the elements naming it or any Bundle that includes it.
+// `names` are the names it carried (before and after a rename), since elements name it by name.
+export async function definitionImpact(
+  kind: VersionedKind, id: string, names: string[],
+): Promise<ImpactEntry[]> {
+  const live = kind === "Bundle" ? null : (await query<{ system_id: string | null; bundle_id: string | null; name: string }>(
+    `SELECT system_id, bundle_id, name FROM ${LIVE_TABLE[kind]} WHERE id = $1`, [id])).rows[0] ?? null;
+  const seen = new Map<string, ImpactEntry>();
+  const addRows = (rows: { id: string; name: string; element_type: string; system_id: string | null; system_name: string }[]) => {
+    for (const e of rows) seen.set(e.id, { id: e.id, name: e.name, elementType: e.element_type, systemId: e.system_id, systemName: e.system_name });
+  };
+  if (kind !== "Bundle" && live?.system_id) {
+    addRows((await query<{ id: string; name: string; element_type: string; system_id: string | null; system_name: string }>(
+      `SELECT DISTINCT e.id, e.name, e.element_type, e.system_id, s.name AS system_name
+       FROM contour_record r JOIN contour_element e ON e.id = r.element_id JOIN contour_element s ON s.id = COALESCE(e.system_id, e.id)
+       WHERE s.id = $1 AND jsonb_typeof(r.body -> $2) = 'array' AND (r.body -> $2) ?| $3::text[]`,
+      [live.system_id, DEF_TABLE[kind as DefKind].field, names])).rows);
+  }
+  // The Bundles that hold it, then every Bundle that includes one of those.
+  const holders = kind === "Bundle" ? [id]
+    : live?.bundle_id ? [live.bundle_id]
+    : (await query<{ bundle_id: string }>("SELECT bundle_id FROM contour_bundle_member WHERE kind = $1 AND definition_id = $2", [kind, id])).rows.map((r) => r.bundle_id);
+  if (holders.length) {
+    const bn = (await query<{ name: string }>(
+      `WITH RECURSIVE up(id) AS (
+         SELECT unnest($1::uuid[])
+         UNION SELECT i.bundle_id FROM contour_bundle_include i JOIN up ON i.included_bundle_id = up.id
+       ) SELECT b.name FROM contour_bundle b JOIN up ON up.id = b.id`, [holders])).rows.map((r) => r.name);
+    const extra = kind === "Bundle" ? names : [];
+    addRows((await query<{ id: string; name: string; element_type: string; system_id: string | null; system_name: string }>(
+      `SELECT DISTINCT e.id, e.name, e.element_type, e.system_id, s.name AS system_name
+       FROM contour_record r JOIN contour_element e ON e.id = r.element_id JOIN contour_element s ON s.id = COALESCE(e.system_id, e.id)
+       WHERE jsonb_typeof(r.body -> 'bundles') = 'array' AND (r.body -> 'bundles') ?| $1::text[]`,
+      [[...new Set([...bn, ...extra])]])).rows);
+  }
+  return [...seen.values()].sort((a, b) =>
+    a.systemName.localeCompare(b.systemName) || a.elementType.localeCompare(b.elementType) || a.name.localeCompare(b.name));
 }
 
 export interface DiffDefinitionResult {
-  kind: DefKind;
+  kind: VersionedKind;
   id: string;
   from: number;
   to: number;
@@ -834,22 +958,24 @@ export interface DiffDefinitionResult {
   toName: string | null;
   fromDescription: string;
   toDescription: string;
+  fromBody: Record<string, unknown> | null;
+  toBody: Record<string, unknown> | null;
   impact: ImpactEntry[];
 }
 
 export async function diffDefinition(
-  kind: string, name: string, fromVersion?: number | null, toVersion?: number | null,
+  kind: string, name: string, fromVersion?: number | null, toVersion?: number | null, home?: Home,
 ): Promise<DiffDefinitionResult> {
   const k = defKind(kind);
-  const id = await definitionIdByName(k, name);
+  const id = await definitionIdByName(k, name, home);
   const latest = (await query<{ v: number | null }>(
     "SELECT MAX(version)::int AS v FROM contour_definition_version WHERE definition_id = $1", [id])).rows[0].v;
   if (latest == null) throw new NotFound(`No ${k} named '${name}' has recorded versions`);
   const to = toVersion ?? latest;
   const from = fromVersion ?? to - 1;
   const at = async (v: number) => {
-    const r = (await query<{ name: string | null; description: string }>(
-      "SELECT name, description FROM contour_definition_version WHERE definition_id = $1 AND version = $2", [id, v])).rows[0];
+    const r = (await query<{ name: string | null; description: string; body: Record<string, unknown> | null }>(
+      "SELECT name, description, body FROM contour_definition_version WHERE definition_id = $1 AND version = $2", [id, v])).rows[0];
     if (!r) throw new NoSuchRevision(`${k} '${name}' has no version ${v}`);
     return r;
   };
@@ -858,10 +984,11 @@ export async function diffDefinition(
   const names = [...new Set([a.name, b.name, name].filter((n): n is string => !!n))];
   return {
     kind: k, id, from, to, fromName: a.name, toName: b.name,
-    fromDescription: a.description, toDescription: b.description,
-    impact: await definitionImpact(DEF_TABLE[k].field, names),
+    fromDescription: a.description, toDescription: b.description, fromBody: a.body, toBody: b.body,
+    impact: await definitionImpact(k, id, names),
   };
 }
+
 
 // ---------------------------------------------------------------------------
 // Search Functions
@@ -923,31 +1050,33 @@ export async function searchSpecifications(params: {
   };
 }
 
-async function searchDefinitions(table: string, q: string): Promise<DefinitionRow[]> {
+// Search Requirements / Search Guardrails: across every home, or one System's own definitions.
+async function searchDefinitions(table: string, q: string, systemId?: string | null): Promise<DefinitionRow[]> {
   return (await query<DefinitionRow>(
-    `SELECT * FROM ${table}
-     WHERE search_tsv @@ plainto_tsquery('english', $1)
-     ORDER BY ts_rank(search_tsv, plainto_tsquery('english', $1)) DESC, name ASC`,
-    [q || ""],
+    `${DEFINITION_SELECT(table)}
+     WHERE d.search_tsv @@ plainto_tsquery('english', $1) AND ($2::text IS NULL OR d.system_id::text = $2)
+     ORDER BY ts_rank(d.search_tsv, plainto_tsquery('english', $1)) DESC, d.name ASC`,
+    [q || "", systemId ?? null],
   )).rows;
 }
-export const searchRequirements = (q: string) => searchDefinitions("contour_requirement", q);
-export const searchGuardrails = (q: string) => searchDefinitions("contour_guardrail", q);
+export const searchRequirements = (q: string, systemId?: string | null) => searchDefinitions("contour_requirement", q, systemId);
+export const searchGuardrails = (q: string, systemId?: string | null) => searchDefinitions("contour_guardrail", q, systemId);
 
-// Resolve a known set of definitions by exact name in one bounded query
-// (name = ANY(names)), not one lookup per name (Requirement: Definitions Resolve
-// In One Query). Names with no matching definition are simply absent from the
-// result — a gap, never an error. An empty set returns nothing without querying.
-async function resolveDefinitions(table: string, names: string[]): Promise<DefinitionRow[]> {
+// Resolve a System's own definitions by exact name in one bounded query (name = ANY(names)), not
+// one lookup per name (Requirement: Definitions Resolve In One Query). A global Bundle's member is
+// never reached by its own name, so it is never returned here. Names with no matching definition are
+// simply absent from the result — a gap, never an error. An empty set returns nothing without querying.
+async function resolveDefinitions(table: string, names: string[], systemId: string): Promise<DefinitionRow[]> {
   const unique = [...new Set((names || []).filter((n) => typeof n === "string" && n.length))];
   if (!unique.length) return [];
   return (await query<DefinitionRow>(
-    `SELECT * FROM ${table} WHERE name = ANY($1) ORDER BY name ASC`,
-    [unique],
+    `${DEFINITION_SELECT(table)} WHERE d.name = ANY($1) AND d.system_id::text = $2 ORDER BY d.name ASC`,
+    [unique, systemId],
   )).rows;
 }
-export const resolveRequirements = (names: string[]) => resolveDefinitions("contour_requirement", names);
-export const resolveGuardrails = (names: string[]) => resolveDefinitions("contour_guardrail", names);
+export const resolveRequirements = (names: string[], systemId: string) => resolveDefinitions("contour_requirement", names, systemId);
+export const resolveGuardrails = (names: string[], systemId: string) => resolveDefinitions("contour_guardrail", names, systemId);
+
 
 // Helper used by Check Model / Render Diagram: is this the id of a stored System?
 export async function systemExists(systemId: string): Promise<boolean> {

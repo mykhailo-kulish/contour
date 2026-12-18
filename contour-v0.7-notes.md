@@ -118,5 +118,6 @@ would blur that placement.
 3. `skills/*/contour-reverse`, `contour-verify`: know Bundles and inheritance
    when recovering and verifying.
 4. `example/`: one model using a global and a System Bundle.
-5. Engine: homes, Bundle tables, id-based links, effective set, delta on
-   re-allocation, picker.
+5. Engine: homes, Bundle tables, effective set, delta on re-allocation — done in
+   `engine/nodejs` (see `engine/README.md`). Still open: a Bundle editor and picker in
+   the Console, and id-based links (elements still reference definitions by name).
