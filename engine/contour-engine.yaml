@@ -746,11 +746,12 @@ System:
         wrong and what is still to fill in. The Modeler explores, opens, reads, edits, saves and
         checks Contour models here, each element edited through fields shaped for its kind rather
         than drawn on a canvas. A Web UI binding over the engine's own Functions, served in-process
-        from the same runtime as the core and the MCP Server. The full design — shell, dark-theme
-        Roboto tokens, per-kind editor bodies and interaction conventions — is carried inline in
-        this Interface's binding (designSystem, shell, tree, perKind, conventions); the React
-        components under src/ui replicate it (theme.js holds the tokens, styles.css the global
-        chrome), and design/meanings-design.html is the visual reference they are checked against."
+        from the same runtime as the core and the MCP Server. The look — colours, type, radii, control sizes and every screen —
+        is carried by the Design canvas under design/canvas/ (the single visual source of truth); the
+        behaviour — shell, tree, per-kind editor bodies and interaction conventions — is carried
+        inline in this Interface's binding (designSystem, shell, tree, perKind, conventions). The
+        React components under src/ui replicate both (theme.js holds the tokens, styles.css the
+        global chrome)."
       serves: Modeler
       binding:
         tree: "Every Contour System is a root node, expanded progressively (collapsed by default). Each
@@ -956,39 +957,15 @@ System:
           with its title, how many changes it stages, Commit and Revert; Revert asks for
           confirmation and then deletes the draft. The selection is shareable as ?cs=<id> on any
           view; the Diagram's History selector and the Changes tab select the same Change Set."
-        designReference: "design/meanings-design.html — a self-contained HTML design sheet (tokens as CSS
-          variables, the reusable parts, and every Meanings screen composed from them: Function, Actor,
-          System, Interface, Data Object, Requirement/Guardrail, Bundle, Diagram, History, Changes and the active Change Set,
-          each with its tree, editor and inspector). It is the visual source of truth: an implementation
-          rebuilt from this model reproduces that look (design/canvas/ holds the same screens as editable, click-through artboards), and a change to the look is made there first and
-          then carried into designSystem below and the implementation's tokens."
         designSystem:
-          font: Roboto (400/500/700), system-ui fallback; monospace (ui-monospace, Menlo, Consolas) for the
-            schema notation preview
-          theme: Dark mode
-          radius: 4px on controls/cards, 16–18px on chips/badges, 50% on icon buttons
-          tokens:
-            red: "#e57373 (wrong / contradicts)"
-            text: "#ffffff (primary)"
-            amber: "#ffa726 (has gaps)"
-            green: "#66bb6a (complete)"
-            panel: "#1e1e1e (cards, grouped field blocks)"
-            accent: "#90caf9 (links, selection, Contour mark, Requirement chips, highlighted diagram node/edge)"
-            purple: "#ce93d8 (Guardrail chips)"
-            topBar: "#272727 (header)"
-            textDim: rgba(255,255,255,0.7) (labels, secondary)
-            hairline: rgba(255,255,255,0.12) (borders)
-            background: "#121212 (app, sidebars)"
-            inputBorder: rgba(255,255,255,0.23) (field outlines)
-          styling: Hand-built inline design tokens (no component library); tokens in src/ui/theme.js, global
-            chrome in src/ui/styles.css
-          controls: 40px tall single-line, 36px in dense rows; floating labels sit on the field border on the
-            panel/background colour; the Diagram View's zoom/fit/full-screen controls are a small
-            cluster of icon buttons overlaid on the diagram frame. A searchable picker is a 40px
-            control showing the current value with a search/▾ affordance; its open popover is a
-            panel-coloured card with a text filter row on top and a scrollable grouped option list
-            below (System headings as muted optgroup labels), the highlighted option in the accent
-            colour.
+          source: "design/canvas/ — the Design canvas of editable, click-through artboards, and the single
+            source of truth for how Meanings looks. Main.dc.html is the design-system sheet (colour
+            tokens, type, radii, control sizes, chips, the searchable picker); every other
+            artboard is one screen composed from it (Function, Actor, System, Interface, Data
+            Object, Requirement, Bundle, Diagram, History, Changes, and the active Change Set).
+            This model does not restate those values: an implementation rebuilt from it
+            reproduces that canvas, and a change to the look is made in the canvas first and then
+            carried into the implementation's tokens (nodejs: src/ui/theme.js, styles.css)."
       exposes:
         - Explore Models
         - Open Model

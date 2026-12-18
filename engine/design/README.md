@@ -1,17 +1,19 @@
 # Meanings design
 
-The visual source of truth for the Meanings UI (the Console). Referenced from
-`contour-engine.yaml` → Interface "Meanings UI" → `binding.designReference`.
+The Design canvas is the **single visual source of truth** for the Meanings UI
+(the Console). `contour-engine.yaml` → Interface "Meanings UI" →
+`binding.designSystem.source` points here; the yaml carries behaviour only.
 
-- `meanings-design.html` — one self-contained page: tokens, parts and every
-  screen, switched by a tab strip. Open it in a browser.
-- `canvas/` — the same screens as an editable Design canvas: one `.dc.html`
-  artboard per screen (click-through links between them) plus `canvas.json`
-  (artboard positions). Styles are inlined per element and share the `--c-*`
-  tokens from each file's `:root`. Synced from the Claude canvas
-  "Meanings UI design" on 2026-12-18; to edit it visually, open that canvas,
-  then copy its `project/` files back here.
+`canvas/` — one editable `.dc.html` artboard per screen, plus `canvas.json`
+(artboard positions):
 
-Changing the look: edit it in the canvas (or the HTML page), then carry the
-change into this folder, the yaml's `designSystem` text and
-`nodejs/src/ui/theme.js`.
+- `Main.dc.html` — the design-system sheet: colour tokens, type, controls,
+  chips, the searchable picker. Colours are CSS variables (`--c-*`) in each
+  file's `:root`.
+- `Function`, `Actor`, `System`, `Interface`, `DataObject`, `Requirement`,
+  `Bundle`, `Diagram`, `History`, `Changes`, `ChangeSet` — the screens, linked
+  to one another so they click through.
+
+Edit it visually in the Claude canvas "Meanings UI design", then copy its
+`project/` files back into `canvas/`. Carry any change into
+`nodejs/src/ui/theme.js` and `styles.css`.
