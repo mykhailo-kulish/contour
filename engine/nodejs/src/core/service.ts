@@ -1077,6 +1077,16 @@ async function resolveDefinitions(table: string, names: string[], systemId: stri
 export const resolveRequirements = (names: string[], systemId: string) => resolveDefinitions("contour_requirement", names, systemId);
 export const resolveGuardrails = (names: string[], systemId: string) => resolveDefinitions("contour_guardrail", names, systemId);
 
+// Resolve asked for all: every one of a System's own definitions, referenced or not, in the same
+// single query (how the Console lists a System's definitions).
+async function allDefinitions(table: string, systemId: string): Promise<DefinitionRow[]> {
+  return (await query<DefinitionRow>(
+    `${DEFINITION_SELECT(table)} WHERE d.system_id::text = $1 ORDER BY d.name ASC`, [systemId],
+  )).rows;
+}
+export const allRequirements = (systemId: string) => allDefinitions("contour_requirement", systemId);
+export const allGuardrails = (systemId: string) => allDefinitions("contour_guardrail", systemId);
+
 
 // Helper used by Check Model / Render Diagram: is this the id of a stored System?
 export async function systemExists(systemId: string): Promise<boolean> {

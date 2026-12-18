@@ -16,9 +16,9 @@ import { query } from "./db.js";
 import { ElementType } from "./contour.js";
 import { NoSuchChangeSet, NotFound } from "./errors.js";
 import { changeMarks, type ChangeMark } from "./graphHistory.js";
-import { resolveBundles, type BundleView } from "./bundles.js";
+import { allBundles, resolveBundles, type BundleView } from "./bundles.js";
 import {
-  nameList, resolveGuardrails, resolveRequirements, retrieveElements, retrieveSystemScope,
+  allGuardrails, allRequirements, nameList, resolveGuardrails, resolveRequirements, retrieveElements, retrieveSystemScope,
   type DefinitionRow, type ElementRow, type RecordRow, type RelationshipRow, type ScopeEntry, type VersionRow,
 } from "./service.js";
 
@@ -168,12 +168,15 @@ export async function retrieveSystemScopeThrough(systemId: string, changeSetId: 
 
 // --- Resolve Requirements / Guardrails / Bundles through a Change Set -----------------------------
 // A System's own definitions (and the Bundles it reaches), read through a Change Set of that System.
+// `names` null = all of them (referenced or not), the staged new ones of a draft included.
 async function resolveThrough(
-  kind: "Requirement" | "Guardrail", names: string[], changeSetId: string, systemId?: string | null,
+  kind: "Requirement" | "Guardrail", names: string[] | null, changeSetId: string, systemId?: string | null,
 ): Promise<Marked<DefinitionRow>[]> {
   const cs = await loadCs(changeSetId);
   const sys = systemId ?? cs.system_id;
-  const base = kind === "Requirement" ? await resolveRequirements(names, sys) : await resolveGuardrails(names, sys);
+  const base = names === null
+    ? (kind === "Requirement" ? await allRequirements(sys) : await allGuardrails(sys))
+    : (kind === "Requirement" ? await resolveRequirements(names, sys) : await resolveGuardrails(names, sys));
   if (cs.status !== "draft" || sys !== cs.system_id) return base;
   const byName = new Map(base.map((d) => [d.name, d as Marked<DefinitionRow>]));
   const byId = new Map(base.map((d) => [d.id, d as Marked<DefinitionRow>]));
@@ -182,7 +185,7 @@ async function resolveThrough(
     const cur = byId.get(s.target_id) ?? (typeof p.name === "string" ? byName.get(p.name) : undefined);
     if (s.operation === "delete") { if (cur) byName.set(cur.name, { ...cur, change: "removed" }); continue; }
     const name = String(p.name), description = String(p.description);
-    if (!names.includes(name) && !(cur && names.includes(cur.name))) continue;
+    if (names && !names.includes(name) && !(cur && names.includes(cur.name))) continue;
     if (cur) byName.delete(cur.name);
     const now = new Date();
     byName.set(name, {
@@ -195,13 +198,14 @@ async function resolveThrough(
   }
   return [...byName.values()];
 }
-export const resolveRequirementsThrough = (names: string[], cs: string, systemId?: string | null) => resolveThrough("Requirement", names, cs, systemId);
-export const resolveGuardrailsThrough = (names: string[], cs: string, systemId?: string | null) => resolveThrough("Guardrail", names, cs, systemId);
+export const resolveRequirementsThrough = (names: string[] | null, cs: string, systemId?: string | null) => resolveThrough("Requirement", names, cs, systemId);
+export const resolveGuardrailsThrough = (names: string[] | null, cs: string, systemId?: string | null) => resolveThrough("Guardrail", names, cs, systemId);
 
-export async function resolveBundlesThrough(names: string[], changeSetId: string, systemId?: string | null): Promise<Marked<BundleView>[]> {
+// `names` null = every Bundle the System reaches (its own and the global ones), staged new ones included.
+export async function resolveBundlesThrough(names: string[] | null, changeSetId: string, systemId?: string | null): Promise<Marked<BundleView>[]> {
   const cs = await loadCs(changeSetId);
   const sys = systemId ?? cs.system_id;
-  const base = await resolveBundles(names, sys);
+  const base = names === null ? await allBundles(sys) : await resolveBundles(names, sys);
   if (cs.status !== "draft" || sys !== cs.system_id) return base;
   const byName = new Map(base.map((b) => [b.name, b as Marked<BundleView>]));
   const byId = new Map(base.map((b) => [b.id, b as Marked<BundleView>]));
@@ -210,7 +214,7 @@ export async function resolveBundlesThrough(names: string[], changeSetId: string
     const cur = byId.get(s.target_id) ?? (typeof p.name === "string" ? byName.get(p.name) : undefined);
     if (s.operation === "delete") { if (cur) byName.set(cur.name, { ...cur, change: "removed" }); continue; }
     const name = String(p.name);
-    if (!names.includes(name) && !(cur && names.includes(cur.name))) continue;
+    if (names && !names.includes(name) && !(cur && names.includes(cur.name))) continue;
     if (cur) byName.delete(cur.name);
     const now = new Date();
     const list = (v: unknown, fallback: string[]) => (Array.isArray(v) ? v.map(String) : fallback);

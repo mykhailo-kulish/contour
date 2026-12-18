@@ -2,7 +2,7 @@
 // form-based editor (tree · editor · inspector). The tree lists every Contour
 // System as a collapsible node (no separate "open a model" picker); each
 // expands to its Actors (with their Functions nested), Data Objects, Events,
-// Requirements and Guardrails. Name resolution, status and Check Model are
+// Requirements, Guardrails and Bundles. Name resolution, status and Check Model are
 // scoped per System. Meanings stores and validates nothing itself — the top
 // bar's "Check model" is Contour's authoritative verdict for the System in view.
 import { useCallback, useMemo, useState, useEffect, useRef } from "react";
@@ -11,6 +11,7 @@ import { C } from "./theme.js";
 import { useModel } from "./useModel.js";
 import { issues, dataTouched } from "./model.js";
 import { filterRows, normalize } from "./treeFilter.js";
+import { appliesTo, attachOptions, heldBy, includeOptions, ownOf, reachOf, resolvedContents } from "./definitions.js";
 import { buildUrl, parseUrl, writeUrl, selFromView } from "./url.js";
 import { ProjectionSelect, ProjectionBanner, StartChangeSetDialog } from "./components/ChangeSetControls.jsx";
 import { TopBar } from "./components/TopBar.jsx";
@@ -36,6 +37,7 @@ export function App() {
   // the address bar on load / Back-Forward, pending until elements load so it
   // can be revealed; and a guard so we only auto-apply it once.
   const pendingUrlRef = useRef(parseUrl());
+  const pendingDefRef = useRef(null);            // a definition the URL names, opened once definitions load
   const urlAppliedRef = useRef(false);
   const restoringRef = useRef(false);            // true while applying a URL/Back-Forward view (don't reset pane)
   const prevSelRef = useRef(null);
@@ -68,20 +70,41 @@ export function App() {
       // else the first System — never an error (requirement: degrade gracefully).
       if (target && allById[target]) { selectAndReveal(target, v.grouping); return; }
       if (v.systemId && allById[v.systemId]) { selectAndReveal(v.systemId, v.grouping); return; }
+      // A definition link: definitions load just after the Systems' scopes, so wait for it below.
+      if (v.defKind && target) pendingDefRef.current = target;
     }
     setOpen((o) => (Object.keys(o).length ? o : { ["sys:" + systems[0].id]: true }));
     setSel((s) => s || systems[0].id);
   }, [systems]);
 
-  // Definition pseudo-elements for Requirement/Guardrail (edited as name+desc).
-  const reqEls = useMemo(() => m.reqDefs.map((d) => ({ id: "req:" + d.id, defId: d.id, name: d.name, kind: "Requirement", body: { description: d.description }, description: d.description, requirements: [], guardrails: [], systemId: d.systemId || null, change: d.change || null })), [m.reqDefs]);
-  const grEls = useMemo(() => m.grDefs.map((d) => ({ id: "gr:" + d.id, defId: d.id, name: d.name, kind: "Guardrail", body: { description: d.description }, description: d.description, requirements: [], guardrails: [], systemId: d.systemId || null, change: d.change || null })), [m.grDefs]);
+
+  // Definition pseudo-elements for Requirements, Guardrails and Bundles (ids "req:", "gr:", "bn:" + the
+  // definition id). A Requirement/Guardrail carries its home (systemId, or bundleId for a global Bundle's
+  // member); a Bundle carries what it holds (requirements, guardrails) and includes (bundles).
+  const defEl = (prefix, kind) => (d) => ({
+    id: prefix + d.id, defId: d.id, name: d.name, kind, body: { description: d.description }, description: d.description || "",
+    category: d.category || "", status: d.status || "active", version: d.version ?? 0,
+    systemId: d.systemId || null, bundleId: d.bundleId || null, homeBundle: d.bundle || null, change: d.change || null,
+    requirements: kind === "Bundle" ? d.requirements || [] : [], guardrails: kind === "Bundle" ? d.guardrails || [] : [],
+    bundles: kind === "Bundle" ? d.bundles || [] : [],
+  });
+  const reqEls = useMemo(() => m.reqDefs.map(defEl("req:", "Requirement")), [m.reqDefs]);
+  const grEls = useMemo(() => m.grDefs.map(defEl("gr:", "Guardrail")), [m.grDefs]);
+  const bnEls = useMemo(() => m.bnDefs.map(defEl("bn:", "Bundle")), [m.bnDefs]);
+  const isDefKind = (k) => k === "Requirement" || k === "Guardrail" || k === "Bundle";
+  const DEF_PREFIX = { Requirement: "req", Guardrail: "gr", Bundle: "bn" };
 
   const allById = useMemo(() => {
     const map = { ...(elements || {}) };
-    [...reqEls, ...grEls].forEach((d) => { map[d.id] = d; });
+    [...reqEls, ...grEls, ...bnEls].forEach((d) => { map[d.id] = d; });
     return map;
-  }, [elements, reqEls, grEls]);
+  }, [elements, reqEls, grEls, bnEls]);
+
+  // Open a definition the URL asked for once the definitions have loaded (Shareable View URL).
+  useEffect(() => {
+    const target = pendingDefRef.current;
+    if (target && allById[target]) { pendingDefRef.current = null; selectAndReveal(target); }
+  }, [allById]);
 
   const current = sel ? allById[sel] : null;
 
@@ -91,8 +114,8 @@ export function App() {
   // (they live under /d/<kind>/<id>).
   const currentView = useMemo(() => {
     if (!current) return null;
-    if (current.kind === "Requirement" || current.kind === "Guardrail") {
-      return { defKind: current.kind === "Requirement" ? "req" : "gr", defId: current.defId, pane, ...(openChangeSet ? { changeSet: openChangeSet } : {}) };
+    if (isDefKind(current.kind)) {
+      return { defKind: DEF_PREFIX[current.kind], defId: current.defId, pane, ...(openChangeSet ? { changeSet: openChangeSet } : {}) };
     }
     const systemId = current.systemId || (current.kind === "System" ? current.id : null);
     if (!systemId) return null;
@@ -243,21 +266,39 @@ export function App() {
         Object.values(scopeOf(sys.id)).forEach((el) => (el[field] || []).forEach((n) => s.add(n)));
         return s;
       };
-      const group = (label, kind, members, addLabel, onAdd) => {
+      // A deprecated definition or Bundle is labelled, in muted text, so it reads as retired.
+      const leaf = (el) => ({ level: "leaf", id: el.id, label: el.status === "deprecated" ? `${el.name} (deprecated)` : el.name, indent: ind(2), ...(el.status === "deprecated" ? { muted: true } : {}) });
+      const group = (label, kind, members, addLabel, onAdd, globals = [], total = members.length) => {
         const gKey = "grp:" + sys.id + ":" + kind;
         const gOpen = isOpen(gKey);
-        branch.push({ level: "group", label, indent: ind(1), count: String(members.length), muted: true, expandable: true, expanded: gOpen, labelToggles: true, toggleKey: gKey, chevLabel: `Show or hide ${label}` });
+        branch.push({ level: "group", label, indent: ind(1), count: String(total), muted: true, expandable: true, expanded: gOpen, labelToggles: true, toggleKey: gKey, chevLabel: `Show or hide ${label}` });
         if (gOpen) {
-          members.forEach((el) => branch.push({ level: "leaf", id: el.id, label: el.name, indent: ind(2) }));
+          members.forEach((el) => branch.push(leaf(el)));
           branch.push({ isAdd: true, label: addLabel, indent: ind(2) + 28, toggleKey: gKey + ":add", pick: onAdd });
+          if (globals.length) {
+            branch.push({ isNote: true, label: "Global", sub: "Shared library · read-only here", indent: ind(2), toggleKey: gKey + ":global" });
+            globals.forEach((el) => branch.push(leaf(el)));
+          }
         }
       };
       const reqRef = refNames("requirements");
       const grRef = refNames("guardrails");
+      const bnRef = refNames("bundles");
+      // A System's own definitions, referenced or not (Open Model reads them all); a name referenced but
+      // not loaded under this System still shows, so nothing an element names is hidden.
+      const ownDefs = (els, ref) => els.filter((d) => !d.bundleId && (d.systemId === sys.id || (!d.systemId && ref.has(d.name))));
+      // Its own Bundles, then the global ones its elements or Bundles reference (read-only, shared library).
+      const ownBundles = bnEls.filter((b) => b.systemId === sys.id);
+      const usedGlobal = new Set(bnRef);
+      ownBundles.forEach((b) => (b.bundles || []).forEach((n) => usedGlobal.add(n)));
+      const globalBundles = bnEls.filter((b) => b.systemId == null && usedGlobal.has(b.name));
+      const sortByName = (xs) => [...xs].sort((a, b) => a.name.localeCompare(b.name));
       group("Data Objects", "DataObject", bk.DataObject || [], "Data Object", () => createElement("DataObject", sys.id));
       group("Events", "Event", bk.Event || [], "Event", () => createElement("Event", sys.id));
-      group("Requirements", "Requirement", reqEls.filter((d) => reqRef.has(d.name)), "Requirement", () => createDefinition("Requirement"));
-      group("Guardrails", "Guardrail", grEls.filter((d) => grRef.has(d.name)), "Guardrail", () => createDefinition("Guardrail"));
+      group("Requirements", "Requirement", sortByName(ownDefs(reqEls, reqRef)), "Requirement", () => createDefinition("Requirement", null, sys.id));
+      group("Guardrails", "Guardrail", sortByName(ownDefs(grEls, grRef)), "Guardrail", () => createDefinition("Guardrail", null, sys.id));
+      group("Bundles", "Bundle", sortByName(ownBundles), "Bundle", () => createDefinition("Bundle", null, sys.id),
+        sortByName(globalBundles), globalBundles.length + ownBundles.length);
     }
 
     rows.push({ level: "system", id: sys.id, label: sys.name, indent: ind(0), expandable: true, expanded: sysOpen, selectOpens: true, toggleKey: sysKey, chevLabel: `Show or hide ${sys.name}` });
@@ -277,7 +318,7 @@ export function App() {
   // one batch call, so the inspector's checks run on open.
   useEffect(() => {
     if (!current || !current.systemId) return;
-    if (current.id.startsWith("req:") || current.id.startsWith("gr:")) return;
+    if (isDefKind(current.kind)) return;
     refetchElement(current.id);
     hydrateCrossRefs(current);
   }, [current?.id, current?.systemId, current?.kind, refetchElement, hydrateCrossRefs]);
@@ -366,13 +407,22 @@ export function App() {
           : [...(fn.steps || []), ...flatEffects(fn.alts)].some((s) => (s.verb === "produces" || s.verb === "consumes") && s.target === current.name);
         if (touches) refs.push({ label: fn.name, pick: open(fn.id) });
       });
-    } else if (current.kind === "Requirement" || current.kind === "Guardrail") {
+    } else if (isDefKind(current.kind)) {
+      // APPLIES TO: every element that names it, every element that reaches it through a Bundle
+      // ("via <Bundle>"), and the Bundles that hold or include it. A global definition is looked up
+      // across every System; a System's own within that System.
       refsTitle = "APPLIES TO";
-      const field = current.kind === "Requirement" ? "requirements" : "guardrails";
-      Object.values(elements || {}).forEach((el) => { if ((el[field] || []).includes(current.name)) refs.push({ label: el.name, pick: open(el.id) }); });
+      const sysScope = current.systemId ? Object.values(scopeOf(current.systemId)) : Object.values(elements || {});
+      const reach = current.systemId ? reachOf(m.bnDefs, current.systemId) : m.bnDefs;
+      const a = appliesTo(current.kind, current.name, sysScope, reach);
+      a.elements.forEach((r) => refs.push({ label: r.via ? `${r.name} — via ${r.via}` : r.name, pick: open(r.id) }));
+      a.bundles.forEach((n) => {
+        const b = bnEls.find((x) => x.name === n && (x.systemId === current.systemId || x.systemId == null));
+        refs.push({ label: `Bundle ${n}`, pick: b ? open(b.id) : () => {} });
+      });
     }
     return { wrong, gaps, refs, refsTitle };
-  }, [current, elements, m.world, m.defs]);
+  }, [current, elements, m.world, m.defs, m.bnDefs, bnEls]);
 
   // ---- actions ----
   async function createElement(kind, systemId) {
@@ -391,30 +441,34 @@ export function App() {
     }
   }
 
-  // Create a new Requirement/Guardrail definition. Returns the created name so
-  // a caller editing an element can attach it to its *local* buffer (persisted
-  // only when Save is pressed) — nothing in the Element view is stored until
-  // then (requirement: "Nothing is saved until Save button is pressed"). When
-  // there is no element being edited (attachTo omitted), the new definition is
-  // simply selected.
+  // Create a new Requirement, Guardrail or Bundle. Returns the created name so a caller editing an
+  // element can attach it to its *local* buffer (persisted only when Save is pressed) — nothing in the
+  // Element view is stored until then (requirement: "Nothing is saved until Save button is pressed").
+  // When there is no element being edited (attachTo omitted), the new definition is simply selected.
+  // Its home is the System being worked in: the element it attaches to, else the tree branch, else the selection.
   function selectedSystemId() {
     const e = allById[sel];
     return e ? (e.systemId || (e.kind === "System" ? e.id : null)) : null;
   }
-  async function createDefinition(kind, attachTo) {
+  async function createDefinition(kind, attachTo, homeSystemId) {
+    const sysId = (attachTo && (attachTo.systemId || (attachTo.kind === "System" ? attachTo.id : null))) || homeSystemId || selectedSystemId();
+    if (!sysId) { m.setError(`Open a System first: a new ${kind} belongs to the System it is created in.`); return null; }
     const name = window.prompt(`Name for the new ${kind}:`);
-    if (!name) return null;
+    if (!name || !name.trim()) return null;
+    const ask = kind === "Requirement" ? "What must be true of anything that refers to it?"
+      : kind === "Guardrail" ? "What boundary must anything that refers to it stay inside?" : "What are these rules for, together? (optional)";
+    const description = window.prompt(ask) || "";
+    if (kind !== "Bundle" && !description.trim()) { m.setError(`A ${kind} needs a description; nothing was created.`); return null; }
+    ensureName();
     const id = crypto.randomUUID();
     try {
       setSaving(true);
-      // The new definition's home is the System being worked in: the element it attaches to, else the selection.
-      const sysId = (attachTo && (attachTo.systemId || (attachTo.kind === "System" ? attachTo.id : null))) || selectedSystemId();
-      if (kind === "Requirement") await m.defineReq(id, name, "", sysId);
-      else await m.defineGr(id, name, "", sysId);
-      if (!attachTo) {
-        setSel((kind === "Requirement" ? "req:" : "gr:") + id);
-      }
-      return name;
+      const fields = { name: name.trim(), description: description.trim(), expectedVersion: 0 };
+      if (kind === "Requirement") await m.defineReq(id, fields, sysId);
+      else if (kind === "Guardrail") await m.defineGr(id, fields, sysId);
+      else await m.defineBundle(id, { ...fields, requirements: [], guardrails: [], bundles: [] }, sysId);
+      if (!attachTo) setSel(`${DEF_PREFIX[kind]}:${id}`);
+      return name.trim();
     } catch { /* surfaced by useModel */ return null; } finally {
       setSaving(false);
     }
@@ -439,14 +493,45 @@ export function App() {
     try { const id = await m.save(payload); if (id) setSel(id); } catch { /* surfaced */ } finally { setSaving(false); }
   }
 
+  // Save a definition being edited: Define Requirement or Guardrail / Define Bundle, with the version it
+  // was opened at. Returns false when refused, so the editor keeps the Modeler's edits as unsaved.
   async function onDefine(buf) {
     ensureName();
     if (buf && buf.__newDef) { return await createDefinition(buf.__newDef, buf.attachTo); }
     setSaving(true);
     try {
-      if (buf.kind === "Requirement") await m.defineReq(buf.defId, buf.name, buf.description || "", buf.systemId);
-      else await m.defineGr(buf.defId, buf.name, buf.description || "", buf.systemId);
+      const fields = {
+        name: buf.name, description: buf.description || "", category: (buf.category || "").trim() || null,
+        status: buf.status || "active", expectedVersion: buf.version ?? 0,
+      };
+      if (buf.kind === "Requirement") await m.defineReq(buf.defId, fields, buf.systemId);
+      else if (buf.kind === "Guardrail") await m.defineGr(buf.defId, fields, buf.systemId);
+      else await m.defineBundle(buf.defId, { ...fields, requirements: buf.requirements || [], guardrails: buf.guardrails || [], bundles: buf.bundles || [] }, buf.systemId);
+      return true;
+    } catch { /* surfaced */ return false; } finally { setSaving(false); }
+  }
+
+  // Delete Definition: a System's own Requirement, Guardrail or Bundle, after confirmation. Its history is
+  // kept by the core. While a Change Set is active, the deletion is staged and lands when it commits.
+  async function onDelete(buf) {
+    const inDraft = draft ? ` in the Change Set “${m.projection.title}”` : "";
+    if (!window.confirm(`Delete the ${buf.kind} “${buf.name}”${inDraft}? Its history is kept. It can't be deleted while an element or a Bundle still refers to it.`)) return;
+    ensureName();
+    setSaving(true);
+    try {
+      const outcome = await m.deleteDefinition(buf.kind, { id: buf.defId, name: buf.name, systemId: buf.systemId, version: buf.version });
+      if (outcome !== "Staged" && buf.systemId) setSel(buf.systemId);
     } catch { /* surfaced */ } finally { setSaving(false); }
+  }
+
+  // Open a definition by kind and name, as seen from the element in view: the System's own, else a
+  // global Bundle (or a global Bundle's member).
+  function openDef(kind, name) {
+    const pool = kind === "Requirement" ? reqEls : kind === "Guardrail" ? grEls : bnEls;
+    const sysId = current ? (current.systemId || (current.kind === "System" ? current.id : null)) : null;
+    const hit = pool.find((d) => d.name === name && d.systemId === sysId) || pool.find((d) => d.name === name && !d.systemId);
+    if (hit) selectAndReveal(hit.id);
+    else m.setError(`${kind} “${name}” is not defined in this System.`);
   }
 
   async function onNewFunction(actor) {
@@ -520,13 +605,13 @@ export function App() {
         next["actor:" + el.id] = true;
       } else if (el.kind === "Component") {
         next["comp:" + el.id] = true;
-      } else if (el.kind === "DataObject" || el.kind === "Event") {
+      } else if (el.kind === "DataObject" || el.kind === "Event" || isDefKind(el.kind)) {
         next["grp:" + el.systemId + ":" + el.kind] = true;
       }
-    } else if (el.kind === "Requirement" || el.kind === "Guardrail") {
-      // A definition opened from a ref: reveal under the systems that use it.
+    } else if (isDefKind(el.kind)) {
+      // A global definition opened from a ref: reveal it under the Systems that use it.
+      const field = el.kind === "Requirement" ? "requirements" : el.kind === "Guardrail" ? "guardrails" : "bundles";
       Object.values(elements || {}).forEach((e) => {
-        const field = el.kind === "Requirement" ? "requirements" : "guardrails";
         if ((e[field] || []).includes(el.name) && e.systemId) {
           next["sys:" + e.systemId] = true;
           next["grp:" + e.systemId + ":" + el.kind] = true;
@@ -541,14 +626,47 @@ export function App() {
     ? (() => { const bk = byKindIn(currentSystemId); return { actors: bk.Actor.length, functions: bk.Function.length, data: bk.DataObject.length, events: bk.Event.length }; })()
     : { actors: 0, functions: 0, data: 0, events: 0 };
 
-  const reqOptions = m.reqDefs.map((d) => d.name);
-  const grOptions = m.grDefs.map((d) => d.name);
+  // What an element of the System in view may attach: its System's own active definitions, and the
+  // active Bundles the System reaches (Bundle Pickers Offer Only What Is In Reach).
+  const reqOptions = attachOptions(ownOf(m.reqDefs, currentSystemId));
+  const grOptions = attachOptions(ownOf(m.grDefs, currentSystemId));
+  const bnOptions = attachOptions(reachOf(m.bnDefs, currentSystemId));
+  const deprecatedNames = useMemo(() => new Set(
+    [...m.reqDefs, ...m.grDefs, ...m.bnDefs].filter((d) => d.status === "deprecated" && (d.systemId === currentSystemId || !d.systemId)).map((d) => d.name),
+  ), [m.reqDefs, m.grDefs, m.bnDefs, currentSystemId]);
+
   const check = currentSystemId ? m.check[currentSystemId] : null;
   const systemNameById = useMemo(() => {
     const map = {};
     systems.forEach((s) => { map[s.id] = s.name; });
     return map;
   }, [systems]);
+
+  // The definition editor's context for the definition in view: categories in use, its home, the
+  // Bundles holding it, and — for a Bundle — what its pickers offer and its resolved contents.
+  // A global Bundle and a global Bundle's members are the shared library's: read-only here.
+  const globalDef = !!(current && isDefKind(current.kind) && (!current.systemId || current.bundleId));
+  const defContext = useMemo(() => {
+    if (!current || !isDefKind(current.kind)) return null;
+    const sysId = current.systemId;
+    const reach = sysId ? reachOf(m.bnDefs, sysId) : m.bnDefs.filter((b) => !b.systemId);
+    const categories = [...new Set([...m.reqDefs, ...m.grDefs, ...m.bnDefs]
+      .filter((d) => d.category && (d.systemId === sysId || !d.systemId)).map((d) => d.category))].sort();
+    const homeLabel = current.bundleId ? `global Bundle ${current.homeBundle || ""}`.trim()
+      : sysId ? (systemNameById[sysId] || "this System") : "the shared library (global)";
+    const ctx = {
+      categories, homeLabel,
+      partOf: heldBy(current.kind, current.name, reach),
+      canDelete: !globalDef && current.change !== "removed",
+      resolved: (b) => resolvedContents(b, reach.map((x) => (x.name === current.name ? { ...x, ...b } : x))),
+    };
+    if (current.kind === "Bundle") {
+      ctx.reqOptions = attachOptions(ownOf(m.reqDefs, sysId));
+      ctx.grOptions = attachOptions(ownOf(m.grDefs, sysId));
+      ctx.bnOptions = (b) => includeOptions(b, reach);
+    }
+    return ctx;
+  }, [current, m.reqDefs, m.grDefs, m.bnDefs, globalDef, systemNameById]);
 
   // ---- Change Set projection (the selection every view reads through) ----
   const draft = !!(m.projection && m.projection.status === "draft");
@@ -664,6 +782,11 @@ export function App() {
             counts={counts}
             reqOptions={reqOptions}
             grOptions={grOptions}
+            bnOptions={bnOptions}
+            deprecated={deprecatedNames}
+            defContext={defContext}
+            onDelete={onDelete}
+            onOpenDef={openDef}
             status={statusOf}
             onOpen={selectAndReveal}
             onSave={onSave}
@@ -674,9 +797,10 @@ export function App() {
             systemNameById={systemNameById}
             view={pane}
             onView={setPane}
-            readOnly={projectionReadOnly || current.change === "removed" || (draft && !draftHere)}
+            readOnly={projectionReadOnly || current.change === "removed" || (draft && !draftHere) || globalDef}
             readOnlyReason={current.change === "removed"
               ? "This element is removed in the selected Change Set — shown as it last was; read-only."
+              : globalDef ? "This belongs to the shared library (a global Bundle), not to this System; it is read-only here."
               : projectionReadOnly ? `Read-only: viewing the committed Change Set “${m.projection.title}” over the current baseline. Choose Baseline to edit.`
               : draft && !draftHere ? `The open Change Set “${m.projection.title}” belongs to another System; go back to the baseline to edit this one.` : ""}
             draftTitle={draft ? m.projection.title : null}

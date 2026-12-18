@@ -6,7 +6,7 @@
 //   /                                      → nothing selected (model root)
 //   /s/<systemId>                          → a System selected
 //   /s/<systemId>/e/<elementId>            → an element of that System selected
-//   /d/req/<defId>  |  /d/gr/<defId>       → a Requirement/Guardrail definition
+//   /d/req/<defId> | /d/gr/<defId> | /d/bn/<defId> → a Requirement, Guardrail or Bundle definition
 //   ?cs=<changeSetId>                      → every view projected through that Change Set (a draft
 //                                            overlaid and active, a committed one marked, read-only)
 //   ?g=component                           → the System's Functions grouped By Component (default: actor, omitted)
@@ -45,7 +45,7 @@ export function parseUrl(loc = window.location) {
   const pane = ["diagram", "history", "changes"].includes(params.get("v")) ? params.get("v") : "form";
   const changeSet = params.get("cs") || null;
 
-  if (parts[0] === "d" && (parts[1] === "req" || parts[1] === "gr") && parts[2]) {
+  if (parts[0] === "d" && ["req", "gr", "bn"].includes(parts[1]) && parts[2]) {
     return { defKind: parts[1], defId: decodeURIComponent(parts[2]), grouping, pane, changeSet };
   }
   if (parts[0] === "s" && parts[1]) {
@@ -59,10 +59,10 @@ export function parseUrl(loc = window.location) {
 }
 
 // The selected element id a view descriptor points at (a real id, or a
-// req:/gr: definition pseudo-id the app uses for definitions).
+// req:/gr:/bn: definition pseudo-id the app uses for definitions).
 export function selFromView(view) {
   if (!view) return null;
-  if (view.defKind && view.defId) return (view.defKind === "req" ? "req:" : "gr:") + view.defId;
+  if (view.defKind && view.defId) return `${view.defKind}:${view.defId}`;
   return view.elementId || view.systemId || null;
 }
 

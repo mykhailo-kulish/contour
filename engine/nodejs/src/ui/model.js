@@ -657,7 +657,7 @@ function schemaIssues(schema, ownerId, kind, world) {
 // ---- element issues (gaps + contradictions) ----------------------------
 // `el` is the editing-model element: { id, name, kind, body, steps, alts,
 // result, behavior, uses, requirements, guardrails, schema }. `world` indexes
-// every element by id for cross-references; `defs` = { reqNames:Set, grNames:Set }.
+// every element by id for cross-references; `defs` = { reqNames:Set, grNames:Set, bnNames?:Set }.
 export function issues(el, world, defs) {
   const c = [];
   const g = [];
@@ -672,6 +672,7 @@ export function issues(el, world, defs) {
   // Referenced definitions must exist (mirrors engine validation).
   (el.requirements || []).forEach((r) => { if (defs && !defs.reqNames.has(r)) c.push('Referenced Requirement “' + r + '” is not defined.'); });
   (el.guardrails || []).forEach((r) => { if (defs && !defs.grNames.has(r)) c.push('Referenced Guardrail “' + r + '” is not defined.'); });
+  (el.bundles || []).forEach((r) => { if (defs && defs.bnNames && !defs.bnNames.has(r)) c.push('Referenced Bundle “' + r + '” is not defined.'); });
 
   if (kind === "Event" && el.name.trim() && !isPastTense(el.name)) {
     c.push('Event name “' + el.name.trim() + '” should be past tense (e.g. “Order Placed”).');
@@ -734,6 +735,11 @@ export function issues(el, world, defs) {
   if (kind === "Requirement" || kind === "Guardrail") {
     if (!el.name.trim()) g.push("It has no name yet.");
     if (!String(el.body?.description || "").trim()) g.push("It has no description yet.");
+  }
+  if (kind === "Bundle") {
+    if (!el.name.trim()) g.push("It has no name yet.");
+    if (!String(el.description || "").trim()) g.push("It has no description yet: say what the rules are for.");
+    if (!(el.requirements || []).length && !(el.guardrails || []).length && !(el.bundles || []).length) g.push("It holds nothing yet.");
   }
   return { c, g };
 }
