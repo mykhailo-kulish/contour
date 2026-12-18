@@ -1,0 +1,133 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-18T20:15:54Z"
+ },
+ "title": "Meanings UI design",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1440,
+   "h": 1023,
+   "title": "Design system"
+  },
+  "Function.dc.html": {
+   "x": 1520,
+   "y": 0,
+   "w": 1440,
+   "h": 2012,
+   "title": "Function editor",
+   "is_interactive": true
+  },
+  "Actor.dc.html": {
+   "x": 0,
+   "y": 2132,
+   "w": 1440,
+   "h": 815,
+   "title": "Actor editor",
+   "is_interactive": true
+  },
+  "System.dc.html": {
+   "x": 1520,
+   "y": 2132,
+   "w": 1440,
+   "h": 815,
+   "title": "System editor",
+   "is_interactive": true
+  },
+  "Interface.dc.html": {
+   "x": 0,
+   "y": 3067,
+   "w": 1440,
+   "h": 1491,
+   "title": "Interface editor",
+   "is_interactive": true
+  },
+  "DataObject.dc.html": {
+   "x": 1520,
+   "y": 3067,
+   "w": 1440,
+   "h": 1602,
+   "title": "Data Object editor",
+   "is_interactive": true
+  },
+  "Requirement.dc.html": {
+   "x": 0,
+   "y": 4789,
+   "w": 1440,
+   "h": 815,
+   "title": "Requirement editor",
+   "is_interactive": true
+  },
+  "Bundle.dc.html": {
+   "x": 1520,
+   "y": 4789,
+   "w": 1440,
+   "h": 1030,
+   "title": "Bundle editor",
+   "is_interactive": true
+  },
+  "Diagram.dc.html": {
+   "x": 0,
+   "y": 5939,
+   "w": 1440,
+   "h": 815,
+   "title": "Diagram view",
+   "is_interactive": true
+  },
+  "History.dc.html": {
+   "x": 1520,
+   "y": 5939,
+   "w": 1440,
+   "h": 815,
+   "title": "History tab",
+   "is_interactive": true
+  },
+  "Changes.dc.html": {
+   "x": 0,
+   "y": 6874,
+   "w": 1440,
+   "h": 815,
+   "title": "Changes tab",
+   "is_interactive": true
+  },
+  "ChangeSet.dc.html": {
+   "x": 1520,
+   "y": 6874,
+   "w": 1440,
+   "h": 928,
+   "title": "Active Change Set",
+   "is_interactive": true
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Function.dc.html",
+  "Actor.dc.html",
+  "System.dc.html",
+  "Interface.dc.html",
+  "DataObject.dc.html",
+  "Requirement.dc.html",
+  "Bundle.dc.html",
+  "Diagram.dc.html",
+  "History.dc.html",
+  "Changes.dc.html",
+  "ChangeSet.dc.html"
+ ],
+ "notes": {
+  "t1": {
+   "x": 0,
+   "y": -300,
+   "text": "Meanings UI — contour-engine Console",
+   "kind": "title1",
+   "maxW": 2960
+  }
+ },
+ "designSystems": []
+}
