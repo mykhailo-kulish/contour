@@ -10,13 +10,16 @@ import { FunctionEditor } from "./FunctionEditor.jsx";
 import { InterfaceEditor } from "./InterfaceEditor.jsx";
 import { SchemaEditor } from "./SchemaEditor.jsx";
 import { ReqGuardPanel } from "./ReqGuardPanel.jsx";
+import { BundleMembers, DefinitionMeta, ResolvedContents } from "./DefinitionEditor.jsx";
 import { DiagramView } from "./DiagramView.jsx";
 import { HistoryView } from "./HistoryView.jsx";
 import { ChangeSetsView } from "./ChangeSetsView.jsx";
 import { AddButton } from "./primitives.jsx";
 import { writeSteps, writeAlternatives, writeSchema, writeBinding, writeExposes, fmtType } from "../model.js";
 
-const isDef = (k) => k === "Requirement" || k === "Guardrail";
+// Requirement, Guardrail and Bundle definitions: edited here, written through Define Requirement or
+// Guardrail / Define Bundle (onDefine) and removed through Delete Definition (onDelete) — never Save Element.
+const isDef = (k) => k === "Requirement" || k === "Guardrail" || k === "Bundle";
 
 // Build the Store Element record body from the editing buffer, by kind.
 function buildRecord(buf, world) {
@@ -59,6 +62,7 @@ function buildRecord(buf, world) {
   }
   if (buf.requirements && buf.requirements.length) body.requirements = buf.requirements;
   if (buf.guardrails && buf.guardrails.length) body.guardrails = buf.guardrails;
+  if (buf.bundles && buf.bundles.length) body.bundles = buf.bundles;
   return body;
 }
 
@@ -108,7 +112,9 @@ const CHANGE_COLOR = { added: C.green, removed: C.red, changed: C.amber };
 const CHANGE_TEXT = { added: "+ Added", removed: "− Removed", changed: "~ Changed" };
 
 export function Editor({
-  element, world, elementsById, counts, reqOptions, grOptions,
+  element, world, elementsById, counts, reqOptions, grOptions, bnOptions = [], deprecated,
+  // For a definition: { categories, homeLabel, partOf, resolved, reqOptions, grOptions, bnOptions, canDelete }.
+  defContext = null, onDelete, onOpenDef,
   status, onOpen, onSave, onDefine, onNewFunction, saving, componentOfFunction, systemNameById,
   view: viewProp, onView, openChangeSet, onOpenChangeSet, onGoTo,
   // Projection: `readOnly` for a committed Change Set (or an element it removed); `draftTitle` while a
@@ -144,8 +150,9 @@ export function Editor({
   const save = async () => {
     if (readOnly) return;
     if (isDef(kind)) {
-      await onDefine(buf);
-      setDirty(false);
+      // A refused save (Version Conflict, Name Taken, …) keeps the Modeler's edits in the form.
+      const ok = await onDefine(buf);
+      if (ok !== false) setDirty(false);
       return;
     }
     const payload = {
@@ -227,6 +234,32 @@ export function Editor({
         <InterfaceEditor el={buf} world={world} elementsById={elementsById} onPatch={patch} onOpen={onOpen} />
       )}
 
+      {isDef(kind) && defContext && (
+        <DefinitionMeta
+          buf={buf}
+          patch={patch}
+          categories={defContext.categories}
+          homeLabel={defContext.homeLabel}
+          partOf={defContext.partOf}
+          onOpenBundle={(n) => onOpenDef && onOpenDef("Bundle", n)}
+        />
+      )}
+
+      {kind === "Bundle" && defContext && (
+        <>
+          <BundleMembers
+            buf={buf}
+            patch={patch}
+            reqOptions={defContext.reqOptions}
+            grOptions={defContext.grOptions}
+            bnOptions={typeof defContext.bnOptions === "function" ? defContext.bnOptions(buf) : defContext.bnOptions || []}
+            deprecated={deprecated}
+            onOpen={onOpenDef}
+          />
+          <ResolvedContents entries={defContext.resolved(buf)} onOpen={(k, n) => onOpenDef && onOpenDef(k, n)} />
+        </>
+      )}
+
       {(kind === "DataObject" || kind === "Event") && buf.schema && (
         <SchemaEditor kind={kind} schema={buf.schema} ownerId={buf.id} world={world} onChange={(schema) => patch({ schema })} />
       )}
@@ -235,10 +268,13 @@ export function Editor({
         <ReqGuardPanel
           requirements={buf.requirements}
           guardrails={buf.guardrails}
-          reqOptions={reqOptions}
-          grOptions={grOptions}
+          bundles={buf.bundles || []}
+          reqOptions={reqOptions.filter((n) => !buf.requirements.includes(n))}
+          grOptions={grOptions.filter((n) => !buf.guardrails.includes(n))}
+          bnOptions={bnOptions.filter((n) => !(buf.bundles || []).includes(n))}
+          deprecated={deprecated}
           onChange={(p) => patch(p)}
-          onOpen={() => {}}
+          onOpen={(k, n) => onOpenDef && onOpenDef(k, n)}
           onNewReq={async () => {
             // Define the reusable Requirement, then attach it to the *local*
             // buffer only — the element is written to Contour on Save, never on
@@ -307,6 +343,20 @@ export function Editor({
               </span>
             </button>
           </div>
+        )}
+        {isDef(kind) && defContext?.canDelete && onDelete && (
+          <button
+            type="button"
+            onClick={() => onDelete(buf)}
+            disabled={saving}
+            style={{
+              background: "transparent", color: C.red, border: `1px solid ${C.red}`, borderRadius: 4,
+              padding: "0 16px", height: 40, fontSize: 14, fontWeight: 500, textTransform: "uppercase",
+              letterSpacing: "0.4px", cursor: "pointer",
+            }}
+          >
+            {draftTitle ? "Delete in Change Set" : "Delete"}
+          </button>
         )}
         {dirty && <span style={{ fontSize: 13, color: C.textDim }}>
           {draftTitle ? `Unsaved — Save stages it into “${draftTitle}”; nothing changes on the baseline until the Change Set is committed.` : "Unsaved changes — Contour will validate on save."}

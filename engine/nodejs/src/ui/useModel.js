@@ -13,7 +13,7 @@
 //   • a cross-System `uses` target hydrates its neighbour System on demand.
 // Every write goes back through the BFF to Contour; the hook invents nothing.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, BaselineMoved, CatalogUnavailable, ChangeSetClosed, NotFound, Rejected, VersionConflict } from "./api.js";
+import { api, BaselineMoved, CatalogUnavailable, ChangeSetClosed, NotFound, Rejected, StillReferenced, VersionConflict } from "./api.js";
 import {
   asList, readAlternatives, readResponse, readSchema, readShape, readSteps, statusOf,
 } from "./model.js";
@@ -106,6 +106,7 @@ function toEl(full) {
     owns: kind === "Component" ? asList(body.owns) : [],
     requirements: asList(body.requirements),
     guardrails: asList(body.guardrails),
+    bundles: asList(body.bundles),
     schema: kind === "DataObject" || kind === "Event" ? readSchema(body) : null,
     // Interface channel fields (contour.md §3.3): who it serves, its binding
     // (style + free-form keys), and the Functions it exposes with their
@@ -144,6 +145,7 @@ function toScopeEl(entry, systemId) {
     owns: [],
     requirements: Array.isArray(entry.requirements) ? entry.requirements : [],
     guardrails: Array.isArray(entry.guardrails) ? entry.guardrails : [],
+    bundles: Array.isArray(entry.bundles) ? entry.bundles : [],
     // Keep the same empty-but-shaped schema a not-hydrated typed element had on
     // the old summary path, so the editor never reads `.mode` off null before
     // the full record loads.
@@ -186,6 +188,7 @@ export function useModel(projectionId = null) {
   const [systemIds, setSystemIds] = useState([]); // System element ids, in listing order
   const [reqDefs, setReqDefs] = useState([]); // [{id,name,description}]
   const [grDefs, setGrDefs] = useState([]);
+  const [bnDefs, setBnDefs] = useState([]); // [{id,name,description,systemId (null = global),requirements,guardrails,bundles,...}]
   const [error, setError] = useState(null);
   const [check, setCheck] = useState({}); // systemId -> check result
 
@@ -236,6 +239,34 @@ export function useModel(projectionId = null) {
     setGrDefs((prev) => mergeDefs(prev, grs));
   }, []);
 
+  // Open Model: every definition each System holds and every Bundle it reaches, referenced or not
+  // (Resolve Requirements / Guardrails / Bundles asked for all — one bounded query each per System),
+  // read through the selected Change Set for its own System. Replaces what was known for those Systems,
+  // so a deleted definition disappears; a global Bundle is kept once, whichever System returned it.
+  const loadDefs = useCallback(async (sysIds) => {
+    const ids = [...new Set((sysIds || []).filter(Boolean))];
+    if (!ids.length) return;
+    const got = await Promise.all(ids.map(async (systemId) => {
+      const cs = csFor(systemId);
+      const [r, g, b] = await Promise.all([
+        api.allRequirements(cs, systemId).catch(() => null),
+        api.allGuardrails(cs, systemId).catch(() => null),
+        api.allBundles(cs, systemId).catch(() => null),
+      ]);
+      return { systemId, r, g, b };
+    }));
+    const replace = (prev, pick) => {
+      const keep = prev.filter((d) => !got.some((x) => pick(x) && x.systemId === d.systemId));
+      return mergeDefs(keep, got.flatMap((x) => (Array.isArray(pick(x)) ? pick(x) : [])));
+    };
+    setReqDefs((prev) => replace(prev, (x) => x.r));
+    setGrDefs((prev) => replace(prev, (x) => x.g));
+    setBnDefs((prev) => {
+      const keep = prev.filter((d) => d.systemId == null ? !got.some((x) => x.b) : !got.some((x) => x.b && x.systemId === d.systemId));
+      return mergeDefs(keep, got.flatMap((x) => (Array.isArray(x.b) ? x.b : [])));
+    });
+  }, []);
+
   const load = useCallback(async () => {
     setError(null);
     try {
@@ -261,6 +292,7 @@ export function useModel(projectionId = null) {
       // Resolve the Requirement/Guardrail definitions the tree references (names
       // come straight from the light scope, so this needs no full records).
       resolveDefs(Object.values(map));
+      loadDefs(systems.map((s) => s.id));
       setSystemIds(systems.map((s) => s.id));
       // Records already open stay open: re-read them (through the selection) in one batch call, so a
       // change of projection or a staged save does not empty the editor.
@@ -274,7 +306,7 @@ export function useModel(projectionId = null) {
       setError(e instanceof CatalogUnavailable ? "Catalog Unavailable — Contour couldn't be reached." : String(e.message || e));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resolveDefs, projection?.id, projection?.status]);
+  }, [resolveDefs, loadDefs, projection?.id, projection?.status]);
 
   useEffect(() => { if (!projectionId || projection || projectionMissing) load(); }, [load, projectionId, projection, projectionMissing]);
 
@@ -391,8 +423,8 @@ export function useModel(projectionId = null) {
   }, [elements]);
 
   const defs = useMemo(
-    () => ({ reqNames: new Set(reqDefs.map((d) => d.name)), grNames: new Set(grDefs.map((d) => d.name)) }),
-    [reqDefs, grDefs],
+    () => ({ reqNames: new Set(reqDefs.map((d) => d.name)), grNames: new Set(grDefs.map((d) => d.name)), bnNames: new Set(bnDefs.map((d) => d.name)) }),
+    [reqDefs, grDefs, bnDefs],
   );
 
   const scopeOf = useCallback(
@@ -517,16 +549,58 @@ export function useModel(projectionId = null) {
     catch (e) { writeError(e); return false; }
   }, [writeError]);
 
-  const defineReq = useCallback(async (id, name, description, systemId) => {
+  // Show a definition write failure the way the Modeler can act on it.
+  const defError = useCallback((e, what) => {
+    if (e instanceof Rejected) setError(e.violations.join("; "));
+    else if (e instanceof VersionConflict) {
+      setError(`Someone else saved ${what} after you opened it${e.currentVersion != null ? ` (it is now at version ${e.currentVersion})` : ""}. Nothing was saved — your edits are still in the form; reopen it to see their change, then apply yours again.`);
+    } else if (e instanceof StillReferenced) setError(`Not deleted — ${what} is still in use: ${e.message}. Detach it from every element and Bundle first.`);
+    else if (e instanceof ChangeSetClosed) setError("The active Change Set was committed or reverted meanwhile; nothing was staged.");
+    else if (e instanceof CatalogUnavailable) setError("Catalog Unavailable — nothing was saved.");
+    else setError(String(e.message || e));
+  }, []);
+
+  // Define Requirement or Guardrail: store directly, or stage into the active Change Set. `fields` =
+  // { name, description, category, status, expectedVersion } — the version it was opened at (0 for a new one).
+  const defineDef = useCallback(async (kind, id, fields, systemId) => {
     const cs = draftId();
-    try { await api.defineRequirement(id, { name, description, systemId, ...(cs ? { changeSetId: cs } : {}) }); setReqDefs((p) => mergeDefs(p, [{ id, name, description, systemId, ...(cs ? { change: "changed" } : {}) }])); if (cs) refreshProjection(); setError(null); }
-    catch (e) { setError(e instanceof Rejected ? e.violations.join("; ") : String(e.message || e)); throw e; }
-  }, [refreshProjection]);
-  const defineGr = useCallback(async (id, name, description, systemId) => {
+    const call = kind === "Requirement" ? api.defineRequirement : api.defineGuardrail;
+    try {
+      await call(id, { ...fields, systemId, ...(cs ? { changeSetId: cs } : {}) });
+      await loadDefs([systemId]);
+      if (cs) refreshProjection();
+      setError(null);
+    } catch (e) { defError(e, `this ${kind}`); throw e; }
+  }, [loadDefs, refreshProjection, defError]);
+  const defineReq = useCallback((id, fields, systemId) => defineDef("Requirement", id, fields, systemId), [defineDef]);
+  const defineGr = useCallback((id, fields, systemId) => defineDef("Guardrail", id, fields, systemId), [defineDef]);
+
+  // Define Bundle: a System Bundle, stored directly or staged into the active Change Set. `fields` =
+  // { name, description, category, status, requirements, guardrails, bundles, expectedVersion }.
+  const defineBundle = useCallback(async (id, fields, systemId) => {
     const cs = draftId();
-    try { await api.defineGuardrail(id, { name, description, systemId, ...(cs ? { changeSetId: cs } : {}) }); setGrDefs((p) => mergeDefs(p, [{ id, name, description, systemId, ...(cs ? { change: "changed" } : {}) }])); if (cs) refreshProjection(); setError(null); }
-    catch (e) { setError(e instanceof Rejected ? e.violations.join("; ") : String(e.message || e)); throw e; }
-  }, [refreshProjection]);
+    try {
+      await api.defineBundle(id, { ...fields, systemId, ...(cs ? { changeSetId: cs } : {}) });
+      await loadDefs([systemId]);
+      if (cs) refreshProjection();
+      setError(null);
+    } catch (e) { defError(e, "this Bundle"); throw e; }
+  }, [loadDefs, refreshProjection, defError]);
+
+  // Delete Definition: a System's own Requirement, Guardrail or Bundle (the caller confirms first).
+  // Returns "Deleted" | "Already Absent" | "Staged".
+  const deleteDefinition = useCallback(async (kind, def) => {
+    const cs = draftId();
+    try {
+      const res = await api.deleteDefinition(kind, def.id, {
+        name: def.name, systemId: def.systemId, expectedVersion: def.version, ...(cs ? { changeSetId: cs } : {}),
+      });
+      await loadDefs([def.systemId]);
+      if (cs) refreshProjection();
+      setError(res?.outcome === "Already Absent" ? `${def.name} was already removed by someone else.` : null);
+      return res?.outcome;
+    } catch (e) { defError(e, def.name); throw e; }
+  }, [loadDefs, refreshProjection, defError]);
 
   const runCheck = useCallback(async (systemId) => {
     if (!systemId) return;
@@ -540,9 +614,9 @@ export function useModel(projectionId = null) {
   }, []);
 
   return {
-    elements, systemIds, world, defs, reqDefs, grDefs, error, setError,
+    elements, systemIds, world, defs, reqDefs, grDefs, bnDefs, error, setError,
     check, runCheck, status, scopeOf, componentOfFunction,
-    refetchElement, hydrateCrossRefs, hydrateFunctionTargets, hydrateKindOf, reload: load, save, place, defineReq, defineGr,
+    refetchElement, hydrateCrossRefs, hydrateFunctionTargets, hydrateKindOf, reload: load, save, place, defineReq, defineGr, defineBundle, deleteDefinition,
     projection, projectionMissing, refreshProjection, startChangeSet, commitProjection, revertProjection,
   };
 }

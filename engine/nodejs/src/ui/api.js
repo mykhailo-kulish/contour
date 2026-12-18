@@ -20,6 +20,8 @@ export class BaselineMoved extends Error {
 }
 // The active Change Set was committed or reverted meanwhile.
 export class ChangeSetClosed extends Error {}
+// Delete Definition's Still Referenced: an element still names it, or a Bundle holds or includes it.
+export class StillReferenced extends Error {}
 
 // Console Writes Name Their Modeler: the self-declared name, remembered in this browser and sent
 // with every request. Until proper authentication it labels a change; it does not prove who made it.
@@ -58,6 +60,7 @@ async function call(method, path, body) {
     const data = await res.json().catch(() => ({}));
     if (data.outcome === "Baseline Moved") throw new BaselineMoved(data.moved);
     if (data.outcome === "Change Set Not Open") throw new ChangeSetClosed(data.detail || "Change Set Not Open");
+    if (data.outcome === "Still Referenced") throw new StillReferenced(data.detail || "Still Referenced");
     throw new VersionConflict(data.currentVersion);
   }
   if (res.status === 422) {
@@ -118,6 +121,10 @@ export const api = {
   resolveGuardrails: (names, cs, systemId) => call("POST", `/guardrails/resolve`, { names, systemId, ...(cs ? { cs } : {}) }),
   // Bundles a System reaches (its own and the global ones), by name; and what binds one element.
   resolveBundles: (names, cs, systemId) => call("POST", `/bundles/resolve`, { names, systemId, ...(cs ? { cs } : {}) }),
+  // Open Model — every definition a System holds and every Bundle it reaches, referenced or not.
+  allRequirements: (cs, systemId) => call("POST", `/requirements/resolve`, { all: true, systemId, ...(cs ? { cs } : {}) }),
+  allGuardrails: (cs, systemId) => call("POST", `/guardrails/resolve`, { all: true, systemId, ...(cs ? { cs } : {}) }),
+  allBundles: (cs, systemId) => call("POST", `/bundles/resolve`, { all: true, systemId, ...(cs ? { cs } : {}) }),
   effectiveSet: (id, cs) => call("GET", `/effective/${encodeURIComponent(id)}` + (cs ? `?cs=${encodeURIComponent(cs)}` : "")),
   // Save Element — Store Element (create when no id, update with id).
   place: (payload) => call("POST", `/elements`, payload),
@@ -127,6 +134,10 @@ export const api = {
   // Define Requirement / Guardrail — Store Requirement / Store Guardrail.
   defineRequirement: (id, payload) => call("PUT", `/requirements/${encodeURIComponent(id)}`, payload),
   defineGuardrail: (id, payload) => call("PUT", `/guardrails/${encodeURIComponent(id)}`, payload),
+  // Define Bundle — Store Bundle (a System Bundle), or staged into the active Change Set.
+  defineBundle: (id, payload) => call("PUT", `/bundles/${encodeURIComponent(id)}`, payload),
+  // Delete Definition — Delete Requirement / Guardrail / Bundle, or staged into the active Change Set.
+  deleteDefinition: (kind, id, payload) => call("DELETE", `/${{ Requirement: "requirements", Guardrail: "guardrails", Bundle: "bundles" }[kind]}/${encodeURIComponent(id)}`, payload),
   // Start a new Change Set (with the edit in hand as its first change), commit or revert one, read its summary.
   startChangeSet: (payload) => call("POST", `/change-sets`, payload),
   commitChangeSet: (id) => call("POST", `/change-sets/${encodeURIComponent(id)}/commit`, {}),
@@ -144,6 +155,7 @@ export const TYPE_LABEL = {
   Actor: "Actor",
   Requirement: "Requirement",
   Guardrail: "Guardrail",
+  Bundle: "Bundle",
 };
 export const typeLabel = (t) => TYPE_LABEL[t] || t;
 

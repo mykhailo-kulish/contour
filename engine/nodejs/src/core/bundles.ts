@@ -100,6 +100,14 @@ export async function resolveBundles(names: string[], systemId: string): Promise
   return viewsOf(null, rows);
 }
 
+// Resolve Bundles asked for all: every Bundle the System reaches (its own and the global ones),
+// referenced or not, in the same bounded number of queries.
+export async function allBundles(systemId: string): Promise<BundleView[]> {
+  const rows = (await query<BundleRow>(
+    `${BUNDLE_SELECT} WHERE b.system_id::text = $1 OR b.system_id IS NULL ORDER BY b.name`, [systemId])).rows;
+  return viewsOf(null, rows);
+}
+
 export async function storeBundle(req: StoreBundleRequest, opts: WriteOptions = {}): Promise<BundleView> {
   return withTransaction(async (c) => {
     await lockElementWrites(c);

@@ -11,6 +11,7 @@ const DESC_LABEL = {
   Event: "What happened?",
   Requirement: "What must be true of anything that refers to it?",
   Guardrail: "What boundary must anything that refers to it stay inside?",
+  Bundle: "What are these rules for, together?",
 };
 const NAME_HINT = {
   System: "",
@@ -20,6 +21,7 @@ const NAME_HINT = {
   Event: "Past tense: it reports something that already happened.",
   Requirement: "Defined once, then referenced by name. A positive obligation.",
   Guardrail: "Defined once, then referenced by name. A boundary on how, not a goal.",
+  Bundle: "Named for what the rules are for. Applied whole wherever it is listed.",
 };
 
 export function descLabel(kind) { return DESC_LABEL[kind] || "Description"; }

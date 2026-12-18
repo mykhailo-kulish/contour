@@ -26,6 +26,8 @@ export const C = {
   amberBg: "rgba(255,167,38,0.16)",
   purple: "#ce93d8", // guardrail chips
   purpleBg: "rgba(206,147,216,0.16)",
+  teal: "#80cbc4", // bundle chips
+  tealBg: "rgba(128,203,196,0.16)",
 
   code: "rgba(255,255,255,0.05)", // code/preview block background
 };
