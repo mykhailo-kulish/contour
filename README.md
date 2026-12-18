@@ -19,6 +19,13 @@ verbs, across two levels of detail, with a structured record under each
 element for behavior, schemas and contracts. Diagrams are generated or
 exported, not part of the model.
 
+**Requirements** and **Guardrails** state what must hold and what must not
+be crossed. Since v0.7 each one has a single home — a System, or a
+shared **Bundle** — and a Bundle groups many of them so an element can
+apply them as one. A Requirement binds the element that names it; a
+Guardrail also binds everything that element contains. What binds an
+element, and why, is its *effective set*.
+
 Since v0.5 a model is **one model, completed from either direction**:
 **top-down**, from the Actors and the Functions they need, or
 **bottom-up**, reverse-engineered from source code. A checker reads the
@@ -138,6 +145,15 @@ documentation of existing code. The [`engine/`](engine/) folder holds that
 implementation-agnostic model and one or more concrete implementations of it
 (currently a NodeJS one under [`engine/nodejs/`](engine/nodejs/)).
 
+The engine implements v0.7: definitions with one home, Bundles (MCP tools
+`store_bundle`, `resolve_bundles`, …), effective sets (`resolve_effective_set`
+and the Console inspector), check 11 and the new gaps, Bundles in Change
+Sets, and a one-time migration that homes existing definitions and packs
+them into Bundles. Details and the migration rules are in
+[`engine/README.md`](engine/README.md). The reference checker
+(`skills/contour-check.py`) and `contour.schema.json` still follow v0.6;
+see [`contour-v0.7-notes.md`](contour-v0.7-notes.md).
+
 See [`engine/README.md`](engine/README.md) for how to build the engine from the
 model with an LLM agent, run it locally (`docker compose up --build` from
 `engine/`), and connect Kiro or Claude Code to its MCP Server. The build account
@@ -150,7 +166,7 @@ Before building, the model itself should check clean:
 
 ## Status
 
-This is a personal working paper (current version: **v0.6**, noted in
+This is a personal working paper (current version: **v0.7**, noted in
 `contour.md`), not a finished standard. The goal is to pressure-test
 whether a model this small still says enough to guide a change into
 code correctly.
