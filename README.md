@@ -114,7 +114,7 @@ skills/                     the checker and agent skills that apply Contour
   python3 skills/contour-check.py engine/contour-engine.yaml
   ```
 
-Two agent skills and one hook, in two editions with the same
+Three agent skills and one hook, in two editions with the same
 instructions — one for **Kiro**, one for **Claude Code**:
 
 - **`contour-reverse`** — reverse-engineers a Contour record from a
@@ -122,21 +122,28 @@ instructions — one for **Kiro**, one for **Claude Code**:
   or into a running contour-engine through its MCP tools.
 - **`contour-verify`** — verifies a codebase against an existing record:
   structure, behavior, and every referenced Requirement and Guardrail.
+- **`contour-workshop`** — carries a business-language change through the
+  record into the code: scopes it against the existing record, drafts the
+  change as a record delta (a Change Set on the engine) for you to approve,
+  commits it, then derives the code plan and tests from the delta and checks
+  the result. The record is amended first; code never leads it.
 - **autoload hook** — loads `contour.md` into the agent's context, once
-  per session, when a prompt asks to model or verify with Contour.
+  per session, when a prompt asks to model, verify or change a system with
+  Contour.
 
 | | Kiro | Claude Code |
 |---|---|---|
 | `contour-reverse` | [`skills/.kiro/skills/contour-reverse`](skills/.kiro/skills/contour-reverse/SKILL.md) | [`skills/.claude/skills/contour-reverse`](skills/.claude/skills/contour-reverse/SKILL.md) |
 | `contour-verify` | [`skills/.kiro/skills/contour-verify`](skills/.kiro/skills/contour-verify/SKILL.md) | [`skills/.claude/skills/contour-verify`](skills/.claude/skills/contour-verify/SKILL.md) |
+| `contour-workshop` | [`skills/.kiro/skills/contour-workshop`](skills/.kiro/skills/contour-workshop/SKILL.md) | [`skills/.claude/skills/contour-workshop`](skills/.claude/skills/contour-workshop/SKILL.md) |
 | autoload hook | [`skills/.kiro/hooks/contour-autoload-spec.json`](skills/.kiro/hooks/contour-autoload-spec.json) | [`skills/.claude/settings.json`](skills/.claude/settings.json) → [`hooks/contour-autoload-spec.py`](skills/.claude/hooks/contour-autoload-spec.py) |
 | install | copy `skills/.kiro` into the workspace's `.kiro` folder | copy `skills/.claude` into the project's `.claude` folder, merging `settings.json` if one exists |
 
 The Claude Code skills are the Kiro skills with the engine's MCP tool
 names in Claude Code's form (`mcp__contour-engine__…` instead of
 `mcp_contour_engine_…`). In Claude Code they run when a request matches
-their description, or directly as `/contour-reverse` and
-`/contour-verify`. Both hooks expect `contour.md` at the project root.
+their description, or directly as `/contour-reverse`,
+`/contour-verify` and `/contour-workshop`. Both hooks expect `contour.md` at the project root.
 
 ## The contour-engine
 
