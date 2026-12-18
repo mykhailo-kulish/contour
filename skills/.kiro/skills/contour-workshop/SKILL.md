@@ -26,12 +26,20 @@ Bundles, effective sets, contradiction vs gap).
 Guardrail inheritance and `category`/`status` on definitions (`contour.md` §3.6).
 A change is scoped and checked against each element's **effective set** — what
 binds it directly, through a Bundle, or by inheritance — not only the names it
-lists. The schema, `contour-check.py` and the contour-engine still follow v0.6:
-they may reject `bundles`, Bundle definitions, `category` or `status`, the
-checker does not yet run check 11 or the Bundle gaps, and the engine has no
-Bundle tool (a Change Set cannot stage one). When the delta needs a Bundle,
-say so and agree with the user where that part is recorded; never drop it or
-flatten it silently.
+lists. The contour-engine implements v0.7: definitions have one home (a System,
+or a global Bundle) and are addressed by home and name, Bundles are stored,
+retrieved, searched and resolved with `store_bundle`, `retrieve_bundle`,
+`delete_bundle`, `search_bundles` and `resolve_bundles`, `resolve_effective_set`
+reports what binds an element, and Check Model runs check 11 and the Bundle and
+inheritance gaps. A Change Set stages Requirements, Guardrails and **System
+Bundles** of its own System; a **global Bundle and its members belong to no System**
+and are never staged — change them on their own (`store_bundle`,
+`store_requirement` / `store_guardrail` with `bundleId`) after agreeing it with
+the library's owner. The schema (`contour.schema.json`) and `contour-check.py`
+still follow v0.6: on a local YAML they may reject `bundles`, Bundle
+definitions, `category` or `status`, and the checker does not run check 11 or the
+Bundle gaps. When the target cannot hold part of the delta, say so and agree with
+the user where that part is recorded; never drop it or flatten it silently.
 
 Workshop is the third skill of the set:
 
@@ -129,7 +137,8 @@ Load the record exactly as `contour-verify` §0 does:
 - **contour-engine**: resolve the System (`search_specifications` by exact name),
   index it with `retrieve_system_scope`, pull full records in batches with
   `retrieve_elements`, resolve definitions with `resolve_requirements` /
-  `resolve_guardrails`, and run `check_model_tool` on the System.
+  `resolve_guardrails` (with the `systemId`: names are unique only within a System)
+  and `resolve_bundles`, and run `check_model_tool` on the System.
 
 For either source, note the Bundles the System uses (its own, and the global
 ones its elements reference — ask where the shared library lives; never guess a
@@ -324,7 +333,11 @@ not a Data Object.
 first-cut delta exists, `open_change_set(systemId, title, ticket)` and
 `stage_change` each touched element (payload `{ name, elementType, record }`, the
 shape `store_element` takes; omit `id` for a new element and keep the id it
-returns) and each new or amended definition. Pass `expectedVersion` — the
+returns) and each new or amended definition of the System (`targetKind`
+`Requirement` / `Guardrail`, payload `{ name, description, category?, status? }`)
+and System Bundle (`targetKind` `Bundle`, payload `{ name, description?, category?,
+status?, requirements?, guardrails?, bundles? }`, members and included Bundles by
+name; a staged Bundle may include another staged one). Pass `expectedVersion` — the
 version you read in step 0 — so a target that moved since is refused at once
 (`Version Conflict`): re-read it, re-scope if the change is material, re-stage.
 Staged elements may reference each other; validity is judged on the merged state
@@ -353,7 +366,9 @@ System`): open a Change Set there with the same `ticket`.
   is a scoping error.
 - **Effective-set delta** — for every touched and affected element, the
   Requirements and Guardrails it gains and loses, with provenance (direct, via
-  Bundle, inherited from a container, from an Actor). Required whenever the
+  Bundle, inherited from a container, from an Actor); on the engine it is the
+  `effectiveSetDelta` of `preview_change_set`, and `resolve_effective_set` gives
+  any one element's set, optionally read over the draft. Required whenever the
   delta adds or amends a Guardrail on a System or Component, changes a Bundle,
   or re-allocates an element; otherwise one line saying only direct references
   changed.
@@ -379,7 +394,8 @@ Before committing, validate the delta applied to the baseline:
   reason it would not: `moved` (targets changed since staging — re-read and
   re-stage, re-scoping if material), `rejected` (writes the metamodel refuses —
   back to step 3), `contradictions` (introduced into the System — back to step
-  3), and `gaps` it would open. Repeat until `wouldCommit` is true.
+  3), and `gaps` it would open, with `effectiveSetDelta` — what each element
+  gains and loses in its effective set. Repeat until `wouldCommit` is true.
 
 Pass criteria: **zero contradictions** (on the engine: `wouldCommit: true`).
 Compare the gap list with the baseline from step 0 (the preview lists only the
@@ -389,7 +405,7 @@ contradiction found here goes back to step 3, not into code.
 
 Hand-check what the checker cannot see: that the delta stays inside the scope
 statement, and that every amended Requirement/Guardrail is still checkable. Also
-hand-check what the v0.6-era tooling does not run yet: every name the delta adds
+hand-check, on a local YAML (the engine's preview already runs these): every name the delta adds
 to `requirements`, `guardrails` or `bundles` resolves within the element's reach
 and no Bundle includes itself (`contour.md` §3.3 check 11), and the delta opens
 no redundant reference (a rule the element's effective set already holds) and
