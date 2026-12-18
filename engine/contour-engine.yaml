@@ -750,7 +750,7 @@ System:
         Roboto tokens, per-kind editor bodies and interaction conventions — is carried inline in
         this Interface's binding (designSystem, shell, tree, perKind, conventions); the React
         components under src/ui replicate it (theme.js holds the tokens, styles.css the global
-        chrome)."
+        chrome), and design/meanings-design.html is the visual reference they are checked against."
       serves: Modeler
       binding:
         tree: "Every Contour System is a root node, expanded progressively (collapsed by default). Each
@@ -956,6 +956,12 @@ System:
           with its title, how many changes it stages, Commit and Revert; Revert asks for
           confirmation and then deletes the draft. The selection is shareable as ?cs=<id> on any
           view; the Diagram's History selector and the Changes tab select the same Change Set."
+        designReference: "design/meanings-design.html — a self-contained HTML design sheet (tokens as CSS
+          variables, the reusable parts, and every Meanings screen composed from them: Function, Actor,
+          System, Interface, Data Object, Requirement/Guardrail, Bundle, Diagram, History and Change Set,
+          each with its tree, editor and inspector). It is the visual source of truth: an implementation
+          rebuilt from this model reproduces that look, and a change to the look is made there first and
+          then carried into designSystem below and the implementation's tokens."
         designSystem:
           font: Roboto (400/500/700), system-ui fallback; monospace (ui-monospace, Menlo, Consolas) for the
             schema notation preview

@@ -13,6 +13,7 @@ concrete **implementations** of it:
 engine/
   contour-engine.yaml    the Contour model of the engine — the thing to build from
   docker-compose.yml     local start composition (engine + PostgreSQL)
+  design/                meanings-design.html — the Meanings UI design sheet (visual source of truth)
   nodejs/                the NodeJS implementation (TypeScript core, Fastify, Meanings React UI)
 ```
 

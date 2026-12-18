@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meanings — design reference</title>
+<!--
+  Meanings (the contour-engine Console) — design reference.
+
+  This single file is the visual source of truth for the Meanings UI. It is
+  self-contained (no build, no network) and is referenced from
+  contour-engine.yaml → Interface "Meanings UI" → binding.designReference, so
+  an implementation rebuilt from the model reproduces this look.
+
+  How to use
+    • Open it in a browser. The top strip switches between screens.
+    • Tokens live once, in :root below (--c-*). They map 1:1 to the
+      designSystem.tokens in contour-engine.yaml and to src/ui/theme.js (C).
+    • Component classes (.btn, .field, .block, .chip, .step, .row, …) are the
+      reusable parts; every screen is composed only from them.
+    • Change a token or class here first, then carry it to theme.js / the
+      components and to the yaml's designSystem text.
+
+  Dummy data: an "Order Management" System. Nothing here calls an engine.
+-->
+<style>
+:root{
+  /* Colour tokens — yaml designSystem.tokens */
+  --c-bg:#121212;            /* app background, sidebars */
+  --c-panel:#1e1e1e;         /* cards, grouped field blocks */
+  --c-topbar:#272727;        /* header */
+  --c-text:#fff;
+  --c-dim:rgba(255,255,255,.7);
+  --c-faint:rgba(255,255,255,.54);
+  --c-line:rgba(255,255,255,.12);       /* hairline */
+  --c-line-strong:rgba(255,255,255,.23);/* field outlines */
+  --c-line-input:rgba(255,255,255,.42); /* name underline */
+  --c-accent:#90caf9; --c-accent-bg:rgba(144,202,249,.16); --c-accent-line:rgba(144,202,249,.5);
+  --c-green:#66bb6a;  --c-green-bg:rgba(102,187,106,.16);
+  --c-amber:#ffa726;  --c-amber-bg:rgba(255,167,38,.16);
+  --c-red:#e57373;    --c-red-bg:rgba(244,67,54,.16);
+  --c-purple:#ce93d8; --c-purple-bg:rgba(206,147,216,.16);
+  --c-teal:#80cbc4;   --c-teal-bg:rgba(128,203,196,.16);
+  --c-code:rgba(255,255,255,.05);
+  /* Shape & type */
+  --r:4px; --r-chip:16px; --r-chip-lg:18px;
+  --h-control:40px; --h-dense:36px;
+  --font:Roboto,system-ui,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --shadow-top:0 2px 4px -1px rgba(0,0,0,.2),0 4px 5px 0 rgba(0,0,0,.14),0 1px 10px 0 rgba(0,0,0,.12);
+  /* Layout */
+  --w-tree:280px; --w-inspector:320px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font-family:var(--font);background:var(--c-bg);color:var(--c-text);font-size:14px}
+button,input,select,textarea{font-family:inherit;color:inherit}
+button:disabled{opacity:.35;cursor:default}
+::placeholder{color:rgba(255,255,255,.4)}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:rgba(255,255,255,.16);border-radius:6px}
+::-webkit-scrollbar-track{background:transparent}
+select option{background:#1e1e1e;color:#fff}
+a{color:var(--c-accent)}
+
+/* ── design-sheet chrome (not part of the product UI) ── */
+.sheet-nav{position:sticky;top:0;z-index:50;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 16px;background:#000;border-bottom:1px solid var(--c-line)}
+.sheet-nav b{font-size:12px;letter-spacing:.8px;color:var(--c-dim);margin-right:8px}
+.sheet-nav button{background:transparent;border:1px solid var(--c-line);border-radius:var(--r-chip);padding:5px 12px;font-size:12px;color:var(--c-dim);cursor:pointer}
+.sheet-nav button.on{background:var(--c-accent-bg);border-color:var(--c-accent);color:var(--c-accent)}
+.screen{display:none}.screen.on{display:block}
+.frame{border:1px solid var(--c-line);margin:16px;border-radius:var(--r);overflow:hidden;background:var(--c-bg)}
+.shell{display:flex;min-height:760px}
+.sheet-note{margin:16px;font-size:13px;color:var(--c-dim);line-height:1.5;max-width:900px}
+
+/* ── top bar ── */
+.topbar{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;padding:0 24px;min-height:64px;background:var(--c-topbar);box-shadow:var(--shadow-top)}
+.brand{display:flex;align-items:center;gap:10px;font-size:20px;font-weight:500;letter-spacing:.15px}
+.crumbs{display:flex;align-items:center;gap:6px;font-size:14px}
+.crumbs button{background:transparent;border:0;color:var(--c-dim);padding:6px 4px;min-height:32px;cursor:pointer}
+.crumbs button.active{color:var(--c-text)}
+.crumbs i{color:var(--c-line-strong);font-style:normal}
+.grow{flex:1 1 40px}
+.view-badge{font-size:12px;color:var(--c-dim);border:1px solid var(--c-line);border-radius:var(--r-chip);padding:3px 10px}
+.saved{font-size:13px;color:var(--c-dim)}
+.proj{display:inline-flex;align-items:center;gap:8px;height:var(--h-control);border:1px solid var(--c-line-strong);border-radius:var(--r);padding:0 12px;font-size:13px;color:var(--c-dim)}
+.proj b{color:var(--c-text);font-weight:500}
+
+/* ── buttons ── */
+.btn{display:inline-flex;align-items:center;gap:8px;background:transparent;border:1px solid var(--c-line-strong);color:var(--c-text);border-radius:var(--r);padding:0 14px;height:var(--h-control);font-size:13px;font-weight:500;text-transform:uppercase;letter-spacing:.4px;cursor:pointer}
+.btn.primary{background:var(--c-accent);border-color:var(--c-accent);color:#0b0b0b;padding:0 18px;font-size:14px}
+.btn.danger{color:var(--c-red);border-color:var(--c-red)}
+.btn.ok{color:var(--c-green);border-color:var(--c-green)}
+.add{align-self:flex-start;background:transparent;border:1px solid var(--c-accent-line);color:var(--c-accent);text-transform:uppercase;letter-spacing:.4px;font-weight:500;border-radius:var(--r);padding:0 14px;min-height:36px;font-size:13px;cursor:pointer}
+.add.lg{min-height:40px}.add.sm{min-height:32px;padding:0 12px;font-size:12px}
+.icon{flex:none;width:36px;height:36px;background:transparent;border:0;color:var(--c-red);border-radius:50%;font-size:14px;cursor:pointer}
+.icon.lg{width:40px;height:40px;font-size:16px}.icon.mv{color:var(--c-faint)}
+.pill{font-size:12px;border-radius:var(--r-chip);padding:2px 8px}
+.pill.red{color:var(--c-red);background:var(--c-red-bg)}.pill.green{color:var(--c-green);background:var(--c-green-bg)}.pill.amber{color:var(--c-amber);background:var(--c-amber-bg)}
+.split{display:inline-flex}.split .btn:first-child{border-radius:4px 0 0 4px}
+.split .caret{width:36px;padding:0;justify-content:center;border-radius:0 4px 4px 0;font-size:12px}
+
+/* ── tree ── */
+.tree{flex:0 0 var(--w-tree);background:var(--c-bg);border-right:1px solid var(--c-line);padding:14px 10px;display:flex;flex-direction:column;gap:2px;overflow-y:auto}
+.filter{height:var(--h-dense);width:100%;background:transparent;border:1px solid var(--c-line-strong);border-radius:var(--r);padding:0 12px;font-size:14px;outline:0;margin-bottom:8px}
+.trow{display:flex;align-items:center;min-height:40px;border-radius:var(--r)}
+.trow.sel{background:var(--c-accent-bg)}
+.trow .chev{flex:none;width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center;border:0;background:transparent;color:var(--c-dim);font-size:18px;border-radius:50%;cursor:pointer;padding:0}
+.trow .chev.open span{transform:rotate(90deg)}.chev span{display:inline-block;transition:transform .12s}
+.trow .slot{width:28px;flex:none}
+.trow .lbl{flex:1;min-width:0;display:flex;align-items:center;gap:8px;background:transparent;border:0;padding:0 12px 0 2px;min-height:40px;font-size:14px;text-align:left;cursor:pointer;white-space:nowrap}
+.trow.sel .lbl{color:var(--c-accent);font-weight:500}
+.trow.sys .lbl{font-weight:500;letter-spacing:.3px}
+.trow.muted .lbl{color:var(--c-dim);font-weight:500}
+.trow .lbl .t{flex:1;overflow:hidden;text-overflow:ellipsis}
+.trow .lbl .n{font-size:12px;color:var(--c-dim)}
+.trow.added .lbl{color:var(--c-green)}.trow.changed .lbl{color:var(--c-amber)}.trow.removed .lbl{color:var(--c-red);text-decoration:line-through}
+.dot{width:8px;height:8px;border-radius:50%;flex:none}
+.dot.g{background:var(--c-green)}.dot.a{background:var(--c-amber)}.dot.r{background:var(--c-red)}
+.tabs-pill{display:flex;gap:4px;padding:2px 10px 6px 28px}
+.tabs-pill button{flex:1;background:transparent;color:var(--c-dim);border:1px solid var(--c-line);border-radius:var(--r-chip);min-height:28px;font-size:12px;font-weight:500;letter-spacing:.2px;cursor:pointer}
+.tabs-pill button.on{background:var(--c-accent-bg);color:var(--c-accent);border-color:var(--c-accent)}
+.addrow{background:transparent;border:0;color:var(--c-accent);text-transform:uppercase;letter-spacing:.4px;font-weight:500;text-align:left;min-height:36px;font-size:13px;border-radius:var(--r);cursor:pointer;width:100%}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--c-dim);padding:10px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.spacer{flex:1}
+
+/* ── editor ── */
+.editor{flex:1 1 480px;min-width:0;padding:28px 32px;display:flex;flex-direction:column;gap:22px;overflow-y:auto}
+.kind{font-size:12px;font-weight:500;letter-spacing:.8px;color:var(--c-dim);text-transform:uppercase}
+.name{width:100%;background:transparent;border:0;border-bottom:1px solid var(--c-line-input);font-size:28px;font-weight:500;padding:4px 0 10px;outline:0}
+.hint{font-size:12px;color:var(--c-dim)}
+.muted{font-size:12px;color:var(--c-dim);line-height:1.5}
+.vtabs{display:flex;gap:2px;align-self:flex-start;background:var(--c-panel);border:1px solid var(--c-line);border-radius:var(--r);padding:2px}
+.vtabs button{background:transparent;color:var(--c-dim);border:1px solid transparent;border-radius:3px;padding:6px 16px;font-size:13px;font-weight:500;cursor:pointer}
+.vtabs button.on{background:var(--c-accent-bg);color:var(--c-accent);border-color:var(--c-accent-line)}
+.sec{display:flex;flex-direction:column;gap:10px}
+.sechead{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 12px}
+.sechead b{font-size:13px;font-weight:500}.sechead span{font-size:12px;color:var(--c-dim)}
+.sec-title{font-size:13px;font-weight:500}.sec-title small{font-weight:400;color:var(--c-dim);font-size:13px}
+.note{font-size:13px;border-radius:var(--r);padding:8px 12px}
+.note.amber{color:var(--c-amber);background:var(--c-amber-bg)}
+.note.mark{border:1px solid;padding:6px 12px;align-self:flex-start}
+.note.mark.changed{color:var(--c-amber);border-color:var(--c-amber)}
+
+/* outlined floating-label field */
+.field{position:relative;display:flex;flex-direction:column;padding-top:0}
+.field>label{position:absolute;top:-8px;left:10px;padding:0 5px;font-size:12px;line-height:16px;color:var(--c-dim);background:var(--c-bg);z-index:1;pointer-events:none}
+.on-panel .field>label,.block .field>label{background:var(--c-panel)}
+.field.area{padding-top:8px}.field.area>label{top:0}
+.in,.sel-ctl{height:var(--h-control);width:100%;background:transparent;border:1px solid var(--c-line-strong);border-radius:var(--r);padding:0 12px;font-size:14px;outline:0}
+.sel-ctl{padding:0 8px}
+.in.dense,.sel-ctl.dense{height:var(--h-dense);font-size:13px;padding:0 10px}
+textarea.in{height:auto;padding:12px 14px;font-size:15px;line-height:1.5;resize:vertical}
+.field .help{font-size:12px;color:var(--c-dim);margin:3px 14px 0}
+.mono{font-family:var(--mono)}
+
+.block{display:flex;flex-direction:column;gap:10px;background:var(--c-panel);border:1px solid var(--c-line);border-radius:var(--r);padding:14px}
+.block.accent{border:0;border-left:3px solid var(--c-amber);border-radius:0 4px 4px 0;padding:10px 12px 10px 14px}
+.block.accent.green{border-left-color:var(--c-green)}
+.hrow{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center}
+.stepno{width:24px;height:24px;border-radius:50%;background:var(--c-accent-bg);color:var(--c-accent);font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
+.becomes{margin-left:34px;border-left:2px solid var(--c-line);padding-left:14px;display:flex;flex-direction:column;gap:8px}
+.becomes .b{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.becomes .b span.k{flex:0 1 170px;font-size:13px;font-weight:500}
+.becomes .req{font-size:11px;color:var(--c-amber);border:1px solid rgba(255,167,38,.5);border-radius:var(--r-chip);padding:2px 8px}
+
+.cards{display:flex;flex-wrap:wrap;gap:12px}
+.card{flex:1 1 140px;background:var(--c-panel);border:1px solid var(--c-line);border-radius:var(--r);padding:16px 18px}
+.card .n{font-size:28px;font-weight:500}.card .l{font-size:13px;color:var(--c-dim)}
+.row{display:flex;align-items:center;gap:12px;text-align:left;background:var(--c-panel);border:1px solid var(--c-line);border-radius:var(--r);padding:12px 16px;min-height:52px;cursor:pointer;width:100%}
+.row .t{flex:1;min-width:0}.row .t b{display:block;font-size:15px;font-weight:500}.row .t span{display:block;font-size:13px;color:var(--c-dim);margin-top:2px}
+.row .go{color:var(--c-dim);font-size:18px}
+
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{display:inline-flex;align-items:center;border-radius:var(--r-chip-lg);font-size:13px;min-height:36px}
+.chip button{background:transparent;border:0;min-height:36px;cursor:pointer;font-size:13px}
+.chip button.o{padding:0 4px 0 14px}.chip button.x{width:36px;color:var(--c-dim);font-size:12px}
+.chip.req{background:var(--c-accent-bg);color:var(--c-accent)}.chip.req button.o{color:var(--c-accent)}
+.chip.gr{background:var(--c-purple-bg)}.chip.gr button.o{color:var(--c-purple)}
+.chip.bn{background:var(--c-teal-bg)}.chip.bn button.o{color:var(--c-teal)}
+.chip.data{background:var(--c-accent-bg);color:var(--c-accent);border:0;padding:6px 12px;min-height:32px}
+.rg{display:flex;flex-wrap:wrap;gap:16px}
+.rg .col{flex:1 1 300px;min-width:0;background:var(--c-panel);border:1px solid var(--c-line);border-radius:var(--r);padding:16px 18px;display:flex;flex-direction:column;gap:10px}
+.rg .col .blurb{font-size:12px;color:var(--c-dim);line-height:1.4}
+.rg .attach{display:flex;gap:8px}.rg .attach .sel-ctl{flex:1}
+
+.savebar{display:flex;gap:10px;align-items:center;padding-top:4px;position:relative}
+.menu{position:absolute;bottom:46px;left:0;z-index:5;background:var(--c-panel);border:1px solid var(--c-line-strong);border-radius:var(--r);box-shadow:0 4px 12px rgba(0,0,0,.4);min-width:240px;padding:10px 14px;font-size:14px}
+.menu small{display:block;font-size:12px;color:var(--c-dim);margin-top:2px}
+
+/* ── inspector ── */
+.inspector{flex:0 0 var(--w-inspector);background:var(--c-bg);border-left:1px solid var(--c-line);padding:22px 20px;display:flex;flex-direction:column;gap:22px;overflow-y:auto}
+.ilabel{font-size:11px;font-weight:500;letter-spacing:.8px;color:var(--c-dim)}
+.ilabel.red{color:var(--c-red)}
+.bul{display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.5}
+.bul i{width:10px;height:10px;border-radius:50%;margin-top:5px;flex:none}
+.igroup{display:flex;flex-direction:column;gap:12px}
+.ref{background:transparent;border:1px solid var(--c-line-strong);border-radius:var(--r-chip);padding:6px 12px;font-size:13px;min-height:32px;cursor:pointer}
+
+/* ── banner (Change Set) ── */
+.banner{background:var(--c-accent-bg);border-bottom:1px solid var(--c-line);padding:8px 24px;font-size:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.banner .tag{font-size:12px;font-weight:500;text-transform:uppercase;letter-spacing:.4px;color:var(--c-amber);border:1px solid var(--c-amber);border-radius:var(--r-chip);padding:1px 10px}
+.banner .d{color:var(--c-dim);flex:1 1 260px;font-size:13px}
+.banner .btn{height:32px;font-size:12px}
+
+/* ── searchable picker ── */
+.picker{position:relative;flex:1 1 220px}
+.picker .ctl{white-space:nowrap;gap:8px;height:var(--h-control);display:flex;align-items:center;justify-content:space-between;border:1px solid var(--c-line-strong);border-radius:var(--r);padding:0 12px;font-size:14px;cursor:pointer}
+.picker .ctl i{color:var(--c-dim);font-style:normal}
+.pop{position:absolute;left:0;right:0;top:44px;z-index:10;background:var(--c-panel);border:1px solid var(--c-line-strong);border-radius:var(--r);box-shadow:0 4px 12px rgba(0,0,0,.4);padding:8px;display:none}
+.pop.open{display:block}
+.pop .q{height:var(--h-dense);width:100%;background:transparent;border:1px solid var(--c-line-strong);border-radius:var(--r);padding:0 10px;font-size:13px;outline:0;margin-bottom:6px}
+.pop .g{font-size:11px;letter-spacing:.8px;color:var(--c-dim);padding:6px 8px 2px;text-transform:uppercase}
+.pop .o{padding:8px 10px;font-size:14px;border-radius:3px;cursor:pointer}
+.pop .o.hi{background:var(--c-accent-bg);color:var(--c-accent)}
+
+/* ── shape editor ── */
+.shape{display:flex;flex-direction:column;gap:12px}
+.fld{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center}
+.fld .nm{flex:1 1 140px}.fld .kd{flex:0 1 190px}
+.toggle{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--c-dim)}
+.preview{background:var(--c-code);border-radius:var(--r);padding:12px 14px;font-family:var(--mono);font-size:13px;line-height:1.55;white-space:pre;overflow-x:auto}
+.blabel{font-size:12px;font-weight:500;letter-spacing:.4px;color:var(--c-dim)}
+
+/* ── diagram ── */
+.dia{position:relative;background:var(--c-panel);border:1px solid var(--c-line);border-radius:var(--r);height:380px;overflow:hidden}
+.dia .ctrls{position:absolute;top:10px;right:10px;display:flex;gap:4px;background:var(--c-bg);border:1px solid var(--c-line);border-radius:var(--r);padding:2px}
+.dia .ctrls button{width:32px;height:32px;border-radius:50%;border:0;background:transparent;color:var(--c-dim);cursor:pointer;font-size:16px}
+.dia svg{width:100%;height:100%}
+.dlegend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;color:var(--c-dim);margin-top:8px}
+
+/* ── history / changes ── */
+.hist-item{display:flex;gap:12px;align-items:baseline;padding:10px 14px;border-bottom:1px solid var(--c-line);font-size:13px}
+.hist-item:last-child{border:0}.hist-item .v{font-weight:700;width:36px}.hist-item .who{color:var(--c-dim)}
+.diffrow{display:flex;gap:10px;align-items:baseline;font-size:13px;padding:6px 0}
+.diffrow .m{width:16px;font-weight:700}
+.diffrow.add .m,.diffrow.add{color:var(--c-green)}.diffrow.chg .m,.diffrow.chg{color:var(--c-amber)}.diffrow.rem .m,.diffrow.rem{color:var(--c-red)}
+
+/* ── design-system sheet ── */
+.swatches{display:flex;flex-wrap:wrap;gap:12px}
+.sw{width:170px;border:1px solid var(--c-line);border-radius:var(--r);overflow:hidden;background:var(--c-panel)}
+.sw i{display:block;height:48px}.sw div{padding:8px 10px;font-size:12px;line-height:1.4}.sw code{font-family:var(--mono);color:var(--c-dim)}
+.sheet-sec{margin:24px 16px;display:flex;flex-direction:column;gap:14px}
+.sheet-sec h2{margin:0;font-size:12px;letter-spacing:.8px;color:var(--c-dim);font-weight:500}
+.demo{display:flex;flex-wrap:wrap;gap:16px;align-items:center;background:var(--c-bg);border:1px solid var(--c-line);border-radius:var(--r);padding:20px}
+</style>
+</head>
+<body>
+
+<nav class="sheet-nav" id="nav">
+  <b>MEANINGS · DESIGN REFERENCE</b>
+  <button data-s="ds" class="on">Design system</button>
+  <button data-s="fn">Function</button>
+  <button data-s="actor">Actor</button>
+  <button data-s="sys">System</button>
+  <button data-s="iface">Interface</button>
+  <button data-s="data">Data Object</button>
+  <button data-s="req">Requirement</button>
+  <button data-s="bundle">Bundle</button>
+  <button data-s="dia">Diagram</button>
+  <button data-s="hist">History</button>
+  <button data-s="cs">Change Set</button>
+</nav>
+
+<!-- reusable fragments are written out in full so the file stays copy-paste friendly -->
+
+<!-- ═════════════ DESIGN SYSTEM ═════════════ -->
+<section class="screen on" id="s-ds">
+  <p class="sheet-note">Tokens first, then the parts every screen is made from. Font: Roboto 400/500/700 (system-ui fallback); monospace for schema notation. Radius 4px on controls and cards, 16–18px on chips, 50% on icon buttons. Controls are 40px tall (36px in dense rows). Dark mode only.</p>
+
+  <div class="sheet-sec"><h2>COLOUR TOKENS</h2>
+    <div class="swatches">
+      <div class="sw"><i style="background:var(--c-bg);border-bottom:1px solid var(--c-line)"></i><div><b>background</b><br><code>#121212</code><br>app, sidebars</div></div>
+      <div class="sw"><i style="background:var(--c-panel)"></i><div><b>panel</b><br><code>#1e1e1e</code><br>cards, field blocks</div></div>
+      <div class="sw"><i style="background:var(--c-topbar)"></i><div><b>topBar</b><br><code>#272727</code><br>header</div></div>
+      <div class="sw"><i style="background:var(--c-accent)"></i><div><b>accent</b><br><code>#90caf9</code><br>links, selection, mark, Requirement chips, diagram highlight</div></div>
+      <div class="sw"><i style="background:var(--c-green)"></i><div><b>green</b><br><code>#66bb6a</code><br>complete · added</div></div>
+      <div class="sw"><i style="background:var(--c-amber)"></i><div><b>amber</b><br><code>#ffa726</code><br>has gaps · changed</div></div>
+      <div class="sw"><i style="background:var(--c-red)"></i><div><b>red</b><br><code>#e57373</code><br>wrong · removed</div></div>
+      <div class="sw"><i style="background:var(--c-purple)"></i><div><b>purple</b><br><code>#ce93d8</code><br>Guardrail chips</div></div>
+      <div class="sw"><i style="background:var(--c-teal)"></i><div><b>teal</b><br><code>#80cbc4</code><br>Bundle chips</div></div>
+      <div class="sw"><i style="background:#fff"></i><div><b>text</b><br><code>#ffffff</code><br>primary</div></div>
+      <div class="sw"><i style="background:var(--c-dim)"></i><div><b>textDim</b><br><code>rgba(255,255,255,.7)</code><br>labels, secondary</div></div>
+      <div class="sw"><i style="background:var(--c-line)"></i><div><b>hairline</b><br><code>rgba(255,255,255,.12)</code><br>borders</div></div>
+      <div class="sw"><i style="background:var(--c-line-strong)"></i><div><b>inputBorder</b><br><code>rgba(255,255,255,.23)</code><br>field outlines</div></div>
+    </div>
+    <span class="muted">Tint backgrounds (accent/green/amber/red/purple/teal at 16% alpha) sit behind chips, selection and notes. Colour is never the only signal: marks add + − ~ prefixes, dashed lines and labels.</span>
+  </div>
+
+  <div class="sheet-sec"><h2>TYPE</h2>
+    <div class="demo" style="flex-direction:column;align-items:flex-start;gap:10px">
+      <span style="font-size:28px;font-weight:500">Element name — 28 / 500</span>
+      <span style="font-size:20px;font-weight:500;letter-spacing:.15px">Meanings — 20 / 500 (top bar)</span>
+      <span style="font-size:15px">Body, description text — 15 / 400</span>
+      <span style="font-size:14px">Controls and tree rows — 14 / 400 · 500 when selected</span>
+      <span style="font-size:13px;font-weight:500">Section title — 13 / 500 <span class="muted" style="font-weight:400">· hint — 12 / dim</span></span>
+      <span class="kind">Kind label — 12 / 500 / .8px caps</span>
+      <span class="mono" style="font-size:13px">Schema notation — mono 13 · Order { id: uuid, items: Item[1..] }</span>
+    </div>
+  </div>
+
+  <div class="sheet-sec"><h2>CONTROLS</h2>
+    <div class="demo">
+      <button class="btn">Check model <span class="pill red">1 contradictions</span> <span class="pill amber">4 gaps</span></button>
+      <button class="btn primary">Save</button>
+      <button class="btn">Saved</button>
+      <button class="btn danger">Delete</button>
+      <button class="btn ok">Commit</button>
+      <button class="add lg">+ Add step</button>
+      <button class="add">+ New</button>
+      <button class="add sm">+ It also does something</button>
+      <button class="icon mv lg">↑</button><button class="icon lg">✕</button>
+    </div>
+    <div class="demo" style="gap:24px;align-items:flex-end">
+      <div class="field" style="width:240px"><label>Main result</label><input class="in" value="Cancelled"></div>
+      <div class="field" style="width:240px"><label>Binding style</label><select class="sel-ctl"><option>Web UI</option></select></div>
+      <div class="field" style="width:240px"><label>Dense (36px)</label><input class="in dense" value="Customer"></div>
+    </div>
+    <div class="demo">
+      <span class="chip req"><button class="o">Orders Are Never Lost</button><button class="x">✕</button></span>
+      <span class="chip gr"><button class="o">No Card Data Stored</button><button class="x">✕</button></span>
+      <span class="chip bn"><button class="o">Payment Rules</button><button class="x">✕</button></span>
+      <span class="chip data">Order</span>
+      <span class="view-badge">Business view</span>
+      <span class="legend" style="padding:0"><span><i class="dot g"></i>complete</span><span><i class="dot a"></i>has gaps</span><span><i class="dot r"></i>wrong</span></span>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ FUNCTION ═════════════ -->
+<section class="screen" id="s-fn">
+<div class="frame">
+  <div class="topbar">
+    <div class="brand"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#90caf9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15c3-8 6-8 9-3s6 5 9-3"/></svg>Meanings</div>
+    <div class="crumbs"><button>Order Management</button><i>/</i><button>Customer</button><i>/</i><button class="active">Cancel Order</button></div>
+    <div class="grow"></div>
+    <span class="proj">Viewing: <b>Baseline</b> ▾</span>
+    <span class="saved">Saved</span>
+    <button class="btn">⛓ Copy link</button>
+    <button class="btn">Check model <span class="pill red">1 contradictions</span><span class="pill amber">4 gaps</span></button>
+    <span class="view-badge">Business view</span>
+  </div>
+  <div class="shell">
+    <aside class="tree" id="tree-fn"></aside>
+    <main class="editor">
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <span class="kind">Function</span>
+        <input class="name" value="Cancel Order">
+        <span class="hint">Named for the work: an action and what it acts on.</span>
+      </div>
+      <div class="vtabs"><button class="on">Form</button><button>Diagram</button><button>History</button></div>
+      <div class="field area"><label>What business case does it handle?</label><textarea class="in" rows="3">A customer withdraws an order that has not shipped yet; stock is released and any payment is refunded.</textarea></div>
+
+      <div class="sec">
+        <div class="sechead"><b>Steps: the main path, in order</b><span>One verb and one target per step. A straight line: no branches.</span></div>
+
+        <div class="block">
+          <div class="hrow">
+            <span class="stepno">1</span>
+            <select class="sel-ctl" style="flex:0 1 330px"><option>reads</option></select>
+            <select class="sel-ctl" style="flex:1 1 220px"><option>Order</option></select>
+            <button class="icon mv lg" disabled>↑</button><button class="icon mv lg">↓</button><button class="icon lg">✕</button>
+          </div>
+        </div>
+
+        <div class="block">
+          <div class="hrow">
+            <span class="stepno">2</span>
+            <select class="sel-ctl" style="flex:0 1 330px"><option>uses</option></select>
+            <div class="picker" id="pick1">
+              <div class="ctl"><span>Payments API / Refund Payment</span><i>⌕ ▾</i></div>
+              <div class="pop">
+                <input class="q" placeholder="Type to filter…">
+                <div class="g">Order Management</div>
+                <div class="o">Orders API / Place Order</div>
+                <div class="g">Payments</div>
+                <div class="o hi">Payments API / Refund Payment</div>
+                <div class="o">Payments API / Charge Card</div>
+                <div class="g">Warehouse</div>
+                <div class="o">Stock API / Release Stock</div>
+              </div>
+            </div>
+            <button class="icon mv lg">↑</button><button class="icon mv lg">↓</button><button class="icon lg">✕</button>
+          </div>
+          <div class="becomes">
+            <span class="muted">How its endings change how this Function ends</span>
+            <div class="b"><span class="k">Refunded</span><span style="color:var(--c-dim)">→</span><select class="sel-ctl dense" style="flex:0 1 260px"><option>Continues the main path</option></select></div>
+            <div class="b"><span class="k">Unreachable</span><span style="color:var(--c-dim)">→</span><select class="sel-ctl dense" style="flex:0 1 260px"><option>— choose —</option></select><span class="req">Required</span></div>
+            <span class="muted">Unless mapped above, “Refunded” continues to the next step.</span>
+          </div>
+        </div>
+
+        <div class="block">
+          <div class="hrow">
+            <span class="stepno">3</span>
+            <select class="sel-ctl" style="flex:0 1 330px"><option>modifies</option></select>
+            <select class="sel-ctl" style="flex:1 1 220px"><option>Order</option></select>
+            <button class="icon mv lg">↑</button><button class="icon mv lg" disabled>↓</button><button class="icon lg">✕</button>
+          </div>
+        </div>
+        <button class="add lg">+ Add step</button>
+      </div>
+
+      <div class="sec">
+        <div class="sechead"><b>Outcomes: every way it can end</b><span>Named for the result, not the check: “Already Shipped”, not “Validation Failed”.</span></div>
+        <div class="block accent green" style="flex-direction:row;flex-wrap:wrap;align-items:flex-end;gap:8px 12px">
+          <div class="field" style="flex:0 1 260px"><label>Main result</label><input class="in" style="font-weight:500" value="Cancelled"></div>
+          <span class="hint" style="flex:1 1 200px;padding-bottom:12px">Its effects are exactly the steps above.</span>
+        </div>
+        <div class="block accent">
+          <div class="hrow" style="align-items:flex-end;gap:8px 12px">
+            <div class="field" style="flex:0 1 220px"><label>Alternative</label><input class="in" style="font-weight:500" value="Already Shipped"></div>
+            <div class="field" style="flex:1 1 260px"><label>When does this happen?</label><input class="in" value="The order has left the warehouse."></div>
+            <button class="icon lg">✕</button>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <span class="muted">Leaves nothing changed.</span>
+            <button class="add sm">+ It also does something</button>
+          </div>
+        </div>
+        <button class="add lg">+ Add alternative</button>
+      </div>
+
+      <div class="field area"><label>Business rules</label><textarea class="in" rows="3" placeholder="e.g. A customer may cancel an order only before it ships."></textarea><span class="help">What the steps and outcomes don’t express.</span></div>
+
+      <div class="sec"><span class="sec-title">Data it touches <small>(from reads and modifies)</small></span><div class="chips"><span class="chip data">Order</span></div></div>
+
+      <div class="sec"><span class="sec-title">Exposed by <small>(Interfaces that make it reachable)</small></span>
+        <button class="row"><span class="t"><b>Orders API</b><span>serves Customer · OpenAPI</span></span><span class="go">›</span></button>
+      </div>
+
+      <div class="rg">
+        <div class="col"><b style="font-size:13px;font-weight:500">Requirements</b><span class="blurb">What this must achieve. It isn’t correct unless they are met.</span>
+          <div class="chips"><span class="chip req"><button class="o">Refund Follows Cancellation</button><button class="x">✕</button></span></div>
+          <div class="attach"><select class="sel-ctl"><option>Attach existing…</option></select><button class="add lg">New</button></div></div>
+        <div class="col"><b style="font-size:13px;font-weight:500">Guardrails</b><span class="blurb">Boundaries it must stay inside: how the work may be done, not what to achieve.</span>
+          <div class="chips"><span class="muted" style="font-size:13px;line-height:36px">None attached.</span></div>
+          <div class="attach"><select class="sel-ctl"><option>Attach existing…</option></select><button class="add lg">New</button></div></div>
+        <div class="col"><b style="font-size:13px;font-weight:500">Bundles</b><span class="blurb">Named sets of rules, applied whole: everything a Bundle holds binds this too.</span>
+          <div class="chips"><span class="chip bn"><button class="o">Payment Rules</button><button class="x">✕</button></span></div>
+          <div class="attach"><select class="sel-ctl"><option>Attach existing…</option></select></div></div>
+      </div>
+
+      <div class="savebar">
+        <div class="split"><button class="btn primary">Save</button><button class="btn primary caret" id="menubtn">▾</button></div>
+        <div class="menu" id="menu" style="display:none">Start a new Change Set…<small>This edit becomes its first change; further saves go into it until you commit or revert.</small></div>
+        <span class="hint" style="font-size:13px">Unsaved changes — Contour will validate on save.</span>
+      </div>
+    </main>
+    <aside class="inspector">
+      <div class="igroup"><span class="ilabel red">WRONG: CONTRADICTS THE MODEL</span>
+        <div class="bul"><i style="background:var(--c-red)"></i><div>Step 2 uses “Payments API / Refund Payment”, which no Interface exposes to this Actor.</div></div></div>
+      <div class="igroup"><span class="ilabel">STILL TO FILL IN</span>
+        <div class="bul"><i style="background:var(--c-amber)"></i><div>Step 2: say what Unreachable becomes.</div></div>
+        <div class="bul"><i style="background:var(--c-amber)"></i><div>Business rules are empty.</div></div>
+        <p class="muted" style="margin:0">Gaps are not errors and never stop you from saving.</p></div>
+      <div class="igroup" style="gap:10px"><span class="ilabel">USED BY</span><div class="chips"><button class="ref">Customer</button></div></div>
+      <div class="igroup"><span class="ilabel">WHAT BINDS THIS</span>
+        <span class="muted">Requirements</span><div style="font-size:13px">Refund Follows Cancellation<div class="muted">on this Function</div></div>
+        <div style="font-size:13px">Orders Are Never Lost<div class="muted">via Bundle Payment Rules</div></div>
+        <span class="muted">Guardrails</span><div style="font-size:13px">No Card Data Stored<div class="muted">contained by Component order-service</div></div></div>
+    </aside>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ ACTOR ═════════════ -->
+<section class="screen" id="s-actor"><div class="frame"><div class="shell">
+  <aside class="tree" id="tree-actor"></aside>
+  <main class="editor">
+    <div style="display:flex;flex-direction:column;gap:8px"><span class="kind">Actor</span><input class="name" value="Customer"><span class="hint">Named for the role, not the job title.</span></div>
+    <div class="vtabs"><button class="on">Form</button><button>Diagram</button><button>History</button></div>
+    <div class="field area"><label>What is the role, and who plays it?</label><textarea class="in" rows="3">A person who buys from the shop.</textarea></div>
+    <div class="sec"><span class="sec-title">Uses</span>
+      <button class="row"><i class="dot g"></i><span class="t"><b>Place Order</b><span>A customer buys what is in the basket.</span></span><span class="go">›</span></button>
+      <button class="row"><i class="dot r"></i><span class="t"><b>Cancel Order</b><span>A customer withdraws an order that has not shipped.</span></span><span class="go">›</span></button>
+      <button class="row"><i class="dot a"></i><span class="t"><b>Track Order</b><span>—</span></span><span class="go">›</span></button>
+      <button class="add lg">+ New Function for this Actor</button>
+    </div>
+    <div class="savebar"><button class="btn">Saved</button></div>
+  </main>
+  <aside class="inspector"><div class="igroup"><span class="ilabel">STILL TO FILL IN</span><div style="display:flex;gap:10px;align-items:center;color:var(--c-green)"><i class="dot g" style="width:10px;height:10px"></i>Nothing missing here</div></div></aside>
+</div></div></section>
+
+<!-- ═════════════ SYSTEM ═════════════ -->
+<section class="screen" id="s-sys"><div class="frame"><div class="shell">
+  <aside class="tree" id="tree-sys"></aside>
+  <main class="editor">
+    <div style="display:flex;flex-direction:column;gap:8px"><span class="kind">System</span><input class="name" value="Order Management"></div>
+    <div class="vtabs"><button class="on">Form</button><button>Diagram</button><button>History</button><button>Changes</button></div>
+    <div class="field area"><label>What does it do, and for whom?</label><textarea class="in" rows="3">Takes customer orders from basket to delivery.</textarea></div>
+    <div class="cards">
+      <div class="card"><div class="n">3</div><div class="l">Actors</div></div>
+      <div class="card"><div class="n">12</div><div class="l">Functions</div></div>
+      <div class="card"><div class="n">5</div><div class="l">Data Objects</div></div>
+      <div class="card"><div class="n">4</div><div class="l">Events</div></div>
+    </div>
+    <div class="rg">
+      <div class="col"><b style="font-size:13px;font-weight:500">Requirements</b><span class="blurb">What this must achieve. It isn’t correct unless they are met.</span><div class="chips"><span class="chip req"><button class="o">Orders Are Never Lost</button><button class="x">✕</button></span></div><div class="attach"><select class="sel-ctl"><option>Attach existing…</option></select><button class="add lg">New</button></div></div>
+      <div class="col"><b style="font-size:13px;font-weight:500">Guardrails</b><span class="blurb">Boundaries it must stay inside.</span><div class="chips"><span class="chip gr"><button class="o">No Card Data Stored</button><button class="x">✕</button></span></div><div class="attach"><select class="sel-ctl"><option>Attach existing…</option></select><button class="add lg">New</button></div></div>
+    </div>
+    <div class="savebar"><button class="btn">Saved</button></div>
+  </main>
+  <aside class="inspector"><div class="igroup"><span class="ilabel">STILL TO FILL IN</span><div class="bul"><i style="background:var(--c-amber)"></i><div>Track Order has no steps.</div></div></div></aside>
+</div></div></section>
+
+<!-- ═════════════ INTERFACE ═════════════ -->
+<section class="screen" id="s-iface"><div class="frame"><div class="shell">
+  <aside class="tree" id="tree-iface"></aside>
+  <main class="editor">
+    <div style="display:flex;flex-direction:column;gap:8px"><span class="kind">Interface</span><input class="name" value="Orders API"></div>
+    <div class="vtabs"><button class="on">Form</button><button>Diagram</button><button>History</button></div>
+    <div class="field area"><label>Description</label><textarea class="in" rows="3">The channel customers use to place and cancel orders.</textarea></div>
+    <div class="hrow" style="gap:16px">
+      <div class="field" style="flex:1 1 220px"><label>Serves</label><select class="sel-ctl"><option>Customer</option></select><span class="help">The one caller this channel is for.</span></div>
+      <div class="field" style="flex:1 1 220px"><label>Component (derived)</label><input class="in" value="order-service" disabled></div>
+    </div>
+    <div class="sec"><div class="sechead"><b>Binding</b><span>Style and the keys it interprets.</span></div>
+      <div class="field" style="max-width:260px"><label>Style</label><select class="sel-ctl"><option>OpenAPI</option></select></div>
+      <div class="hrow"><input class="in dense" style="flex:0 1 200px" value="basePath"><input class="in dense" style="flex:1 1 240px" value="/orders/v1"><button class="icon">✕</button></div>
+      <button class="add sm">+ Add key</button></div>
+    <div class="sec"><div class="sechead"><b>Exposes</b><span>The Functions it makes reachable.</span></div>
+      <div class="block">
+        <div class="hrow"><div class="field" style="flex:1 1 200px"><label>Function</label><select class="sel-ctl dense"><option>Cancel Order</option></select></div><div class="field" style="flex:1 1 200px"><label>Operation</label><input class="in dense mono" value="DELETE /orders/{id}"></div><button class="icon">✕</button></div>
+        <span class="blabel">REQUEST</span><div class="preview">{ id: uuid }</div>
+        <span class="blabel">RESPONSES</span>
+        <div class="hrow"><span style="flex:0 1 150px;font-weight:500;font-size:13px">Cancelled</span><input class="in dense" style="flex:0 1 80px" value="200"><input class="in dense mono" style="flex:1 1 200px" value="Order { id, status }"></div>
+        <div class="hrow"><span style="flex:0 1 150px;font-weight:500;font-size:13px">Already Shipped</span><input class="in dense" style="flex:0 1 80px" value="409"><input class="in dense mono" style="flex:1 1 200px" placeholder="(no body)"></div>
+      </div>
+      <button class="add lg">+ Expose a Function</button></div>
+    <div class="savebar"><button class="btn primary">Save</button></div>
+  </main>
+  <aside class="inspector"><div class="igroup"><span class="ilabel">STILL TO FILL IN</span><div style="display:flex;gap:10px;align-items:center;color:var(--c-green)"><i class="dot g" style="width:10px;height:10px"></i>Nothing missing here</div></div></aside>
+</div></div></section>
+
+<!-- ═════════════ DATA OBJECT ═════════════ -->
+<section class="screen" id="s-data"><div class="frame"><div class="shell">
+  <aside class="tree" id="tree-data"></aside>
+  <main class="editor">
+    <div style="display:flex;flex-direction:column;gap:8px"><span class="kind">Data Object</span><input class="name" value="Order"></div>
+    <div class="vtabs"><button class="on">Form</button><button>Diagram</button><button>History</button></div>
+    <div class="field area"><label>What is it?</label><textarea class="in" rows="3">A customer’s purchase, from placement to delivery.</textarea></div>
+    <div class="shape">
+      <div class="sechead"><b>Schema</b><span>Fields, in Contour core type notation.</span></div>
+      <div class="block">
+        <span class="blabel">ORDER</span>
+        <div class="fld"><input class="in dense nm" value="id"><select class="sel-ctl dense kd"><option>uuid</option></select><label class="toggle"><input type="checkbox"> list</label><label class="toggle"><input type="checkbox"> optional</label><button class="icon">✕</button></div>
+        <div class="fld"><input class="in dense nm" value="status"><select class="sel-ctl dense kd"><option>enum</option></select><label class="toggle"><input type="checkbox"> list</label><label class="toggle"><input type="checkbox"> optional</label><button class="icon">✕</button></div>
+        <div class="fld"><input class="in dense nm" value="items"><select class="sel-ctl dense kd"><option>nested type: Order.Item</option></select><label class="toggle"><input type="checkbox" checked> list</label><label class="toggle"><input type="checkbox"> optional</label><button class="icon">✕</button></div>
+        <button class="add sm">+ Add field</button>
+      </div>
+      <div class="block">
+        <span class="blabel">ORDER.ITEM</span>
+        <div class="fld"><input class="in dense nm" value="sku"><select class="sel-ctl dense kd"><option>string</option></select><button class="icon">✕</button></div>
+        <div class="fld"><input class="in dense nm" value="quantity"><select class="sel-ctl dense kd"><option>int</option></select><button class="icon">✕</button></div>
+        <button class="add sm">+ Add field</button>
+      </div>
+      <span class="blabel">AS WRITTEN IN CONTOUR</span>
+      <div class="preview">Order {
+  id: uuid
+  status: Placed | Cancelled | Shipped
+  items: Order.Item[1..]
+}
+Order.Item { sku: string, quantity: int }</div>
+    </div>
+    <div class="savebar"><button class="btn primary">Save</button></div>
+  </main>
+  <aside class="inspector"><div class="igroup"><span class="ilabel">STILL TO FILL IN</span><div style="display:flex;gap:10px;align-items:center;color:var(--c-green)"><i class="dot g" style="width:10px;height:10px"></i>Nothing missing here</div></div>
+    <div class="igroup" style="gap:10px"><span class="ilabel">USED BY FUNCTIONS</span><div class="chips"><button class="ref">Place Order</button><button class="ref">Cancel Order</button></div></div></aside>
+</div></div></section>
+
+<!-- ═════════════ REQUIREMENT / GUARDRAIL ═════════════ -->
+<section class="screen" id="s-req"><div class="frame"><div class="shell">
+  <aside class="tree" id="tree-req"></aside>
+  <main class="editor">
+    <div style="display:flex;flex-direction:column;gap:8px"><span class="kind">Requirement</span><input class="name" value="Refund Follows Cancellation"><span class="hint">Defined once, then referenced by name. A positive obligation.</span></div>
+    <div class="field area"><label>What must be true of anything that refers to it?</label><textarea class="in" rows="3">Whenever an order is cancelled after payment, the payment is refunded in full.</textarea></div>
+    <div class="hrow" style="gap:16px">
+      <div class="field" style="flex:1 1 220px"><label>Home</label><input class="in" value="System: Order Management" disabled></div>
+      <div class="field" style="flex:1 1 220px"><label>Category</label><select class="sel-ctl"><option>Payments</option></select></div>
+      <div class="field" style="flex:1 1 220px"><label>Status</label><select class="sel-ctl"><option>Active</option></select></div>
+    </div>
+    <div class="sec"><span class="sec-title">Part of</span><div class="chips"><span class="chip bn"><button class="o">Payment Rules</button></span></div></div>
+    <div class="savebar"><button class="btn primary">Save</button><button class="btn danger">Delete</button></div>
+  </main>
+  <aside class="inspector"><div class="igroup" style="gap:10px"><span class="ilabel">APPLIES TO</span><div class="chips"><button class="ref">Cancel Order</button><button class="ref">Place Order</button></div></div></aside>
+</div></div></section>
+
+<!-- ═════════════ BUNDLE ═════════════ -->
+<section class="screen" id="s-bundle"><div class="frame"><div class="shell">
+  <aside class="tree" id="tree-bundle"></aside>
+  <main class="editor">
+    <div style="display:flex;flex-direction:column;gap:8px"><span class="kind">Bundle</span><input class="name" value="Payment Rules"><span class="hint">Named for what the rules are for. Applied whole wherever it is listed.</span></div>
+    <div class="field area"><label>What are these rules for, together?</label><textarea class="in" rows="3">Everything that must hold wherever money moves.</textarea></div>
+    <div class="rg">
+      <div class="col"><b style="font-size:13px;font-weight:500">Requirements</b><div class="chips"><span class="chip req"><button class="o">Refund Follows Cancellation</button><button class="x">✕</button></span></div><div class="attach"><select class="sel-ctl"><option>Attach existing…</option></select></div></div>
+      <div class="col"><b style="font-size:13px;font-weight:500">Guardrails</b><div class="chips"><span class="chip gr"><button class="o">No Card Data Stored</button><button class="x">✕</button></span></div><div class="attach"><select class="sel-ctl"><option>Attach existing…</option></select></div></div>
+      <div class="col"><b style="font-size:13px;font-weight:500">Includes Bundles</b><div class="chips"><span class="muted" style="font-size:13px;line-height:36px">None.</span></div><div class="attach"><select class="sel-ctl"><option>Attach existing…</option></select></div></div>
+    </div>
+    <div class="sec"><span class="sec-title">Resolved contents <small>(everything this Bundle brings, including included Bundles)</small></span>
+      <div class="block"><div class="hrow"><span class="chip req"><button class="o">Refund Follows Cancellation</button></span><span class="muted">Requirement · direct</span></div>
+        <div class="hrow"><span class="chip gr"><button class="o">No Card Data Stored</button></span><span class="muted">Guardrail · direct</span></div></div></div>
+    <div class="savebar"><button class="btn primary">Save</button><button class="btn danger">Delete</button></div>
+  </main>
+  <aside class="inspector"><div class="igroup" style="gap:10px"><span class="ilabel">APPLIED BY</span><div class="chips"><button class="ref">Cancel Order</button><button class="ref">Component order-service</button></div></div></aside>
+</div></div></section>
+
+<!-- ═════════════ DIAGRAM ═════════════ -->
+<section class="screen" id="s-dia"><div class="frame"><div class="shell">
+  <aside class="tree" id="tree-dia"></aside>
+  <main class="editor">
+    <div style="display:flex;flex-direction:column;gap:8px"><span class="kind">Function</span><input class="name" value="Cancel Order"></div>
+    <div class="vtabs"><button>Form</button><button class="on">Diagram</button><button>History</button></div>
+    <div class="hrow"><div class="field" style="width:260px"><label>History</label><select class="sel-ctl dense"><option>History: off</option></select></div></div>
+    <div class="dia">
+      <div class="ctrls"><button>＋</button><button>－</button><button>1:1</button><button>⤢</button><button>⛶</button></div>
+      <svg viewBox="0 0 760 380">
+        <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="rgba(255,255,255,.45)"/></marker>
+        <marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#90caf9"/></marker></defs>
+        <g font-family="Roboto,system-ui" font-size="13" fill="#fff" text-anchor="middle">
+          <g stroke="rgba(255,255,255,.45)" stroke-width="1.5" fill="none">
+            <path d="M150 190H215" marker-end="url(#ar)"/>
+            <path d="M335 190H400" marker-end="url(#ar)"/>
+            <path d="M335 190C370 130 400 100 440 100" marker-end="url(#ar)"/>
+          </g>
+          <g stroke="#90caf9" stroke-width="2" fill="none"><path d="M520 190H585" marker-end="url(#ara)"/><path d="M520 100H585" marker-end="url(#ara)" stroke-dasharray="0"/></g>
+          <rect x="30" y="165" width="120" height="50" rx="4" fill="#1e1e1e" stroke="rgba(255,255,255,.23)"/><text x="90" y="195">Customer</text>
+          <rect x="215" y="165" width="120" height="50" rx="4" fill="#1e1e1e" stroke="rgba(255,255,255,.23)"/><text x="275" y="195">Cancel Order</text>
+          <rect x="400" y="165" width="120" height="50" rx="4" fill="#1e1e1e" stroke="#90caf9" stroke-width="2"/><text x="460" y="195" fill="#90caf9">Refund Payment</text>
+          <rect x="440" y="75" width="80" height="50" rx="4" fill="#1e1e1e" stroke="rgba(255,255,255,.23)"/><text x="480" y="105">Order</text>
+          <rect x="585" y="165" width="130" height="50" rx="4" fill="#1e1e1e" stroke="#90caf9" stroke-width="2"/><text x="650" y="195" fill="#90caf9">Payment Refunded</text>
+          <rect x="585" y="75" width="130" height="50" rx="4" fill="#1e1e1e" stroke="#90caf9" stroke-width="2"/><text x="650" y="105" fill="#90caf9">Notify Customer</text>
+        </g>
+      </svg>
+    </div>
+    <div class="dlegend"><span style="color:var(--c-accent)">▮ selected node and its downstream path</span><span>Zoom, pan, fit and full screen are presentation only.</span></div>
+    <span class="muted">Click a node to highlight it and everything it reaches; click it again, or empty canvas, to clear. Drag to pan; the wheel zooms smoothly around the pointer.</span>
+  </main>
+  <aside class="inspector"><div class="igroup"><span class="ilabel">STILL TO FILL IN</span><div class="bul"><i style="background:var(--c-amber)"></i><div>Step 2: say what Unreachable becomes.</div></div></div></aside>
+</div></div></section>
+
+<!-- ═════════════ HISTORY ═════════════ -->
+<section class="screen" id="s-hist"><div class="frame"><div class="shell">
+  <aside class="tree" id="tree-hist"></aside>
+  <main class="editor">
+    <div style="display:flex;flex-direction:column;gap:8px"><span class="kind">Function</span><input class="name" value="Cancel Order"></div>
+    <div class="vtabs"><button>Form</button><button>Diagram</button><button class="on">History</button></div>
+    <div class="block" style="padding:0">
+      <div class="hist-item"><span class="v">v3</span><span>2026-12-10 14:02</span><span class="who">Mykhailo · “Add refund step”</span><span style="flex:1"></span><span class="pill amber">via Change Set: Refunds</span></div>
+      <div class="hist-item"><span class="v">v2</span><span>2026-11-28 09:40</span><span class="who">Mykhailo · “Name the outcomes”</span></div>
+      <div class="hist-item"><span class="v">v1</span><span>2026-11-20 16:15</span><span class="who">Mykhailo · created</span></div>
+    </div>
+    <div class="hrow" style="gap:16px"><div class="field" style="width:200px"><label>Compare</label><select class="sel-ctl dense"><option>v3</option></select></div><span style="color:var(--c-dim)">with</span><div class="field" style="width:200px"><label>Against</label><select class="sel-ctl dense"><option>v2</option></select></div></div>
+    <div class="block">
+      <div class="diffrow add"><span class="m">+</span><span>Step 2 added — uses Payments API / Refund Payment <span class="muted">· the code must now call the refund endpoint</span></span></div>
+      <div class="diffrow chg"><span class="m">~</span><span>Main result — “Cancelled” (was “Done”) <span class="muted">· rename the response status</span></span></div>
+      <div class="diffrow rem"><span class="m">−</span><span>Alternative “Too Late” removed</span></div>
+    </div>
+    <span class="muted">Read-only: History makes no write and offers no restore.</span>
+  </main>
+  <aside class="inspector"></aside>
+</div></div></section>
+
+<!-- ═════════════ CHANGE SET ═════════════ -->
+<section class="screen" id="s-cs"><div class="frame">
+  <div class="topbar">
+    <div class="brand"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#90caf9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15c3-8 6-8 9-3s6 5 9-3"/></svg>Meanings</div>
+    <div class="crumbs"><button>Order Management</button><i>/</i><button class="active">Cancel Order</button></div><div class="grow"></div>
+    <span class="proj">Viewing: <b>Refunds ▾</b></span><span class="saved">Saved</span><button class="btn">Check model <span class="pill green">0 contradictions</span><span class="pill amber">2 gaps</span></button><span class="view-badge">Business view</span>
+  </div>
+  <div class="banner"><span class="tag">Open Change Set</span><b style="font-weight:500">Refunds</b><span style="color:var(--c-dim)">SHOP-214</span>
+    <span class="d">2 changes staged · Save goes into this Change Set; nothing changes on the baseline until you commit. "Used by" and other derived links show the baseline until then.</span>
+    <button class="btn ok">Commit</button><button class="btn danger">Revert</button><button class="btn" style="color:var(--c-dim)">Back to baseline</button></div>
+  <div class="shell">
+    <aside class="tree" id="tree-cs"></aside>
+    <main class="editor">
+      <div style="display:flex;flex-direction:column;gap:8px"><span class="kind">Function</span><input class="name" value="Cancel Order"></div>
+      <div class="note mark changed">~ Changed in this Change Set</div>
+      <div class="field area"><label>What business case does it handle?</label><textarea class="in" rows="3">A customer withdraws an order that has not shipped yet; stock is released and any payment is refunded.</textarea></div>
+      <div class="savebar"><button class="btn primary">Save to Change Set</button><span class="hint" style="font-size:13px">Unsaved — Save stages it into “Refunds”; nothing changes on the baseline until the Change Set is committed.</span></div>
+    </main>
+    <aside class="inspector"><div class="igroup"><span class="ilabel">STILL TO FILL IN</span><div class="bul"><i style="background:var(--c-amber)"></i><div>Business rules are empty.</div></div></div></aside>
+  </div>
+</div>
+<p class="sheet-note">A committed Change Set shows as a read-only projection: the banner reads “committed”, tree rows carry <b style="color:var(--c-green)">+</b> added, <b style="color:var(--c-amber)">~</b> changed and <b style="color:var(--c-red)">−</b> removed (struck through), and the editor shows <span class="note amber" style="display:inline-block;padding:2px 8px">Read-only projection.</span></p>
+</section>
+
+<script>
+/* Tree is generated once and cloned into every screen so the left pane is identical everywhere. */
+const T = [
+  {l:'Order Management',sys:1,open:1,dot:'a'},
+  {tabs:1},
+  {l:'Customer',i:1,open:1,dot:'a',id:'actor'},
+  {l:'Place Order',i:2,dot:'g'},
+  {l:'Cancel Order',i:2,dot:'r',id:'fn'},
+  {l:'Track Order',i:2,dot:'a'},
+  {l:'+ Function',add:1,i:2},
+  {l:'Warehouse Clerk',i:1,dot:'g'},
+  {l:'Data Objects',i:1,n:5,muted:1,open:1},
+  {l:'Order',i:2,dot:'g',id:'data'},
+  {l:'Events',i:1,n:4,muted:1},
+  {l:'Requirements',i:1,n:3,muted:1,open:1},
+  {l:'Refund Follows Cancellation',i:2,id:'req'},
+  {l:'Guardrails',i:1,n:2,muted:1},
+  {l:'Payments',sys:1,dot:'g'},
+  {l:'Warehouse',sys:1,dot:'g'},
+];
+const SEL = {fn:'Cancel Order',actor:'Customer',sys:'Order Management',iface:null,data:'Order',req:'Refund Follows Cancellation',bundle:null,dia:'Cancel Order',hist:'Cancel Order',cs:'Cancel Order'};
+function tree(sel, cs){
+  let h = '<input class="filter" placeholder="Filter by name">';
+  T.forEach(r=>{
+    if(r.tabs){h+='<div class="tabs-pill"><button class="on">By Actor</button><button>By Component</button></div>';return;}
+    if(r.add){h+=`<button class="addrow" style="padding-left:${r.i*18+10}px">${r.l}</button>`;return;}
+    const on = r.l===sel;
+    const ind = (r.i||0)*18;
+    const chev = (r.sys||r.open!==undefined||r.n!=null||r.i===1&&r.dot)?`<button class="chev ${r.open?'open':''}"><span>›</span></button>`:'<span class="slot"></span>';
+    const mark = cs && r.l==='Cancel Order' ? ' changed':'';
+    h+=`<div class="trow ${on?'sel':''} ${r.sys?'sys':''} ${r.muted?'muted':''}${mark}" style="padding-left:${ind}px">${chev}<button class="lbl">${r.dot?`<i class="dot ${r.dot}"></i>`:''}<span class="t">${mark?'~ ':''}${r.l}</span>${r.n!=null?`<span class="n">${r.n}</span>`:''}</button></div>`;
+  });
+  h+='<div class="spacer"></div><button class="addrow">+ New System</button><div class="legend"><span><i class="dot g"></i>complete</span><span><i class="dot a"></i>has gaps</span><span><i class="dot r"></i>wrong</span></div>';
+  return h;
+}
+Object.keys(SEL).forEach(k=>{const el=document.getElementById('tree-'+k); if(el) el.innerHTML=tree(SEL[k],k==='cs');});
+
+/* screen switching */
+document.getElementById('nav').addEventListener('click',e=>{
+  const b=e.target.closest('button'); if(!b) return;
+  document.querySelectorAll('.sheet-nav button').forEach(x=>x.classList.toggle('on',x===b));
+  document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('on',s.id==='s-'+b.dataset.s));
+  window.scrollTo(0,0);
+});
+/* small interactions that are part of the design: chevron rotate, picker popover, save menu, grouping tabs */
+document.addEventListener('click',e=>{
+  const c=e.target.closest('.chev'); if(c) c.classList.toggle('open');
+  const t=e.target.closest('.tabs-pill button'); if(t){t.parentNode.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===t));}
+  const v=e.target.closest('.vtabs button'); if(v){v.parentNode.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===v));}
+  const p=e.target.closest('.picker .ctl'); if(p) p.parentNode.querySelector('.pop').classList.toggle('open');
+  else if(!e.target.closest('.pop')) document.querySelectorAll('.pop.open').forEach(x=>x.classList.remove('open'));
+  if(e.target.id==='menubtn'){const m=document.getElementById('menu');m.style.display=m.style.display==='none'?'block':'none';}
+});
+document.querySelector('#pick1 .pop').classList.add('open');
+</script>
+</body>
+</html>
