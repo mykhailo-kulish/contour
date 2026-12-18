@@ -4,7 +4,7 @@
 
 ### Defining logical boundaries — functionality, data, and interfaces — as a business-readable structure for propagating change into code
 
-**Version 0.6** — working draft; a personal working paper, not a finished standard.
+**Version 0.7** — working draft; a personal working paper, not a finished standard.
 
 **Author:** Mykhailo Kulish ([LinkedIn](https://www.linkedin.com/in/mkulish/))
 
@@ -65,7 +65,7 @@ Contour's answer is to describe the logical boundary of a system as data, in bus
 ## 2. Design Principles
 
 1. **Two boundaries: business and lifecycle.** A *System* is the business-level application a stakeholder would name — one capability, however it happens to be built — and it exists to serve its Actors. A *Component* is how part of it is implemented: a lifecycle boundary inside the System, one thing built, versioned, released, and retired as a whole, grouping Functions and Data Objects that belong together for lifecycle, maintainability and availability reasons. What the System offers comes first; how it is split into Components is a design decision that can change without changing what is offered — and one that a model need not have made yet: a model with no Components says what the System does, not how it is split. A System of one Component is normal; a System of several is common. Neither boundary is a size limit — a Component can be a small service or a large monolith, so long as it shares one lifecycle. A model centers on one System: everything else is either something it contains or something in its environment.
-2. **A small, fixed vocabulary.** Seven element types and no more — a fixed vocabulary is easier to apply consistently than an extensible one. The record may still name things that are not elements (Requirements and Guardrails, Section 3.6). Where a concept can be *derived* rather than declared, it is: a Function has no separate "service" or "interface" counterpart; it is externally accessible exactly when an Interface exposes it, and private otherwise. Likewise an Interface declares no owner: it sits on whichever Component performs the Functions it exposes.
+2. **A small, fixed vocabulary.** Seven element types and no more — a fixed vocabulary is easier to apply consistently than an extensible one. The record may still name things that are not elements (Requirements and Guardrails, and the Bundles that group them, Section 3.6). Where a concept can be *derived* rather than declared, it is: a Function has no separate "service" or "interface" counterpart; it is externally accessible exactly when an Interface exposes it, and private otherwise. Likewise an Interface declares no owner: it sits on whichever Component performs the Functions it exposes.
 3. **Logical relations, not communication mechanisms.** Contour records *that* one thing invokes, reaches, or reacts to another — never how the invocation physically travels. Two Functions in one Component share the same `calls` relation whether that is a method call, an in-process bus, or an internal queue; a Function reaching another Component shares the same `uses` relation whether it is REST, gRPC, or a file drop. An Event marks a genuine crossing *between* Components — a logical fact, not a transport choice. Mechanism detail belongs in an Interface's `binding` (Section 3.3) or a Function's `behavior`.
 4. **Data has a home.** Every Data Object is owned by exactly one Component. Only Functions of that Component may read or modify it directly; others reach it through an external Function or an Event, never by a direct data link. Ownership is asserted once and never implied, which is what keeps data lineage legible. A Data Object is state the Component keeps; data that only crosses a boundary — what a caller sends, what it gets back — is described in the Interface where it crosses (Section 3.3), not as a Data Object.
 5. **Two levels of detail, not two layers.** Contour has no business/application/technology strata to switch between — business capability mapping and infrastructure topology stay out of scope. It has instead two *zoom levels of the same thing*: a Context view (Component-to-Component) and a Functionality view (Function-to-Function), the way a map has a country view and a street view of one territory. The coarser level always summarizes the finer one — a `depends-on` edge stands for a `uses` edge to an external Function underneath it — so detail is drilled into when needed, never duplicated. A System is a *grouping* of Components at the Context level, not a third level: it changes what the boundary encloses, not how deep the model goes.
@@ -139,12 +139,13 @@ The elements and relations answer "what exists and how does it connect." They de
 - **`description`** — required. A plain-language sentence or two, same register as the name (Section 3.5) — what this element is, for a reader who isn't going to open the schema.
 - **`schema`** — the structured shape of a Data Object's fields or an Event's payload, in the core type notation (below). It can also be a link to an existing schema artifact (an AsyncAPI file, a JSON Schema, an Avro definition) rather than a re-authored duplicate — for legacy systems in particular (Section 1), the schema usually already exists somewhere. System, Component, Actor, and Function have no `schema`.
 
-Any element may also carry `requirements` and `guardrails` (Section 3.6); because they apply everywhere, the table lists them once rather than per element:
+Any element may also carry `requirements`, `guardrails` and `bundles` (Section 3.6); because they apply everywhere, the table lists them once rather than per element:
 
 | Element | Property | Description |
 | --- | --- | --- |
 | **any element** | `requirements` | Optional list of Requirement names this element must satisfy (Section 3.6) |
-|  | `guardrails` | Optional list of Guardrail names this element must stay inside (Section 3.6) |
+|  | `guardrails` | Optional list of Guardrail names this element, and everything it contains, must stay inside (Section 3.6) |
+|  | `bundles` | Optional list of Bundle names — System or global — whose Requirements and Guardrails apply here as if listed directly (Section 3.6) |
 | **Function** | `description` | Plain-language summary of the business case the Function handles |
 |  | `steps` | The main path, in order, as relationship verbs; where a called Function's ending changes this one's, a `becomes` mapping says how |
 |  | `result` | The name of the ending the main path reaches |
@@ -248,7 +249,7 @@ A Function's **outcomes** are every distinguishable way it can end, named in bus
 
 An alternative is reached either by its own condition, or by a `becomes` mapping from a called Function — in which case its sentence restates, in the caller's terms, what the callee reported. An alternative is not necessarily a failure: `Check Stock` ending *Short* is a successful answer to "is it in stock?". But it is always a *business* ending: malformed requests and failed authentication are the binding's concern and never appear as alternatives.
 
-The record says *that* each alternative can happen, not *where* in the steps its condition is decided. Where that matters, a Guardrail says so once for every Function it applies to — for example, that nothing is persisted or announced unless every check has passed (Section 3.6, and the `All Or Nothing` guardrail in Section 5). The position of each check then follows from what the condition needs and what the guardrail forbids.
+The record says *that* each alternative can happen, not *where* in the steps its condition is decided. Where that matters, a Guardrail says so once for every Function it applies to — for example, that nothing is persisted or announced unless every check has passed (the `All Or Nothing` guardrail, Section 3.6). The position of each check then follows from what the condition needs and what the guardrail forbids.
 
 #### Core type notation
 
@@ -280,7 +281,7 @@ An **Interface** is a channel through which one caller reaches Functions the Sys
 
   When a binding's own conventions say how Functions are reached and their outcomes presented — a Web UI, say, where each Function is a screen or action and each alternative is shown to the person in its own words — `exposes` may simply list the Function names.
 
-An Interface may also carry `requirements` and `guardrails`, as any element can; they apply to every Function reached through it.
+An Interface may also carry `requirements` and `guardrails`, as any element can. They bind the channel itself — what it accepts, what it returns, and how — not the Functions it exposes: an Interface reaches those Functions but does not contain them (Section 3.6).
 
 ```yaml
 Interface: Customer API
@@ -358,10 +359,11 @@ Because Interfaces, steps and outcomes are structured, their consistency is mech
 6. `becomes` keys are outcomes of the callee, or `Unreachable` on a `uses`; `becomes` values are alternatives of the calling Function.
 7. Every `uses` step maps `Unreachable`.
 8. `consumes` appears only as the first step, at most once, on an Event another Component produces; a Function that has it is exposed by no Interface and used by no Actor — it is started by an Event, not by a caller.
-9. A `calls` step stays within one Component; allocation never splits it (principle 9 — the redesign rule, Section 3.7).
+9. A `calls` step stays within one Component; allocation never splits it (the `calls` relation, Section 3; the redesign rule, Section 3.7).
 10. Allocation is single: one performer per Function, one owner per Data Object, one producing Component per Event; `reads`/`modifies` stay with the owner, and an Event is produced where its Function runs.
+11. Every name in `requirements`, `guardrails` and `bundles` resolves within the element's reach: a definition or Bundle of its own System, or a global Bundle. A member of a global Bundle is reached only through its Bundle, never by its own name, and another System's definitions are never reached; a System Bundle holds only its own System's definitions and includes only its own System's Bundles or global ones, and a global Bundle includes only global Bundles. No Bundle includes itself, directly or through the Bundles it includes.
 
-The reference implementation, `skills/contour-check.py`, runs every check above and every gap in Section 3.7 against a model file and exits non-zero only on contradictions.
+The reference implementation, `skills/contour-check.py`, runs the checks above and the gaps in Section 3.7 against a model file and exits non-zero only on contradictions. Check 11 and the Bundle and inheritance gaps are new in this version and not yet implemented there.
 
 ### 3.4 Event-Driven Causal Chains
 
@@ -419,15 +421,34 @@ Two kinds of statement don't belong inside any single element's `description` or
 
 The distinction is worth holding onto, because the two fail differently. A missed Requirement means the element doesn't do its job. A crossed Guardrail means the element does its job the wrong way — often by absorbing responsibility that belongs somewhere else, which is exactly the drift a model is supposed to prevent.
 
-Both are named, defined once, and *referenced* by the elements they apply to — the same way a `schema` field can point at an external spec instead of restating it inline. Neither is an element, so principle 2's count of seven elements and nine relations is untouched. Either may be referenced from **any** element: an Interface can carry a boundary about what must never be returned through it, a Data Object one about where it may be copied to, just as readily as a Function can carry one about responsibility it must not absorb.
+Both are named, defined once, and *referenced* from the elements they are attached to — the same way a `schema` field can point at an external spec instead of restating it inline. Neither is an element, so principle 2's count of seven elements and nine relations is untouched. Either may be referenced from **any** element: an Interface can carry a boundary about what must never be returned through it, a Data Object one about where it may be copied to, just as readily as a Function can carry one about responsibility it must not absorb.
+
+Each definition may also name a **`category`** — the area of the System it is about — so that definitions can be found and read together. A Requirement and a Guardrail share the same categories, because a category names a topic and the kind already says which side of it the definition is on:
+
+| Category | A Requirement in it says… | A Guardrail in it says… |
+| --- | --- | --- |
+| **Business** | which business decision must be made | where business rules must not be placed |
+| **Responsibility** | — (rare) | what this element must not absorb or reimplement |
+| **Data** | how data is kept, retained or reached | where data must not be copied, exposed or reached from |
+| **Consistency** | what must survive failure | how endings are reached: atomicity, ordering, idempotency |
+| **Compatibility** | which existing callers and consumers must keep working | which contracts must not be broken |
+| **Performance** | which budget must be met | which designs are ruled out by a budget |
+| **Operability** | how it is observed, deployed and supported | which technology or platform must not be introduced |
+| **Compliance** | which external obligation must be met | which external prohibition must be respected |
+
+The list is a recommended vocabulary, not a check: a definition with no category, or one outside the list, is still valid.
+
+A definition may be marked **`status: deprecated`** when it is being retired. It still applies wherever it is in effect — deprecation is a request to stop using it, not a removal — and the checker reports every element it still binds (Section 3.7).
 
 ```yaml
 Requirement: Minimum Order Value
+  category: Business
   description: >
     An order must total at least $1.00 before it can be placed; smaller
     amounts are rejected to avoid processing-fee losses.
 
 Guardrail: Payment Logic Stays in Billing
+  category: Responsibility
   description: >
     Order Management must not compute, authorize, or settle payments.
     It uses the Billing System's external Functions and treats the
@@ -436,26 +457,150 @@ Guardrail: Payment Logic Stays in Billing
 Function: Place Order
   description: Accepts a new order, checks it, and creates it.
   requirements: [Minimum Order Value]
-  guardrails: [Payment Logic Stays in Billing]   # illustration; not in example/order-management.yaml
+  guardrails: [Payment Logic Stays in Billing]   # illustration; below, it is attached to order-service instead
 ```
 
 `Place Order`, not `Calculate Total`, is where the Minimum Order Value requirement belongs: `Calculate Total` should only produce a fact — the order's total — not decide anything about it. Rejecting an order because that fact falls below a threshold is a business decision, and that decision belongs to whichever Function owns it. `Place Order` calls `Calculate Total` (per its `steps` list in Section 3.3) to get the total, then is the one responsible for satisfying the Requirement against it — which is why its record has an alternative, `Below Minimum`, that the Requirement's test drives it into.
 
-Guardrails also carry the rules about *how* a Function's endings are reached, which keeps the Function itself a simple path. One guardrail on a Component can say what every one of its Functions must respect:
+Guardrails also carry the rules about *how* a Function's endings are reached, which keeps the Function itself a simple path. One guardrail on a System or Component can say what every Function in it must respect (see *How they apply*, below):
 
 ```yaml
 Guardrail: All Or Nothing
+  category: Consistency
   description: >
-    A change is persisted and announced only after every check has
-    passed. An alternative ending leaves no change and produces no Event,
-    unless it lists effects of its own.
+    Nothing is persisted or announced until every check has passed:
+    an implementation never writes first and undoes it later.
 ```
 
-With it, `Below Minimum` needs no position in `Place Order`'s steps: it needs the total, so it is decided after `Calculate Total`, and it must leave nothing behind, so it is decided before `modifies: Order`.
+With it, `Below Minimum` needs no position in `Place Order`'s steps: it needs the total, so it is decided after `Calculate Total`; it is an alternative, so it changes nothing (Section 3.3); and nothing may be persisted before every check has passed, so it is decided before `modifies: Order`.
 
-Neither field replaces `behavior`: that says what the Function does, a Requirement what must be true of it, a Guardrail what it must not become.
+Neither field replaces the record, and neither restates it. What a Function does and how it can end is functional, and lives in its `steps`, outcomes and `behavior`; a Requirement says what must be true of it, and a Guardrail draws a boundary — logical, business or structural — on how it may be built. A Guardrail that repeats what the steps or outcomes already say adds a second place for the same fact to drift.
 
-**Both are enforced, not declarative.** Unlike the soft consistency between the two views (Section 3.2), these references are meant to be checked rather than asserted: after propagating a change into a Component, or building one from its record, verify for every element that each Requirement it references is satisfied and each Guardrail it references is respected — by a test asserting the rule directly, or by grading the result against the description. A Requirement or Guardrail that fails that check isn't a documentation gap; it's a failed test, the same as a structural or contractual mismatch would be.
+#### Bundles
+
+Some statements apply to many elements at once: the baseline every deployable Component must meet, the rules every Interface serving a Customer must follow, the obligations of a regulation. Referencing each of them from each element does not scale, and the lists drift apart. A **Bundle** is a named set of Requirements and Guardrails that is referenced as one, through a `bundles` list on any element. Like its members, a Bundle is a record-tier concept, not an element: it adds nothing to the model's seven elements and nine relations, and it never appears in a diagram.
+
+A Bundle holds both kinds, because a cross-cutting concern usually has both an obligation and a boundary — `PCI Baseline` requires card data to be encrypted and forbids it from leaving Billing. It is applied whole: an element cannot take part of a Bundle. When only part fits, the Bundle is too large and should be split, or the definitions that fit are referenced directly.
+
+A Bundle may also **include other Bundles**, through its own `bundles` list, and is then applied whole together with everything it includes. Inclusion is how related Bundles share rules without restating them. Domain-Driven Design and Hexagonal Architecture both hold that the core of a Component carries no infrastructure; written into each, the rule would exist twice and its two texts would drift. Instead it lives once, in a small Bundle both include:
+
+```yaml
+Bundle: Clean Core
+  category: Responsibility
+  description: The core holds the business; everything technical stays outside it.
+  guardrails:
+    - name: Dependencies Point Inward
+      category: Responsibility
+      description: >
+        Code implementing Functions and Data Objects depends on no framework,
+        database, transport or client library; those depend on it.
+
+Bundle: Domain-Driven Design
+  bundles: [Clean Core]
+  guardrails: [ … ]
+
+Bundle: Hexagonal Architecture
+  bundles: [Clean Core]
+  guardrails: [ … ]
+```
+
+Inclusion also composes: a company baseline can be one Bundle that includes the security, privacy and operations Bundles a System would otherwise attach one by one. Three rules keep it readable:
+
+- **No cycles.** A Bundle never includes itself, directly or through the Bundles it includes.
+- **A rule counts once.** A rule reached through several Bundles — `Clean Core` through both Domain-Driven Design and Hexagonal Architecture — is one entry in the effective set, listed with every path it arrived by.
+- **A rule keeps its own name.** It is always named by the Bundle it lives in — `Clean Core › Dependencies Point Inward`, never `Hexagonal Architecture › Dependencies Point Inward`. The Bundles it passed through are its provenance, not part of its name.
+
+#### Where a definition lives
+
+Every Requirement, Guardrail and Bundle has exactly one home, and its home decides who may reference it:
+
+- **A System.** Requirements and Guardrails are written in the System's model, next to the elements they constrain — a business rule, a System's own contracts, its own boundaries. A **System Bundle** groups definitions of that same System, and may include the System's other Bundles and any global Bundle. Only elements of that System may reference any of them.
+- **A global Bundle.** A statement that holds beyond one System — a regulation, a company-wide standard, a platform baseline — is written as a member of a **global Bundle**, which lives outside any one System's model and is visible to every System. Its members have no home other than the Bundle, so they are reached only by referencing the Bundle, or a Bundle that includes it; a single shared rule is simply a Bundle of one. A global Bundle may include only other global Bundles, and a rule that several of them need is written once, in a Bundle they all include.
+
+Names are unique within their home: a System's own Requirements, its own Guardrails and its own Bundles each have unique names, a global Bundle's members are unique within that Bundle, and Bundle names are unique across the global library and every System's own Bundles together — a new global Bundle may not take a name a System Bundle already uses, nor the reverse — so that every name in a `bundles` list resolves one way. A member of a global Bundle is named with its Bundle — `Service Baseline › Every Failure Is Traceable` — wherever it is reported, so a System's own definition may share its short name without ambiguity, and adding a member to a global Bundle can never break a System's model.
+
+A global Bundle is never applied by being published: it applies only where an element references it. Each System chooses which shared rules bind it, and that choice is recorded in its own model.
+
+```yaml
+# Global — a shared library of Bundles, outside any one System's model
+Bundle: Service Baseline
+  category: Operability
+  description: The minimum every deployable Component must meet.
+  requirements:
+    - name: Every Failure Is Traceable
+      category: Operability
+      description: Every failed request can be followed across Components by one trace id.
+  guardrails:
+    - name: No New Message Brokers
+      category: Operability
+      description: Use the platform event bus; introduce no other broker.
+
+Bundle: GDPR
+  category: Compliance
+  description: Obligations for any element that keeps personal data.
+  requirements:
+    - name: Personal Data Is Erasable
+      category: Compliance
+      description: Personal data the element keeps is erasable on a verified request.
+
+# In Order Management's model
+Bundle: Customer Channel                  # a System Bundle: this System's own definitions
+  category: Data
+  requirements: [Web And Mobile]
+  guardrails: [Own Orders Only]
+
+System: Order Management
+  guardrails: [All Or Nothing]
+  bundles: [Service Baseline]             # global
+
+Component: order-service
+  guardrails: [Payment Logic Stays in Billing]
+
+Function: Place Order
+  requirements: [Minimum Order Value]
+
+Actor: Customer
+  bundles: [Customer Channel]             # binds Customer API, which serves Customer
+
+DataObject: Order
+  bundles: [GDPR]                         # global, on one element
+```
+
+#### How they apply
+
+A Requirement and a Guardrail are referenced the same way but apply differently, and the difference follows from what each one is.
+
+- **A Requirement binds the element it is referenced from, and only that element.** It is an obligation on that element as a whole: `Checkout Responds Within 2 Seconds` on a System says the System must deliver it, not that every Function must answer in two seconds. Satisfying it may depend on what the element contains, but the obligation is not copied onto the contents. This is the same reasoning that puts `Minimum Order Value` on `Place Order` rather than `Calculate Total`: an obligation belongs to the element that owns the decision, and letting it flow downward would blur exactly that placement. To bind a contained element, reference the Requirement there.
+- **A Guardrail binds the element it is referenced from and everything that element contains.** It is a boundary, and a boundary that the contents of an element could cross would bound nothing. A Guardrail on a System binds every Component, Function, Data Object, Event and Interface of that System; on a Component, every Function it `performs`, every Data Object it `owns`, every Event it `produces`, and every Interface that sits on it. Containment is the only path down: `calls`, `uses`, `exposes` and `consumes` reach other elements without containing them, and a `Neighbour` block is outside the boundary altogether. A contained element cannot opt out; when a Guardrail should bind only part of a Component, it is referenced on that part instead.
+- **A Requirement or Guardrail on an Actor binds every Interface that serves that Actor.** An Actor is outside the System and contains nothing, but what the System owes it — a channel it can use, a limit on what it may see — is delivered through the Interfaces that serve it, so that is where its rules bind. They go no further: an Interface reaches the Functions it exposes without containing them, so the Actor's rules do not bind those Functions. The Actor's channel Requirement (*Web And Mobile*) and its access Guardrail (*Own Orders Only*) therefore land on its Interface, which is where top-down design chooses the binding (Section 3.7).
+- **A Bundle expands where it is referenced**, together with every Bundle it includes, and each of its members then applies by its own kind: its Requirements bind that element, its Guardrails bind that element and its contents — or, on an Actor, the Interfaces that serve it.
+
+What binds an element is therefore its **effective set**: the Requirements it references directly or through its Bundles, the Guardrails it references directly, through its Bundles, or inherits from what contains it, and — for an Interface — the Requirements and Guardrails of the Actor it serves. A rule that reaches an element by several paths — through two Bundles, or through a Bundle and from its container — is one entry, listed with each path. A reader, a checker and an agent all work from the effective set, and each entry keeps its provenance — *direct*, *via Customer Channel*, *inherited from order-service*, *from Actor Customer* — so the reason a rule binds an element is never lost:
+
+```
+Place Order (Function, performed by order-service)
+  Requirements
+    Minimum Order Value                         direct
+  Guardrails
+    Payment Logic Stays in Billing              inherited from order-service
+    All Or Nothing                              inherited from Order Management
+    Service Baseline › No New Message Brokers   inherited from Order Management
+
+Customer API (Interface, sits on order-service, serves Customer)
+  Requirements
+    Web And Mobile                              from Actor Customer, via Customer Channel
+  Guardrails
+    Own Orders Only                             from Actor Customer, via Customer Channel
+    Payment Logic Stays in Billing              inherited from order-service
+    All Or Nothing                              inherited from Order Management
+    Service Baseline › No New Message Brokers   inherited from Order Management
+```
+
+`Service Baseline`'s Requirement, `Every Failure Is Traceable`, appears in neither: it binds the System it is attached to, not the elements inside it.
+
+Because Guardrails follow containment, **allocation is a boundary decision**. Moving a Function to another Component leaves its record unchanged (Section 3), but changes the Guardrails it inherits; a change that re-allocates must report what the moved element gains and loses, the same as one that adds a reference.
+
+**Both are enforced, not declarative.** Unlike the soft consistency between the two views (Section 3.2), these references are meant to be checked rather than asserted: after propagating a change into a Component, or building one from its record, verify for every element that each Requirement in its effective set is satisfied and each Guardrail in it is respected — by a test asserting the rule directly, or by grading the result against the description. A Requirement or Guardrail that fails that check isn't a documentation gap; it's a failed test, the same as a structural or contractual mismatch would be.
 
 ### 3.7 One Model, Two Directions
 
@@ -492,7 +637,7 @@ This is what lets `Validate Order`'s `uses: Inventory gRPC / Check Stock` resolv
 
 **Completing a model, from either side.** Top-down, from needs to structure: one Interface per Actor and channel, the binding chosen by the Actor's channel Requirement, exposing exactly what the Actor uses; Components derived from Requirements and Guardrails (what must change, scale or be released apart is split; what a Guardrail and principle 4 keep together stays together); everything allocated exactly once; and where allocation splits a `calls` edge across Components, a redesign — expose the callee on an Interface serving `System` and rewrite the step as `uses`, deciding what `Unreachable` becomes, or put both Functions in one Component. The redesign is a decision, not a mechanical rewrite, because the caller gains a failure it didn't have. Bottom-up, from code to needs: deployables become Components, entry points Interfaces, handlers Functions, stores Data Objects; an Interface's caller becomes an Actor unless it is a Component of this System; an Actor's `uses` is read off what the Interfaces serving it expose, reviewed for anything exposed by accident; and rationale is recovered, never invented.
 
-**Contradictions and gaps.** A checker reads one model and reports two kinds of finding, and the distinction is what makes one model serve both directions. A **contradiction** is wrong however the model was started — an unresolved reference, a Data Object with two owners, a response map missing an outcome, an Interface spanning two Components (Section 3.3's list). A **gap** is not filled in yet, and each gap names the next step from each direction: no Components at all; a Function, Data Object or Event not yet allocated; an Interface none of whose Functions is performed yet; an Actor with Interfaces but no `uses`, or `uses` but no Interface; a Function an Actor uses that nothing serving it exposes, or the reverse; a Function exposed to `System` that no step uses; a Component or Interface without rationale. A gap prints like this:
+**Contradictions and gaps.** A checker reads one model and reports two kinds of finding, and the distinction is what makes one model serve both directions. A **contradiction** is wrong however the model was started — an unresolved reference, a Data Object with two owners, a response map missing an outcome, an Interface spanning two Components (Section 3.3's list). A **gap** is not filled in yet, and each gap names the next step from each direction: no Components at all; a Function, Data Object or Event not yet allocated; an Interface none of whose Functions is performed yet; an Actor with Interfaces but no `uses`, or `uses` but no Interface; a Function an Actor uses that nothing serving it exposes, or the reverse; a Function exposed to `System` that no step uses; a Component or Interface without rationale; a deprecated Requirement or Guardrail still in some element's effective set; a reference that the effective set already holds — a Guardrail listed on an element that also inherits it, a rule listed on an Interface that it already gets from the Actor it serves, or a definition listed both directly and through a Bundle. A rule that reaches an element through several Bundles that include it is not a gap: no one listed it twice. A gap prints like this:
 
 ```
 GAP [N3] Actor Billing uses Fetch Order, but no Interface serving it exposes it
@@ -534,7 +679,7 @@ The mapping below is a **proposal**, to be checked against the target's own rule
 
 LikeC4 is the recommended first target. Its text-based model, custom element and relationship kinds, and generated views let the Context view be exported as a default view per System, with Functionality-level detail on request. ArchiMate is the target for readers already working in it, through its exchange format.
 
-**What an export loses.** Whatever the target has no place for: an Interface serving exactly one caller, Functions that are business-only, `steps`, results and alternatives, Requirements and Guardrails, the distinction between a contradiction and a gap, and the half-open neighbour. An export is a picture of the structure, not a substitute for the record.
+**What an export loses.** Whatever the target has no place for: an Interface serving exactly one caller, Functions that are business-only, `steps`, results and alternatives, Requirements, Guardrails and Bundles, the distinction between a contradiction and a gap, and the half-open neighbour. An export is a picture of the structure, not a substitute for the record.
 
 ---
 
@@ -568,7 +713,7 @@ Place Order (via Customer API)
   produces Order Placed
   ends "Placed" · 201
 Exit from Place Order as a whole:
-  total under $1.00 (guardrail All Or Nothing) -> "Below Minimum" · 422
+  total under $1.00 (Minimum Order Value; placed by All Or Nothing) -> "Below Minimum" · 422
 ```
 
 Endings reached through `becomes` sit at a fixed point on the path — a shortage reported by `Check Stock` becomes `Validate Order`'s *Short*, which becomes `Place Order`'s *Out Of Stock* and a 409. `Place Order`'s own alternative, `Below Minimum`, is an exit from the Function as a whole, its position governed by the guardrail.
@@ -605,9 +750,12 @@ Where a limitation has been observed in practice, the bullet points to the evide
 - **`uses` and `exposes` state the same set twice.** An Actor's `uses` and its Interfaces' `exposes` must agree, and that redundancy is deliberate — it is where the two directions meet and check each other (Section 3.7) — but a complete model does carry the same list in two places, and a reader may ask why. The alternative, deriving one side from the other, would remove the check along with the redundancy.
 - **Channel Requirements are a convention.** Top-down, an Interface's binding is chosen by the Actor's channel Requirement (*Works In A Browser*, *Service To Service*), but nothing structural connects a Requirement's text to a binding's `style`, so nothing checks that the chosen binding actually satisfies it.
 - **Requirement and Guardrail compliance grading is only partly tested.** Section 3.6 prescribes checking both, but *how* — a hard test assertion versus an LLM grading the resulting code against a `description` — gives very different reliability guarantees, and only the first has been tried. The experiments also showed the limit of direct assertion: a test derived from a Requirement is only as precise as the Requirement's text (Experiments §2, §3). Guardrails may be the harder of the two: a Requirement can often be asserted directly ("rejects orders under $1.00"), while a boundary ("doesn't reimplement payment logic") is a statement about what the code *doesn't* do, which is much harder to test for than to describe.
+- **Shared rules need curation.** A global Bundle is applied whole (Section 3.6), so a System that wants only part of one cannot take it; the Bundle has to be split. That pushes global Bundles toward being small and focused, and rules shared between them into smaller Bundles they include; that keeps each rule in one place, but leaves more Bundles to curate and longer inclusion chains to read, and nothing in the model says who keeps them so. Nothing makes a shared rule mandatory either: a System is bound by a global Bundle only once its model references it, so a missing baseline is invisible to the checker. Whether some Bundles should be *required* of every System — with a recorded exemption where one does not apply — is open.
+- **A Requirement on a whole is checked as a whole.** A Requirement on a System or Component binds that element, not its contents (Section 3.6), so nothing in the model says which contained element is responsible for meeting it. A System-level `Checkout Responds Within 2 Seconds` can be met or missed without any Function carrying it; whether to report an aggregate Requirement that nothing inside visibly addresses is a judgement the checker does not yet make.
+- **Categories are a convention.** The recommended categories (Section 3.6) sort definitions for readers and tools; nothing checks that a definition is filed under the right one, or that a category's Requirements and Guardrails agree with each other.
 - **Full reconstruction of an existing system is optional, and unproven.** Taking a system that already exists and regenerating code that matches its real prior behavior, using the record alone with no reference to the original source, is a further possibility the model happens to support, not something this paper claims works: no such round-trip has been attempted. Until it is, "enough detail to match prior behavior" is a guess: a Function's `behavior` field, in particular, could easily be under-specified for anything beyond toy-sized logic, or could balloon into effectively re-writing the source in prose. Experiment 3 gives the first real data points, and they point toward under-specification: on that evidence, a record-only rebuild of that subsystem would have shipped several real defects (Experiments §3, §4). Answering that isn't a precondition for the change-propagation or build-from-spec claims the rest of the paper depends on.
 - **No distinction between a current and a target record.** A record can describe a Component as it is or as it is meant to become, and legacy extraction needs both. Treating Components as an allocation of the System's Functions (Section 3) narrows the gap — a Function's record is the same before and after it moves, and only `performs` changes — but the model still has no way to hold both allocations at once. Experiment 3's record described a target Component that did not yet exist as its own lifecycle, and the decomposition status of its dependencies had to be carried outside the metamodel (Experiments §3).
-- **Existing consumers aren't a first-class constraint.** An Event schema or an Interface's requests and responses already bound to live consumers constrain the Component's own choices, such as identifier type. Nothing in the record marks that constraint, so in Experiment 3 it surfaced only when a real consumer schema was checked (Experiments §3).
+- **Existing consumers aren't a first-class constraint.** An Event schema or an Interface's requests and responses already bound to live consumers constrain the Component's own choices, such as identifier type. Nothing structural marks that constraint, so in Experiment 3 it surfaced only when a real consumer schema was checked (Experiments §3). A Compatibility Requirement or Guardrail (Section 3.6) can now state it in words, but nothing ties it to the consumers it protects or checks a schema change against them.
 - **The two primary claims rest on three preliminary experiments, each a single run.** Two propagated changes and two independent builds on one small codebase, plus one build from a record of a real legacy subsystem — the latter checked against the record and, statically, against the legacy source, but never run against the legacy system's behavior. On the small codebase, what this leaves open is precision. On the legacy subsystem, it also leaves open whether a record can carry detailed behavior at all (Experiments §4).
 
 ---

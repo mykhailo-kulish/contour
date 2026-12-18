@@ -85,8 +85,8 @@ async function getElement(c: PoolClient, id: string): Promise<ElementRow | null>
   return r.rows[0] ?? null;
 }
 
-async function definitionExists(c: PoolClient, table: string, name: string): Promise<boolean> {
-  const r = await c.query(`SELECT 1 FROM ${table} WHERE name = $1 LIMIT 1`, [name]);
+async function definitionInSystem(c: PoolClient, table: string, name: string, systemId: string): Promise<boolean> {
+  const r = await c.query(`SELECT 1 FROM ${table} WHERE name = $1 AND system_id = $2 LIMIT 1`, [name, systemId]);
   return r.rowCount! > 0;
 }
 
@@ -150,15 +150,23 @@ export async function validateElement(
     v.push(`Event name '${el.name}' should be past tense (e.g. 'Order Placed').`);
   }
 
-  // Referenced Requirements and Guardrails must be defined.
-  for (const rname of asNameList(body.requirements)) {
-    if (!(await definitionExists(c, "contour_requirement", rname))) {
-      v.push(`Referenced Requirement '${rname}' is not defined.`);
+  // Referenced Requirements, Guardrails and Bundles resolve within the element's reach (3.3 check 11):
+  // a definition or Bundle of its own System, or a global Bundle. A member of a global Bundle is reached
+  // only through its Bundle, never by its own name.
+  if (scopeId && isUuid(scopeId)) {
+    for (const rname of asNameList(body.requirements)) {
+      if (!(await definitionInSystem(c, "contour_requirement", rname, scopeId))) {
+        v.push(`Referenced Requirement '${rname}' is not a Requirement of this System.`);
+      }
     }
-  }
-  for (const gname of asNameList(body.guardrails)) {
-    if (!(await definitionExists(c, "contour_guardrail", gname))) {
-      v.push(`Referenced Guardrail '${gname}' is not defined.`);
+    for (const gname of asNameList(body.guardrails)) {
+      if (!(await definitionInSystem(c, "contour_guardrail", gname, scopeId))) {
+        v.push(`Referenced Guardrail '${gname}' is not a Guardrail of this System.`);
+      }
+    }
+    for (const bname of asNameList(body.bundles)) {
+      const r = await c.query("SELECT 1 FROM contour_bundle WHERE name = $1 AND (system_id = $2 OR system_id IS NULL) LIMIT 1", [bname, scopeId]);
+      if (!r.rowCount) v.push(`Referenced Bundle '${bname}' is neither a Bundle of this System nor a global Bundle.`);
     }
   }
 

@@ -16,6 +16,7 @@ import { query } from "./db.js";
 import { ElementType } from "./contour.js";
 import { NoSuchChangeSet, NotFound } from "./errors.js";
 import { changeMarks, type ChangeMark } from "./graphHistory.js";
+import { resolveBundles, type BundleView } from "./bundles.js";
 import {
   nameList, resolveGuardrails, resolveRequirements, retrieveElements, retrieveSystemScope,
   type DefinitionRow, type ElementRow, type RecordRow, type RelationshipRow, type ScopeEntry, type VersionRow,
@@ -23,7 +24,7 @@ import {
 
 interface CsRow { id: string; system_id: string; status: string; title: string }
 interface StagedRow {
-  target_kind: "Element" | "Requirement" | "Guardrail"; target_id: string; operation: "store" | "delete";
+  target_kind: "Element" | "Requirement" | "Guardrail" | "Bundle"; target_id: string; operation: "store" | "delete";
   base_version: number; payload: Record<string, unknown> | null;
 }
 type Marked<T> = T & { change?: ChangeMark };
@@ -123,7 +124,7 @@ export type ProjectedScope = {
 const entryOf = (id: string, name: string, elementType: string, body: Record<string, unknown>): ScopeEntry => ({
   id, name, elementType,
   uses: nameList(body.uses), performs: nameList(body.performs),
-  requirements: nameList(body.requirements), guardrails: nameList(body.guardrails),
+  requirements: nameList(body.requirements), guardrails: nameList(body.guardrails), bundles: nameList(body.bundles),
 });
 
 export async function retrieveSystemScopeThrough(systemId: string, changeSetId: string): Promise<ProjectedScope> {
@@ -165,11 +166,15 @@ export async function retrieveSystemScopeThrough(systemId: string, changeSetId: 
   return { system: { ...base.system, name: sys?.name ?? base.system.name }, elements, changeSet };
 }
 
-// --- Resolve Requirements / Guardrails through a Change Set ---------------------------------------
-async function resolveThrough(kind: "Requirement" | "Guardrail", names: string[], changeSetId: string): Promise<Marked<DefinitionRow>[]> {
+// --- Resolve Requirements / Guardrails / Bundles through a Change Set -----------------------------
+// A System's own definitions (and the Bundles it reaches), read through a Change Set of that System.
+async function resolveThrough(
+  kind: "Requirement" | "Guardrail", names: string[], changeSetId: string, systemId?: string | null,
+): Promise<Marked<DefinitionRow>[]> {
   const cs = await loadCs(changeSetId);
-  const base = kind === "Requirement" ? await resolveRequirements(names) : await resolveGuardrails(names);
-  if (cs.status !== "draft") return base;
+  const sys = systemId ?? cs.system_id;
+  const base = kind === "Requirement" ? await resolveRequirements(names, sys) : await resolveGuardrails(names, sys);
+  if (cs.status !== "draft" || sys !== cs.system_id) return base;
   const byName = new Map(base.map((d) => [d.name, d as Marked<DefinitionRow>]));
   const byId = new Map(base.map((d) => [d.id, d as Marked<DefinitionRow>]));
   for (const s of await stagedOf(cs.id, kind)) {
@@ -181,11 +186,43 @@ async function resolveThrough(kind: "Requirement" | "Guardrail", names: string[]
     if (cur) byName.delete(cur.name);
     const now = new Date();
     byName.set(name, {
-      ...(cur ?? { id: s.target_id, version: 0, created_at: now, updated_at: now }),
-      name, description, change: cur ? "changed" : "added",
+      ...(cur ?? { id: s.target_id, version: 0, created_at: now, updated_at: now, system_id: cs.system_id, bundle_id: null, category: null, status: "active" }),
+      name, description,
+      ...(p.category !== undefined ? { category: p.category as string | null } : {}),
+      ...(p.status ? { status: String(p.status) } : {}),
+      change: cur ? "changed" : "added",
     } as Marked<DefinitionRow>);
   }
   return [...byName.values()];
 }
-export const resolveRequirementsThrough = (names: string[], cs: string) => resolveThrough("Requirement", names, cs);
-export const resolveGuardrailsThrough = (names: string[], cs: string) => resolveThrough("Guardrail", names, cs);
+export const resolveRequirementsThrough = (names: string[], cs: string, systemId?: string | null) => resolveThrough("Requirement", names, cs, systemId);
+export const resolveGuardrailsThrough = (names: string[], cs: string, systemId?: string | null) => resolveThrough("Guardrail", names, cs, systemId);
+
+export async function resolveBundlesThrough(names: string[], changeSetId: string, systemId?: string | null): Promise<Marked<BundleView>[]> {
+  const cs = await loadCs(changeSetId);
+  const sys = systemId ?? cs.system_id;
+  const base = await resolveBundles(names, sys);
+  if (cs.status !== "draft" || sys !== cs.system_id) return base;
+  const byName = new Map(base.map((b) => [b.name, b as Marked<BundleView>]));
+  const byId = new Map(base.map((b) => [b.id, b as Marked<BundleView>]));
+  for (const s of await stagedOf(cs.id, "Bundle")) {
+    const p = s.payload ?? {};
+    const cur = byId.get(s.target_id) ?? (typeof p.name === "string" ? byName.get(p.name) : undefined);
+    if (s.operation === "delete") { if (cur) byName.set(cur.name, { ...cur, change: "removed" }); continue; }
+    const name = String(p.name);
+    if (!names.includes(name) && !(cur && names.includes(cur.name))) continue;
+    if (cur) byName.delete(cur.name);
+    const now = new Date();
+    const list = (v: unknown, fallback: string[]) => (Array.isArray(v) ? v.map(String) : fallback);
+    byName.set(name, {
+      ...(cur ?? { id: s.target_id, version: 0, created_at: now, updated_at: now, system_id: cs.system_id, category: null, status: "active", description: "", requirements: [], guardrails: [], bundles: [] }),
+      name, description: String(p.description ?? cur?.description ?? ""),
+      category: (p.category !== undefined ? p.category : cur?.category ?? null) as string | null,
+      status: String(p.status ?? cur?.status ?? "active"),
+      requirements: list(p.requirements, cur?.requirements ?? []), guardrails: list(p.guardrails, cur?.guardrails ?? []),
+      bundles: list(p.bundles, cur?.bundles ?? []),
+      change: cur ? "changed" : "added",
+    } as Marked<BundleView>);
+  }
+  return [...byName.values()];
+}

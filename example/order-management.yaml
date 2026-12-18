@@ -182,8 +182,8 @@ Requirement:
 Guardrail:
 - name: All Or Nothing
   description: >-
-    A change is persisted and announced only after every check has passed. An alternative ending
-    leaves no change and produces no Event, unless it lists effects of its own.
+    Nothing is persisted or announced until every check has passed: an implementation never writes
+    first and undoes it later.
 - name: Own Orders Only
   description: >-
     A customer can read or change only orders whose customerId matches their own identity. Other

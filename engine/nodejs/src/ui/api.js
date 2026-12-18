@@ -113,8 +113,12 @@ export const api = {
   guardrails: (query) => call("GET", `/guardrails?query=${encodeURIComponent(query || "")}`),
   // Resolve Requirements / Guardrails — batch-resolve definitions by exact name
   // in one request each (Definitions Resolve In One Query), for building the tree.
-  resolveRequirements: (names, cs) => call("POST", `/requirements/resolve`, { names, ...(cs ? { cs } : {}) }),
-  resolveGuardrails: (names, cs) => call("POST", `/guardrails/resolve`, { names, ...(cs ? { cs } : {}) }),
+  // Names are unique only within a System (Contour v0.7), so they resolve within one.
+  resolveRequirements: (names, cs, systemId) => call("POST", `/requirements/resolve`, { names, systemId, ...(cs ? { cs } : {}) }),
+  resolveGuardrails: (names, cs, systemId) => call("POST", `/guardrails/resolve`, { names, systemId, ...(cs ? { cs } : {}) }),
+  // Bundles a System reaches (its own and the global ones), by name; and what binds one element.
+  resolveBundles: (names, cs, systemId) => call("POST", `/bundles/resolve`, { names, systemId, ...(cs ? { cs } : {}) }),
+  effectiveSet: (id, cs) => call("GET", `/effective/${encodeURIComponent(id)}` + (cs ? `?cs=${encodeURIComponent(cs)}` : "")),
   // Save Element — Store Element (create when no id, update with id).
   place: (payload) => call("POST", `/elements`, payload),
   save: (id, payload) => call("POST", `/elements/${encodeURIComponent(id)}`, payload),

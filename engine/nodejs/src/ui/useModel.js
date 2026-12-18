@@ -212,21 +212,26 @@ export function useModel(projectionId = null) {
   // Resolve Guardrails — Definitions Resolve In One Query), instead of one Search
   // per name, so building the tree issues a fixed, small number of requests.
   const resolveDefs = useCallback(async (els) => {
-    const reqNames = new Set();
-    const grNames = new Set();
+    // A definition's name is unique only within its System (Contour v0.7): resolve per System.
+    const bySystem = new Map();
     els.forEach((el) => {
-      (el.requirements || []).forEach((n) => reqNames.add(n));
-      (el.guardrails || []).forEach((n) => grNames.add(n));
+      if (!el.systemId) return;
+      const s = bySystem.get(el.systemId) || { req: new Set(), gr: new Set() };
+      (el.requirements || []).forEach((n) => s.req.add(n));
+      (el.guardrails || []).forEach((n) => s.gr.add(n));
+      bySystem.set(el.systemId, s);
     });
     const resolve = async (names, resolveByNames) => {
       if (!names.size) return [];
       const hits = await resolveByNames([...names]).catch(() => []);
       return (Array.isArray(hits) ? hits : []).filter((d) => d && typeof d.name === "string");
     };
-    const [reqs, grs] = await Promise.all([
-      resolve(reqNames, (names) => api.resolveRequirements(names, csRead())),
-      resolve(grNames, (names) => api.resolveGuardrails(names, csRead())),
-    ]);
+    const perSystem = await Promise.all([...bySystem].map(async ([systemId, s]) => Promise.all([
+      resolve(s.req, (names) => api.resolveRequirements(names, csRead(), systemId)),
+      resolve(s.gr, (names) => api.resolveGuardrails(names, csRead(), systemId)),
+    ])));
+    const reqs = perSystem.flatMap(([r]) => r);
+    const grs = perSystem.flatMap(([, g]) => g);
     setReqDefs((prev) => mergeDefs(prev, reqs));
     setGrDefs((prev) => mergeDefs(prev, grs));
   }, []);
@@ -512,14 +517,14 @@ export function useModel(projectionId = null) {
     catch (e) { writeError(e); return false; }
   }, [writeError]);
 
-  const defineReq = useCallback(async (id, name, description) => {
+  const defineReq = useCallback(async (id, name, description, systemId) => {
     const cs = draftId();
-    try { await api.defineRequirement(id, { name, description, ...(cs ? { changeSetId: cs } : {}) }); setReqDefs((p) => mergeDefs(p, [{ id, name, description, ...(cs ? { change: "changed" } : {}) }])); if (cs) refreshProjection(); setError(null); }
+    try { await api.defineRequirement(id, { name, description, systemId, ...(cs ? { changeSetId: cs } : {}) }); setReqDefs((p) => mergeDefs(p, [{ id, name, description, systemId, ...(cs ? { change: "changed" } : {}) }])); if (cs) refreshProjection(); setError(null); }
     catch (e) { setError(e instanceof Rejected ? e.violations.join("; ") : String(e.message || e)); throw e; }
   }, [refreshProjection]);
-  const defineGr = useCallback(async (id, name, description) => {
+  const defineGr = useCallback(async (id, name, description, systemId) => {
     const cs = draftId();
-    try { await api.defineGuardrail(id, { name, description, ...(cs ? { changeSetId: cs } : {}) }); setGrDefs((p) => mergeDefs(p, [{ id, name, description, ...(cs ? { change: "changed" } : {}) }])); if (cs) refreshProjection(); setError(null); }
+    try { await api.defineGuardrail(id, { name, description, systemId, ...(cs ? { changeSetId: cs } : {}) }); setGrDefs((p) => mergeDefs(p, [{ id, name, description, systemId, ...(cs ? { change: "changed" } : {}) }])); if (cs) refreshProjection(); setError(null); }
     catch (e) { setError(e instanceof Rejected ? e.violations.join("; ") : String(e.message || e)); throw e; }
   }, [refreshProjection]);
 
@@ -542,9 +547,11 @@ export function useModel(projectionId = null) {
   };
 }
 
-// Merge definition lists by name (latest wins), preserving order of first sight.
+// Merge definition lists by id (latest wins), preserving order of first sight. A name is unique only
+// within its System, so the name cannot be the key.
 function mergeDefs(prev, incoming) {
-  const byName = new Map(prev.map((d) => [d.name, d]));
-  incoming.forEach((d) => { if (d && d.name) byName.set(d.name, { ...byName.get(d.name), ...d }); });
-  return [...byName.values()];
+  const key = (d) => d.id || `${d.systemId || ""}:${d.name}`;
+  const byKey = new Map(prev.map((d) => [key(d), d]));
+  incoming.forEach((d) => { if (d && d.name) byKey.set(key(d), { ...byKey.get(key(d)), ...d }); });
+  return [...byKey.values()];
 }

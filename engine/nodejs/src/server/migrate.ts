@@ -3,11 +3,15 @@
 // so two engines starting at once never both run a backfill.
 import { pool, withTransaction } from "../core/db.js";
 import { PROVENANCE_BACKFILL_ID, PROVENANCE_BACKFILL_SQL, SCHEMA_SQL } from "../core/schema.js";
+import { V07_MIGRATION_ID, migrateToV07 } from "../core/migrateV07.js";
+import type { PoolClient } from "pg";
 
 const MIGRATION_LOCK = 0x436f6e6d; // "Conm"
 
-const DATA_MIGRATIONS: { id: string; sql: string }[] = [
+const DATA_MIGRATIONS: { id: string; sql?: string; run?: (c: PoolClient) => Promise<unknown> }[] = [
   { id: PROVENANCE_BACKFILL_ID, sql: PROVENANCE_BACKFILL_SQL },
+  // Contour v0.7: homes for Requirements and Guardrails, packed into Bundles.
+  { id: V07_MIGRATION_ID, run: migrateToV07 },
 ];
 
 export async function migrate(): Promise<void> {
@@ -17,7 +21,11 @@ export async function migrate(): Promise<void> {
     for (const m of DATA_MIGRATIONS) {
       const done = await c.query("SELECT 1 FROM contour_schema_migration WHERE id = $1", [m.id]);
       if (done.rowCount) continue;
-      await c.query(m.sql);
+      if (m.sql) await c.query(m.sql);
+      if (m.run) {
+        const report = await m.run(c);
+        console.log(JSON.stringify({ level: 30, msg: `migration ${m.id} applied`, report }));
+      }
       await c.query("INSERT INTO contour_schema_migration (id) VALUES ($1)", [m.id]);
     }
   });

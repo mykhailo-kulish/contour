@@ -52,8 +52,19 @@ guard = os.path.join(os.environ.get("TMPDIR", "/tmp"),
 if os.path.exists(guard):
     sys.exit(0)
 
-spec_path = os.path.join(root, "contour.md")
-if not os.path.isfile(spec_path):
+# Find a local copy of the spec, first match wins: the project root, the hook's own
+# folder, then each skill's references/ folder and the skill folder itself.
+import glob
+hook_dir = os.path.dirname(os.path.abspath(__file__))
+skills_dir = os.path.join(os.path.dirname(hook_dir), "skills")
+candidates = [os.path.join(root, "contour.md"), os.path.join(hook_dir, "contour.md")]
+for skill in sorted(glob.glob(os.path.join(skills_dir, "*"))):
+    candidates += [os.path.join(skill, "references", "contour.md"), os.path.join(skill, "contour.md")]
+spec_path = next((c for c in candidates if os.path.isfile(c)), None)
+if not spec_path:
+    print("The request relates to the Contour framework, but no local contour.md was found "
+          "(looked in the project root, the hook folder, and each skill's references/ and folder). "
+          "Place a copy in one of them so the framework spec can be loaded.")
     sys.exit(0)
 
 try:
@@ -70,18 +81,18 @@ except Exception:
 print("The request relates to the Contour framework. Before applying the "
       "contour-reverse, contour-verify or contour-workshop skill, use the "
       "framework spec below "
-      "(contour.md, Contour v0.6) as the normative reference: the seven "
+      "(contour.md, Contour v0.7) as the normative reference: the seven "
       "elements, nine relationship verbs (the Component-to-Component one spelled "
       "depends-on), the two zoom levels (Context view and Functionality view), "
       "Interfaces that declare no owning Component and serve one caller (an Actor "
-      "or the reserved word System), Section 3.6 Requirements and Guardrails "
-      "(enforced, not declarative), and Section 3.7 One Model, Two Directions "
+      "or the reserved word System), Section 3.6 Requirements, Guardrails and Bundles "
+      "(enforced, not declarative; what binds an element is its effective set), and Section 3.7 One Model, Two Directions "
       "(contradiction vs gap, rationale on Components and Interfaces, Actor uses "
       "equals what serving Interfaces expose, and the half-open Neighbour block). "
       "The record shape is defined in contour.schema.json (local YAML) and the "
       "contour-engine MCP tools; when no MCP engine is available, contour-check.py "
       "in the repo runs the Section 3.3 contradictions and Section 3.7 gaps over a "
-      "local YAML model and exits non-zero only on contradictions.\n")
+      "local YAML model and exits non-zero only on contradictions, and does not yet run check 11 or the Bundle gaps.\n")
 print("===== BEGIN contour.md =====")
 print(spec)
 print("===== END contour.md =====")

@@ -21,11 +21,13 @@ import { checkModel } from "./checkModel.js";
 import { diffBodies, diffElementMeta, type Change } from "./diff.js";
 import {
   DEF_TABLE, definitionImpact, deleteDefinitionTx, deleteElementTx, lockElementWrites, storeDefinitionTx,
-  storeElementTx, summarize, type DefKind, type ImpactEntry, type VersionRow,
+  storeElementTx, summarize, type DefKind, type ImpactEntry, type VersionRow, type VersionedKind,
 } from "./service.js";
+import { deleteBundleTx, retrieveBundle, storeBundleTx } from "./bundles.js";
+import { computeEffective, effectiveDelta, loadEffectiveModel, type EffectiveDelta } from "./effective.js";
 
 export type ChangeSetStatus = "draft" | "committed" | "implemented" | "abandoned";
-export type TargetKind = "Element" | DefKind;
+export type TargetKind = "Element" | VersionedKind;
 export type Operation = "store" | "delete";
 
 interface ChangeSetRow {
@@ -106,7 +108,7 @@ export async function stageChange(req: StageRequest): Promise<StagedChange> {
     throw e;
   });
   if (cs.status !== "draft") throw new ChangeSetNotOpen(`The Change Set is ${cs.status}; it takes no more changes.`);
-  if (!["Element", "Requirement", "Guardrail"].includes(req.targetKind)) throw new Error(`Unknown target kind '${req.targetKind}'.`);
+  if (!["Element", "Requirement", "Guardrail", "Bundle"].includes(req.targetKind)) throw new Error(`Unknown target kind '${req.targetKind}'.`);
   if (req.operation !== "store" && req.operation !== "delete") throw new Error(`Unknown operation '${req.operation}'.`);
 
   const payload = { ...(req.payload ?? {}) };
@@ -135,17 +137,28 @@ export async function stageChange(req: StageRequest): Promise<StagedChange> {
     }
     current = live?.version ?? 0;
   } else {
-    const { table } = DEF_TABLE[req.targetKind];
-    if (req.operation === "store" && (typeof payload.name !== "string" || typeof payload.description !== "string"))
-      throw new Error("A definition store needs payload.name and payload.description.");
-    let live: { id: string; version: number; name: string } | undefined;
-    if (req.id) live = (await query<{ id: string; version: number; name: string }>(
-      `SELECT id, version, name FROM ${table} WHERE id::text = $1`, [req.id])).rows[0];
-    else if (typeof payload.name === "string") live = (await query<{ id: string; version: number; name: string }>(
-      `SELECT id, version, name FROM ${table} WHERE name = $1`, [payload.name])).rows[0];
+    // A definition or Bundle of the Change Set's System. The shared library (a global Bundle and its
+    // members) belongs to no System, so a System's Change Set never stages it (Change Set Stays In One System).
+    const table = req.targetKind === "Bundle" ? "contour_bundle" : DEF_TABLE[req.targetKind as DefKind].table;
+    if (req.operation === "store" && (typeof payload.name !== "string" || (req.targetKind !== "Bundle" && typeof payload.description !== "string")))
+      throw new Error(req.targetKind === "Bundle" ? "A Bundle store needs payload.name." : "A definition store needs payload.name and payload.description.");
+    if (payload.bundleId) throw new OutsideChangeSetSystem(
+      "A global Bundle's members belong to no System; change the shared library on its own, not in a System's Change Set.");
+    let live: { id: string; version: number; name: string; system_id: string | null } | undefined;
+    if (req.id) live = (await query<{ id: string; version: number; name: string; system_id: string | null }>(
+      `SELECT id, version, name, system_id FROM ${table} WHERE id::text = $1`, [req.id])).rows[0];
+    else if (typeof payload.name === "string") live = (await query<{ id: string; version: number; name: string; system_id: string | null }>(
+      req.targetKind === "Bundle"
+        ? `SELECT id, version, name, system_id FROM ${table} WHERE name = $1`
+        : `SELECT id, version, name, system_id FROM ${table} WHERE name = $1 AND system_id = $2`,
+      req.targetKind === "Bundle" ? [payload.name] : [payload.name, cs.system_id])).rows[0];
+    if (live && live.system_id !== cs.system_id) throw new OutsideChangeSetSystem(
+      live.system_id === null ? "A global Bundle (or one of its members) belongs to no System; change the shared library on its own."
+        : "The definition belongs to a different System than the Change Set.");
     targetId = req.id || live?.id || (req.operation === "store" ? randomUUID() : "");
     if (!targetId) throw new VersionConflict(0, `No ${req.targetKind} named '${payload.name}' exists to delete.`);
     if (req.operation === "delete" && !payload.name) payload.name = live?.name;
+    payload.systemId = cs.system_id;
     current = live?.version ?? 0;
   }
 
@@ -234,11 +247,35 @@ const ELEMENT_REMOVED: Change = {
   field: "element", kind: "removed",
   implication: "The element is removed — every element that names it holds a gap until the reference is removed or re-pointed; delete or move the code that realized it.",
 };
-function definitionChanges(kind: DefKind, from: { name: string | null; description: string } | null,
-  to: { name: string | null; description: string } | null): Change[] {
-  const what = kind === "Requirement" ? "obligation" : "boundary";
+type DefSide = { name: string | null; description: string; body?: Record<string, unknown> | null };
+const asList = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
+
+// Changes to what a Bundle holds, and to a definition's or Bundle's category and status.
+function bodyChanges(kind: VersionedKind, from: Record<string, unknown> | null | undefined, to: Record<string, unknown> | null | undefined): Change[] {
+  const out: Change[] = [];
+  const a = from ?? {}, b = to ?? {};
+  for (const field of ["requirements", "guardrails", "bundles"] as const) {
+    const before = new Set(asList(a[field])), after = new Set(asList(b[field]));
+    for (const n of after) if (!before.has(n)) out.push({ field, kind: "added", name: n,
+      implication: field === "bundles"
+        ? `Bundle '${n}' is now included — everything it holds now binds every element that applies this Bundle, in every System that does.`
+        : `${field === "requirements" ? "Requirement" : "Guardrail"} '${n}' joins the Bundle — it now binds every element that applies it (see impact); each must be graded against it.` });
+    for (const n of before) if (!after.has(n)) out.push({ field, kind: "removed", name: n,
+      implication: `'${n}' leaves the Bundle — it no longer binds the elements that applied it only through this Bundle.` });
+  }
+  if ((a.category ?? null) !== (b.category ?? null) && (from || to)) out.push({ field: "category", kind: "changed", value: b.category ?? null,
+    implication: "Category is informational; it is not checked." });
+  if ((a.status ?? "active") !== (b.status ?? "active") && from && to) out.push({ field: "status", kind: "changed", value: b.status ?? "active",
+    implication: b.status === "deprecated"
+      ? `${kind} deprecated — it still applies wherever it is in effect; no new code should rely on it, and the checker reports every element it still binds.`
+      : `${kind} is active again.` });
+  return out;
+}
+
+function definitionChanges(kind: VersionedKind, from: DefSide | null, to: DefSide | null): Change[] {
+  const what = kind === "Requirement" ? "obligation" : kind === "Guardrail" ? "boundary" : "set of rules";
   if (!from && to) return [{ field: "definition", kind: "added", value: to.description,
-    implication: `New ${kind} — a new ${what}; it binds the elements that reference it.` }];
+    implication: `New ${kind} — a new ${what}; it binds the elements that reference it.` }, ...bodyChanges(kind, null, to.body)];
   if (from && !to) return [{ field: "definition", kind: "removed", value: from.description,
     implication: `${kind} removed — no element may still reference it.` }];
   const out: Change[] = [];
@@ -248,6 +285,7 @@ function definitionChanges(kind: DefKind, from: { name: string | null; descripti
   if (from && to && from.description !== to.description) out.push({
     field: "description", kind: "changed", value: to.description,
     implication: `The ${what} changed for every element that references it (see impact) — re-grade each against the new wording; their records did not change.` });
+  if (from && to) out.push(...bodyChanges(kind, from.body, to.body));
   return out;
 }
 
@@ -269,7 +307,7 @@ async function diffDraft(cs: ChangeSetRow): Promise<ChangeSetDiff> {
     [elIds])).rows.map((e) => [e.id, e]));
 
   const out: ChangeSetTargetDiff[] = [];
-  const changedDefs: { kind: DefKind; names: string[] }[] = [];
+  const changedDefs: { kind: VersionedKind; id: string; names: string[] }[] = [];
   for (const s of staged) {
     const p = s.payload ?? {};
     if (s.target_kind === "Element") {
@@ -289,13 +327,25 @@ async function diffDraft(cs: ChangeSetRow): Promise<ChangeSetDiff> {
       }
       out.push({ targetKind: "Element", id: s.target_id, name, operation: s.operation, changes });
     } else {
-      const kind = s.target_kind as DefKind;
-      const cur = (await query<{ name: string; description: string }>(
-        `SELECT name, description FROM ${DEF_TABLE[kind].table} WHERE id = $1`, [s.target_id])).rows[0] ?? null;
-      const to = s.operation === "delete" ? null : { name: String(p.name), description: String(p.description) };
+      const kind = s.target_kind as VersionedKind;
+      const table = kind === "Bundle" ? "contour_bundle" : DEF_TABLE[kind as DefKind].table;
+      const curRow = (await query<{ name: string; description: string; category: string | null; status: string }>(
+        `SELECT name, description, category, status FROM ${table} WHERE id = $1`, [s.target_id])).rows[0] ?? null;
+      let cur: DefSide | null = curRow ? { name: curRow.name, description: curRow.description, body: { category: curRow.category, status: curRow.status } } : null;
+      if (cur && kind === "Bundle") {
+        const v = await retrieveBundle(curRow!.name);
+        cur = { ...cur, body: { category: v.category, status: v.status, requirements: v.requirements, guardrails: v.guardrails, bundles: v.bundles } };
+      }
+      const pBody = kind === "Bundle"
+        ? { category: p.category ?? cur?.body?.category ?? null, status: p.status ?? cur?.body?.status ?? "active",
+            requirements: p.requirements ?? cur?.body?.requirements ?? [], guardrails: p.guardrails ?? cur?.body?.guardrails ?? [],
+            bundles: p.bundles ?? cur?.body?.bundles ?? [] }
+        : { category: p.category !== undefined ? p.category : cur?.body?.category ?? null, status: p.status ?? cur?.body?.status ?? "active" };
+      const to: DefSide | null = s.operation === "delete" ? null
+        : { name: String(p.name), description: String(p.description ?? cur?.description ?? ""), body: pBody };
       const name = String(p.name ?? cur?.name ?? s.target_id);
       out.push({ targetKind: kind, id: s.target_id, name, operation: s.operation, changes: definitionChanges(kind, cur, to) });
-      changedDefs.push({ kind, names: [cur?.name, to?.name].filter((n): n is string => !!n) });
+      changedDefs.push({ kind, id: s.target_id, names: [cur?.name, to?.name].filter((n): n is string => !!n) });
     }
   }
   return { changeSet: dto(cs), draft: true, changes: out, impact: await impactOf(changedDefs) };
@@ -339,17 +389,18 @@ async function diffApplied(cs: ChangeSetRow): Promise<ChangeSetDiff> {
   }
 
   const defTagged = (await query<{
-    definition_id: string; kind: DefKind; version: number; name: string | null; description: string; deleted: boolean;
+    definition_id: string; kind: VersionedKind; version: number; name: string | null; description: string; deleted: boolean;
+    body: Record<string, unknown> | null;
   }>(
-    `SELECT definition_id, kind, version, name, description, deleted FROM contour_definition_version
+    `SELECT definition_id, kind, version, name, description, deleted, body FROM contour_definition_version
      WHERE change_set_id = $1 ORDER BY definition_id, version`, [cs.id])).rows;
-  const changedDefs: { kind: DefKind; names: string[] }[] = [];
+  const changedDefs: { kind: VersionedKind; id: string; names: string[] }[] = [];
   const defIds = [...new Set(defTagged.map((d) => d.definition_id))];
   for (const defId of defIds) {
     const vs = defTagged.filter((d) => d.definition_id === defId);
     const last = vs[vs.length - 1];
-    const prev = (await query<{ name: string | null; description: string; deleted: boolean }>(
-      "SELECT name, description, deleted FROM contour_definition_version WHERE definition_id = $1 AND version = $2",
+    const prev = (await query<{ name: string | null; description: string; deleted: boolean; body: Record<string, unknown> | null }>(
+      "SELECT name, description, deleted, body FROM contour_definition_version WHERE definition_id = $1 AND version = $2",
       [defId, vs[0].version - 1])).rows[0];
     const from = prev && !prev.deleted ? prev : null;
     const to = last.deleted ? null : last;
@@ -357,17 +408,17 @@ async function diffApplied(cs: ChangeSetRow): Promise<ChangeSetDiff> {
       targetKind: last.kind, id: defId, name: last.name ?? prev?.name ?? defId, operation: last.deleted ? "delete" : "store",
       changes: definitionChanges(last.kind, from, to),
     });
-    changedDefs.push({ kind: last.kind, names: [prev?.name, last.name].filter((n): n is string => !!n) });
+    changedDefs.push({ kind: last.kind, id: defId, names: [prev?.name, last.name].filter((n): n is string => !!n) });
   }
   return { changeSet: dto(cs), draft: false, changes: out, impact: await impactOf(changedDefs) };
 }
 
-// Definition Change Shows Its Impact: every element, in every System, naming a changed definition.
-async function impactOf(defs: { kind: DefKind; names: string[] }[]): Promise<ImpactEntry[]> {
+// Definition Change Shows Its Impact: every element, in every System, a changed definition or Bundle binds.
+async function impactOf(defs: { kind: VersionedKind; id: string; names: string[] }[]): Promise<ImpactEntry[]> {
   const seen = new Map<string, ImpactEntry>();
   for (const d of defs) {
     if (!d.names.length) continue;
-    for (const e of await definitionImpact(DEF_TABLE[d.kind].field, [...new Set(d.names)])) seen.set(e.id, e);
+    for (const e of await definitionImpact(d.kind, d.id, [...new Set(d.names)])) seen.set(e.id, e);
   }
   return [...seen.values()].sort((a, b) =>
     a.systemName.localeCompare(b.systemName) || a.elementType.localeCompare(b.elementType) || a.name.localeCompare(b.name));
@@ -406,7 +457,7 @@ async function applyStaged(
 
   // Commit Refuses Moved Baselines: every target is still at the version it was staged against.
   for (const s of staged) {
-    const table = s.target_kind === "Element" ? "contour_element" : DEF_TABLE[s.target_kind as DefKind].table;
+    const table = s.target_kind === "Element" ? "contour_element" : s.target_kind === "Bundle" ? "contour_bundle" : DEF_TABLE[s.target_kind as DefKind].table;
     const cur = (await c.query<{ version: number; name: string }>(
       `SELECT version, name FROM ${table} WHERE id = $1`, [s.target_id])).rows[0];
     const currentVersion = cur?.version ?? 0;
@@ -421,14 +472,25 @@ async function applyStaged(
   const prov = (s: StagedRow) => ({ changeNote: s.change_note ?? cs.title, changedBy: s.staged_by ?? opts.committedBy ?? null, changeSetId: cs.id });
   const label = (s: StagedRow) => String(s.payload?.name ?? s.target_id);
 
-  const defs = staged.filter((s) => s.target_kind !== "Element");
+  const defs = staged.filter((s) => s.target_kind === "Requirement" || s.target_kind === "Guardrail");
+  const bundles = staged.filter((s) => s.target_kind === "Bundle");
   const els = staged.filter((s) => s.target_kind === "Element");
+  // A Bundle may include another staged Bundle: store the included one first.
+  const bundleStores = bundles.filter((b) => b.operation === "store");
+  const orderedBundles: StagedRow[] = [];
+  const pending = [...bundleStores];
+  while (pending.length) {
+    const i = pending.findIndex((b) => !asList(b.payload?.bundles).some((n) => pending.some((o) => o !== b && o.payload?.name === n)));
+    orderedBundles.push(...pending.splice(i < 0 ? 0 : i, 1));
+  }
   const ordered = [
     ...defs.filter((d) => d.operation === "store"),
+    ...orderedBundles,
     ...els.filter((s) => s.operation === "store").sort((a, b) =>
       STORE_ORDER.indexOf(String(a.payload?.elementType)) - STORE_ORDER.indexOf(String(b.payload?.elementType))
       || Number(a.seq) - Number(b.seq)),
     ...els.filter((e) => e.operation === "delete"),
+    ...bundles.filter((b) => b.operation === "delete"),
     ...defs.filter((d) => d.operation === "delete"),
   ];
 
@@ -444,9 +506,20 @@ async function applyStaged(
       }, new Set<string>());
       return;
     }
+    const home = { systemId: cs.system_id };
+    if (s.target_kind === "Bundle") {
+      if (s.operation === "delete") { await deleteBundleTx(c, String(p.name), prov(s)); return; }
+      await storeBundleTx(c, {
+        id: s.target_id, name: String(p.name), description: p.description as string | undefined, category: p.category as string | null | undefined,
+        status: p.status as string | undefined, systemId: cs.system_id,
+        requirements: p.requirements as string[] | undefined, guardrails: p.guardrails as string[] | undefined, bundles: p.bundles as string[] | undefined,
+      }, prov(s));
+      return;
+    }
     const k = s.target_kind as DefKind;
-    if (s.operation === "delete") await deleteDefinitionTx(c, DEF_TABLE[k].table, k, DEF_TABLE[k].field, String(p.name), prov(s));
-    else await storeDefinitionTx(c, DEF_TABLE[k].table, k, s.target_id, String(p.name), String(p.description), prov(s));
+    if (s.operation === "delete") await deleteDefinitionTx(c, k, String(p.name), home, prov(s));
+    else await storeDefinitionTx(c, DEF_TABLE[k].table, k, s.target_id, String(p.name), String(p.description),
+      { ...prov(s), home, category: p.category as string | null | undefined, status: p.status as string | undefined });
   };
   const refusal = (e: unknown): string[] | null => {
     if (e instanceof ElementRejected) return e.violations;
@@ -506,6 +579,8 @@ export interface ChangeSetPreview extends ChangeSetDiff {
   rejected: string[];
   contradictions: { rule: string; finding: string }[];
   gaps: { rule: string; finding: string; topDown: string; bottomUp: string }[];
+  // What each element gains and loses in its effective set (contour.md 3.6), with provenance.
+  effectiveSetDelta: EffectiveDelta[];
 }
 
 class PreviewRollback extends Error {}
@@ -536,13 +611,19 @@ export async function withDraftApplied<T>(id: string, fn: (c: PoolClient) => Pro
 // Set shows it.
 export async function previewChangeSet(id: string): Promise<ChangeSetPreview> {
   const diff = await diffChangeSet(id);
-  if (!diff.draft) return { ...diff, wouldCommit: null, moved: [], rejected: [], contradictions: [], gaps: [] };
+  if (!diff.draft) return { ...diff, wouldCommit: null, moved: [], rejected: [], contradictions: [], gaps: [], effectiveSetDelta: [] };
   let report: ApplyReport | null = null;
+  let delta: EffectiveDelta[] = [];
+  const systemId = diff.changeSet.systemId;
+  const beforeM = await loadEffectiveModel(systemId);
+  const before = { m: beforeM, eff: computeEffective(beforeM) };
   try {
     await withTransaction(async (c) => {
       await lockElementWrites(c);
       const cs = await loadChangeSet(c, id);
       report = await applyStaged(c, cs, await stagedOf(c, cs.id), { stopAtFirst: false });
+      const afterM = await loadEffectiveModel(systemId, c);
+      delta = effectiveDelta(before, { m: afterM, eff: computeEffective(afterM) });
       throw new PreviewRollback();
     });
   } catch (e) {
@@ -552,7 +633,7 @@ export async function previewChangeSet(id: string): Promise<ChangeSetPreview> {
   return {
     ...diff,
     wouldCommit: !r.moved.length && !r.rejected.length && !r.introduced.length,
-    moved: r.moved, rejected: r.rejected, contradictions: r.introduced, gaps: r.opened,
+    moved: r.moved, rejected: r.rejected, contradictions: r.introduced, gaps: r.opened, effectiveSetDelta: delta,
   };
 }
 
@@ -776,4 +857,23 @@ export async function reportBranchMerged(p: {
 export async function commitWarnings(id: string): Promise<string[]> {
   const n = (await query<{ n: number }>("SELECT count(*)::int AS n FROM contour_change_set_ref WHERE change_set_id::text = $1", [id])).rows[0].n;
   return n ? [] : ["No git branch is registered for this Change Set; it cannot become implemented by a merge. Use link_change_set_branch."];
+}
+
+// ---------------------------------------------------------------------------
+// Resolve Effective Set
+// ---------------------------------------------------------------------------
+// What binds one element — the Requirements and Guardrails in its effective set, each with its
+// provenance (direct, via a Bundle, inherited from a container, from the Actor it serves). Read-only.
+// With a draft Change Set named, the set is read over the draft applied (and rolled back).
+export async function resolveEffectiveSet(elementId: string, changeSetId?: string | null) {
+  const el = (await query<{ id: string; name: string; element_type: string; system_id: string | null }>(
+    "SELECT id, name, element_type, system_id FROM contour_element WHERE id::text = $1", [elementId])).rows[0];
+  if (!el) throw new NotFound(`No element has id ${elementId}`);
+  const systemId = el.element_type === ElementType.System ? el.id : el.system_id!;
+  const read = async () => {
+    const m = await loadEffectiveModel(systemId);
+    return computeEffective(m).get(el.id) ?? { requirements: [], guardrails: [] };
+  };
+  const set = changeSetId ? await withDraftApplied(changeSetId, read) : await read();
+  return { element: { id: el.id, name: el.name, elementType: el.element_type, systemId }, ...set };
 }

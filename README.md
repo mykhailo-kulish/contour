@@ -19,6 +19,13 @@ verbs, across two levels of detail, with a structured record under each
 element for behavior, schemas and contracts. Diagrams are generated or
 exported, not part of the model.
 
+**Requirements** and **Guardrails** state what must hold and what must not
+be crossed. Since v0.7 each one has a single home — a System, or a
+shared **Bundle** — and a Bundle groups many of them so an element can
+apply them as one. A Requirement binds the element that names it; a
+Guardrail also binds everything that element contains. What binds an
+element, and why, is its *effective set*.
+
 Since v0.5 a model is **one model, completed from either direction**:
 **top-down**, from the Actors and the Functions they need, or
 **bottom-up**, reverse-engineered from source code. A checker reads the
@@ -34,6 +41,7 @@ from both directions.
 contour.md                  the framework paper (current version noted inside)
 contour.schema.json         JSON Schema for the structured-record style
 contour-v0.5-notes.md       working notes and decisions behind v0.5
+contour-v0.7-notes.md       working notes and decisions behind v0.7 (Bundles, homes, inheritance)
 engine/                     the contour-engine model and its implementations (see engine/README.md)
 example/                    worked examples and their companion walkthrough
 experiments/                evidence log, roadmap and experiment notes
@@ -53,6 +61,9 @@ skills/                     the checker and agent skills that apply Contour
 - [`contour-v0.5-notes.md`](contour-v0.5-notes.md) — the working notes
   that led to v0.5: the decisions taken, the rules for completing a
   model in each direction, and the open questions.
+- [`contour-v0.7-notes.md`](contour-v0.7-notes.md) — the working notes
+  behind v0.7: Bundles, where definitions live, how Requirements and
+  Guardrails apply, and the ideas considered and dropped.
 
 ### Models
 
@@ -103,7 +114,7 @@ skills/                     the checker and agent skills that apply Contour
   python3 skills/contour-check.py engine/contour-engine.yaml
   ```
 
-Two agent skills and one hook, in two editions with the same
+Three agent skills and one hook, in two editions with the same
 instructions — one for **Kiro**, one for **Claude Code**:
 
 - **`contour-reverse`** — reverse-engineers a Contour record from a
@@ -111,21 +122,30 @@ instructions — one for **Kiro**, one for **Claude Code**:
   or into a running contour-engine through its MCP tools.
 - **`contour-verify`** — verifies a codebase against an existing record:
   structure, behavior, and every referenced Requirement and Guardrail.
+- **`contour-workshop`** — carries a business-language change through the
+  record into the code: scopes it against the existing record, drafts the
+  change as a record delta (a Change Set on the engine) for you to approve,
+  commits it, then derives the code plan and tests from the delta and checks
+  the result. The record is amended first; code never leads it.
 - **autoload hook** — loads `contour.md` into the agent's context, once
-  per session, when a prompt asks to model or verify with Contour.
+  per session, when a prompt asks to model, verify or change a system with
+  Contour.
 
 | | Kiro | Claude Code |
 |---|---|---|
 | `contour-reverse` | [`skills/.kiro/skills/contour-reverse`](skills/.kiro/skills/contour-reverse/SKILL.md) | [`skills/.claude/skills/contour-reverse`](skills/.claude/skills/contour-reverse/SKILL.md) |
 | `contour-verify` | [`skills/.kiro/skills/contour-verify`](skills/.kiro/skills/contour-verify/SKILL.md) | [`skills/.claude/skills/contour-verify`](skills/.claude/skills/contour-verify/SKILL.md) |
+| `contour-workshop` | [`skills/.kiro/skills/contour-workshop`](skills/.kiro/skills/contour-workshop/SKILL.md) | [`skills/.claude/skills/contour-workshop`](skills/.claude/skills/contour-workshop/SKILL.md) |
 | autoload hook | [`skills/.kiro/hooks/contour-autoload-spec.json`](skills/.kiro/hooks/contour-autoload-spec.json) | [`skills/.claude/settings.json`](skills/.claude/settings.json) → [`hooks/contour-autoload-spec.py`](skills/.claude/hooks/contour-autoload-spec.py) |
 | install | copy `skills/.kiro` into the workspace's `.kiro` folder | copy `skills/.claude` into the project's `.claude` folder, merging `settings.json` if one exists |
 
 The Claude Code skills are the Kiro skills with the engine's MCP tool
 names in Claude Code's form (`mcp__contour-engine__…` instead of
 `mcp_contour_engine_…`). In Claude Code they run when a request matches
-their description, or directly as `/contour-reverse` and
-`/contour-verify`. Both hooks expect `contour.md` at the project root.
+their description, or directly as `/contour-reverse`,
+`/contour-verify` and `/contour-workshop`. Both hooks look for a local `contour.md` in this order — the project root,
+the hook's own folder, then each skill's `references/` folder and the skill
+folder — and say so when none is found.
 
 ## The contour-engine
 
@@ -133,6 +153,15 @@ their description, or directly as `/contour-reverse` and
 documentation of existing code. The [`engine/`](engine/) folder holds that
 implementation-agnostic model and one or more concrete implementations of it
 (currently a NodeJS one under [`engine/nodejs/`](engine/nodejs/)).
+
+The engine implements v0.7: definitions with one home, Bundles (MCP tools
+`store_bundle`, `resolve_bundles`, …), effective sets (`resolve_effective_set`
+and the Console inspector), check 11 and the new gaps, Bundles in Change
+Sets, and a one-time migration that homes existing definitions and packs
+them into Bundles. Details and the migration rules are in
+[`engine/README.md`](engine/README.md). The reference checker
+(`skills/contour-check.py`) and `contour.schema.json` still follow v0.6;
+see [`contour-v0.7-notes.md`](contour-v0.7-notes.md).
 
 See [`engine/README.md`](engine/README.md) for how to build the engine from the
 model with an LLM agent, run it locally (`docker compose up --build` from
@@ -146,7 +175,7 @@ Before building, the model itself should check clean:
 
 ## Status
 
-This is a personal working paper (current version: **v0.6**, noted in
+This is a personal working paper (current version: **v0.7**, noted in
 `contour.md`), not a finished standard. The goal is to pressure-test
 whether a model this small still says enough to guide a change into
 code correctly.

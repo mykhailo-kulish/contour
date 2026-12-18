@@ -75,6 +75,12 @@ System:
         - Set Component Baseline
         - List Component Baselines
         - Filter Model Tree
+        - Store Bundle
+        - Retrieve Bundle
+        - Delete Bundle
+        - Search Bundles
+        - Resolve Bundles
+        - Resolve Effective Set
       owns:
         - Contour Element
         - Contour Relationship
@@ -87,6 +93,9 @@ System:
         - Contour Staged Change
         - Contour Change Set Ref
         - Contour Component Baseline
+        - Contour Bundle
+        - Contour Bundle Member
+        - Contour Bundle Include
       produces:
         - Element Stored
         - Element Deleted
@@ -95,6 +104,8 @@ System:
         - Guardrail Stored
         - Guardrail Deleted
         - Change Set Committed
+        - Bundle Stored
+        - Bundle Deleted
       x-notes:
         revision: 243c927
       requirements:
@@ -177,6 +188,44 @@ System:
               code: error
             Change Set Not Open: error
             Outside Change Set System: error
+        Store Bundle:
+          request:
+            id: uuid?
+            name: string
+            status: enum(active, deprecated)?
+            bundles: string[]?
+            category: string?
+            systemId: uuid?
+            changeNote: string?
+            guardrails: string[]?
+            description: string?
+            requirements: string[]?
+            expectedVersion: integer?
+          operation: store_bundle
+          responses:
+            Stored:
+              body: Contour Bundle
+              code: result
+            Invalid: error
+            Name Taken: error
+            Version Conflict:
+              body:
+                currentVersion: integer
+              code: error
+        Delete Bundle:
+          request:
+            name: string
+            changeNote: string?
+            expectedVersion: integer?
+          operation: delete_bundle
+          responses:
+            Deleted: result
+            Already Absent: result
+            Still Referenced: error
+            Version Conflict:
+              body:
+                currentVersion: integer
+              code: error
         Store Element:
           request:
             record: Contour Record.body
@@ -210,6 +259,15 @@ System:
               body:
                 currentVersion: integer
               code: error
+        Search Bundles:
+          request:
+            query: string
+            systemId: uuid?
+          operation: search_bundles
+          responses:
+            Found:
+              body: Contour Bundle[]
+              code: result
         Diff Change Set:
           request:
             id: uuid
@@ -257,10 +315,35 @@ System:
               body: Contour Change Set
               code: result
             System Not Found: error
+        Resolve Bundles:
+          request:
+            names: string[]
+            systemId: uuid?
+            changeSetId: uuid?
+          operation: resolve_bundles
+          responses:
+            Resolved:
+              body: Contour Bundle[]
+              code: result
+            System Required: error
+            No Such Change Set: error
+        Retrieve Bundle:
+          request:
+            name: string
+          operation: retrieve_bundle
+          responses:
+            Found:
+              body: "Contour Bundle { requirements: string[], guardrails: string[], bundles: string[] }"
+              code: result
+            Not Found: error
         Store Guardrail:
           request:
             id: uuid
             name: string
+            status: enum(active, deprecated)?
+            bundleId: uuid?
+            category: string?
+            systemId: uuid?
             changeNote: string?
             description: string
             expectedVersion: integer?
@@ -278,11 +361,14 @@ System:
         Delete Guardrail:
           request:
             name: string
+            bundleId: uuid?
+            systemId: uuid?
             changeNote: string?
             expectedVersion: integer?
           operation: delete_guardrail
           responses:
             Deleted: result
+            Invalid: error
             Already Absent: result
             Still Referenced: error
             Version Conflict:
@@ -355,6 +441,7 @@ System:
         Search Guardrails:
           request:
             query: string
+            systemId: uuid?
           operation: search_guardrails
           responses:
             Found:
@@ -364,6 +451,10 @@ System:
           request:
             id: uuid
             name: string
+            status: enum(active, deprecated)?
+            bundleId: uuid?
+            category: string?
+            systemId: uuid?
             changeNote: string?
             description: string
             expectedVersion: integer?
@@ -389,11 +480,14 @@ System:
         Delete Requirement:
           request:
             name: string
+            bundleId: uuid?
+            systemId: uuid?
             changeNote: string?
             expectedVersion: integer?
           operation: delete_requirement
           responses:
             Deleted: result
+            Invalid: error
             Already Absent: result
             Still Referenced: error
             Version Conflict:
@@ -420,25 +514,31 @@ System:
         Resolve Guardrails:
           request:
             names: string[]
+            systemId: uuid?
             changeSetId: uuid?
           operation: resolve_guardrails
           responses:
             Resolved:
               body: Contour Guardrail[]
               code: result
+            System Required: error
             No Such Change Set: error
         Retrieve Guardrail:
           request:
             name: string
+            bundleId: uuid?
+            systemId: uuid?
           operation: retrieve_guardrail
           responses:
             Found:
               body: Contour Guardrail
               code: result
+            Invalid: error
             Not Found: error
         Search Requirements:
           request:
             query: string
+            systemId: uuid?
           operation: search_requirements
           responses:
             Found:
@@ -464,21 +564,26 @@ System:
         Resolve Requirements:
           request:
             names: string[]
+            systemId: uuid?
             changeSetId: uuid?
           operation: resolve_requirements
           responses:
             Resolved:
               body: Contour Requirement[]
               code: result
+            System Required: error
             No Such Change Set: error
         Retrieve Requirement:
           request:
             name: string
+            bundleId: uuid?
+            systemId: uuid?
           operation: retrieve_requirement
           responses:
             Found:
               body: Contour Requirement
               code: result
+            Invalid: error
             Not Found: error
         List Element Versions:
           request:
@@ -491,6 +596,19 @@ System:
                   deleted }[1..] — each with changeSetTitle: Contour Change Set.title?"
               code: result
             Not Found: error
+        Resolve Effective Set:
+          request:
+            id: uuid
+            changeSetId: uuid?
+          operation: resolve_effective_set
+          responses:
+            Resolved:
+              body: "{ element: Contour Element { id, name, elementType, systemId }, requirements: { kind: string,
+                id: uuid, name: string, status: string, provenance: string[] }[], guardrails: {
+                kind: string, id: uuid, name: string, status: string, provenance: string[] }[] }"
+              code: result
+            Not Found: error
+            No Such Change Set: error
         Retrieve System Scope:
           request:
             systemId: uuid
@@ -909,6 +1027,9 @@ System:
         - reads: Contour Record
         - reads: Contour Requirement
         - reads: Contour Guardrail
+        - reads: Contour Bundle
+        - reads: Contour Bundle Member
+        - reads: Contour Bundle Include
       result: Checked
       alternatives:
         System Not Found: No System has this id.
@@ -919,10 +1040,15 @@ System:
         progress, not an invalid one. Covers what element-scope validation can't decide: allocation
         coverage, Actor uses against what the Interfaces serving it expose, Interfaces serving
         System against the uses steps that call them, rationale, and uses steps against the
-        neighbour Systems its edges reach."
+        neighbour Systems its edges reach. Also checks that every name in requirements, guardrails
+        and bundles resolves within the element's reach and that no Bundle includes itself
+        (contradictions), and from each element's effective set reports a deprecated definition
+        still in effect and a reference the effective set already holds — through its Component or
+        System, its Actor, or a Bundle (gaps)."
       requirements:
         - Enforce Contour Invariants
         - Report Gaps For Both Directions
+        - Guardrails Follow Containment
       guardrails:
         - Read-only function
         - Draft Never Read As Current
@@ -1070,15 +1196,40 @@ System:
         Change Set Not Open: The active Change Set was committed or deleted meanwhile; nothing is staged.
       behavior: Defines the record-tier Requirement and Guardrail definitions a Modeler attaches to
         elements in the form editor — naming the obligation or boundary and its description — and
-        stores them through the core. A definition is created or updated by name; attaching it to an
-        element is part of that element's own Save, not this Function. The editor offers no way to
-        delete a definition. While a Change Set is active, the definition is staged into it (Stage
-        Change) rather than stored, so it is defined only in the draft until the Change Set commits.
+        stores them through the core. A definition is created in the System being worked in, which
+        is its home, and updated by name within it; attaching it to an element is part of that
+        element's own Save, not this Function. The editor offers no way to delete a definition.
+        While a Change Set is active, the definition is staged into it (Stage Change) rather than
+        stored, so it is defined only in the draft until the Change Set commits.
       requirements:
         - Readable By Business Users
         - Console Writes Name Their Modeler
       guardrails:
         - Writes Go Through Contour
+    - name: Delete Bundle
+      description: Removes one Bundle and announces the removal.
+      steps:
+        - reads: Contour Record
+        - reads: Contour Bundle Include
+        - modifies: Contour Definition Version
+        - modifies: Contour Bundle
+        - produces: Bundle Deleted
+      result: Deleted
+      alternatives:
+        Already Absent: No such item exists; nothing is deleted.
+        Still Referenced: An element still names it, or another Bundle includes it; the delete is refused.
+        Version Conflict: The caller's expected version is not the Bundle's current version; nothing is deleted.
+      behavior: A final version marked deleted is appended before the Bundle is removed, so its history
+        outlives it. A global Bundle's members have no other home, so each goes with it, each with
+        its own final version. The write runs under the engine-wide write lock.
+      requirements:
+        - Definition Write Is Atomic
+        - Deleted Elements Keep Their History
+        - Stale Writes Are Refused
+        - Concurrent Writes Never Deadlock
+      guardrails:
+        - Referenced Definitions Must Exist
+        - History Is Append Only
     - name: Delete Change Set
       description: Deletes a draft Change Set outright — the Change Set and everything staged in it —
         leaving no record of it. The model is untouched; a committed Change Set is history and
@@ -1129,8 +1280,10 @@ System:
         - produces: Guardrail Deleted
       result: Deleted
       alternatives:
+        Invalid: The name exists in more than one home and none was named.
         Already Absent: No such item exists; nothing is deleted.
-        Still Referenced: A stored element still references it; the delete is refused.
+        Still Referenced: A stored element still references it, or a System Bundle still holds it; the
+          delete is refused.
         Version Conflict: The caller's expected version is not the Guardrail's current version; nothing is deleted.
       behavior: Refuses while any stored element still references the Guardrail. Otherwise a final version
         marked deleted is appended to Contour Definition Version before the Guardrail is removed, so
@@ -1153,8 +1306,10 @@ System:
         - produces: Requirement Deleted
       result: Deleted
       alternatives:
+        Invalid: The name exists in more than one home and none was named.
         Already Absent: No such item exists; nothing is deleted.
-        Still Referenced: A stored element still references it; the delete is refused.
+        Still Referenced: A stored element still references it, or a System Bundle still holds it; the
+          delete is refused.
         Version Conflict: The caller's expected version is not the Requirement's current version; nothing is deleted.
       behavior: Refuses while any stored element still references the Requirement. Otherwise a final
         version marked deleted is appended to Contour Definition Version before the Requirement is
@@ -1173,7 +1328,9 @@ System:
       description: "Shows what a Change Set changes, before and after, across everything it touches: for
         each element and definition, the typed delta with its code implications, and for each
         changed definition the elements that reference it. A draft is shown against current state; a
-        committed Change Set against the versions it replaced."
+        committed Change Set against the versions it replaced. A Bundle is a target like a
+        definition; a change to it, or to a member of a Bundle, names every element that applies
+        it."
       steps:
         - reads: Contour Change Set
         - reads: Contour Staged Change
@@ -1278,7 +1435,9 @@ System:
         graph scoped to that element and every relationship where it is either endpoint. A consumer
         (the Meanings System, an ArchiMate exporter, an LLM) turns the graph into views; the engine
         draws nothing and names no notation. One-way and lossy (Contour §4): nothing is read back
-        from the exported graph."
+        from the exported graph. Given a System with the systems view, it instead projects how
+        Systems depend on each other across the whole landscape; given a Component with the
+        components view, how that Component depends on other Components and which depend on it."
       steps:
         - reads: Contour Element
         - reads: Contour Relationship
@@ -1324,7 +1483,27 @@ System:
         changes are applied exactly as Commit Change Set would, in a transaction that is always
         rolled back under the engine-wide write lock, and the projection is built over that merged
         state, so the graph shows what committing would do. The marks are stored-state facts, not
-        notation: colour and line style are the consumer's."
+        notation: colour and line style are the consumer's. Dependency views: the optional `view` is
+        functions (the default, everything above), systems or components. systems applies to a
+        System id: the whole landscape, with only Systems as nodes (no Component, Function or other
+        element is drawn); there is an edge from System A to System B, verb depends-on and coupling
+        call, when some Function of A uses a Function of B, and a separate edge, verb consumes and
+        coupling event, when a Function of A consumes an Event that belongs to B. A System that
+        depends on no one and is depended on by no one is still a node. components applies to a
+        Component id: the focus Component, the Components it depends on and the Components that
+        depend on it, of any System, one step out in each direction; an edge from Component A to
+        Component B, verb depends-on and coupling call, when some Function A performs uses a
+        Function B performs, and a separate edge, verb consumes and coupling event, when a Function
+        A performs consumes an Event B produces. On any other element the view is ignored. Every
+        dependency edge is labelled with its verb only and carries `count` (how many stored
+        relationships it summarizes) and a `hint` naming them, for a consumer that wants the
+        evidence; a consumer may draw only that the dependency exists. A Function belongs to the
+        Component that performs it; a uses or consumes that cannot be placed (the Function is
+        performed by no Component) is simply absent, never an error. Dependency edges are derived at
+        read time from stored uses and consumes relationships and are never stored (Dependency Edges
+        Are Derived From Uses). Consuming an Event is never reported as depends-on (contour.md 3.1)
+        (Event Coupling Is Shown Apart From Calls). Given a Change Set, a dependency view is built
+        over the same merged or current state as the other projections, with no change marks."
       requirements:
         - Graph Carries Contour Semantics
         - Nodes Carry Their Own Summary
@@ -1332,6 +1511,9 @@ System:
         - Diagram Shows A Change Set's Delta
         - Change Marks Derive From Recorded Versions
         - Concurrent Writes Never Deadlock
+        - Dependency Edges Are Derived From Uses
+        - Event Coupling Is Shown Apart From Calls
+        - Dependency Views Show Only Their Own Level
       guardrails:
         - Read-only function
         - Graph Export Is One-Way And Lossy
@@ -1540,6 +1722,9 @@ System:
         - reads: Contour Relationship
         - reads: Contour Requirement
         - reads: Contour Guardrail
+        - reads: Contour Bundle
+        - reads: Contour Bundle Member
+        - reads: Contour Bundle Include
       result: Previewed
       alternatives:
         Not Found: No Change Set has this id.
@@ -1552,7 +1737,9 @@ System:
         Change Set delta alongside, labelled as a draft. A refusal Commit would make — a moved
         baseline, a contradiction, a write the metamodel rejects — is reported, not raised, and
         every staged change is still tried, so the preview names all of them at once. A Change Set
-        that is no longer a draft is shown as Diff Change Set shows it.
+        that is no longer a draft is shown as Diff Change Set shows it. It also reports, for each
+        element, the Requirements and Guardrails its effective set gains and loses, each with its
+        provenance — a re-allocation changes the Guardrails an element inherits.
       requirements:
         - Preview Validates The Merged State
         - Draft Changes Never Affect Current State
@@ -1565,7 +1752,9 @@ System:
         detail the light navigation tree does not carry — and hydrates the bounded cross-reference
         set the inspector checks on open. Additionally loads the graph for the selected element and
         renders it in Diagram View using the Mermaid rendering tool, where the Modeler can zoom,
-        fit, pan and full-screen the diagram and select a node to highlight its downstream path.
+        fit, pan and full-screen the diagram and select a node to highlight its downstream path. A
+        System's diagram shows how Systems depend on each other, and a Component's diagram how that
+        Component depends on other Components.
       steps:
         - calls: Retrieve Element
           becomes:
@@ -1579,11 +1768,14 @@ System:
             Not Found: No Such Element
             No Such Change Set: No Such Change Set
         - calls: List Change Sets
+        - calls: Resolve Effective Set
+          becomes:
+            Not Found: No Such Element
+            No Such Change Set: No Such Change Set
       result: Read
       alternatives:
         No Such Element:
           when: No element has this id.
-          effects: []
         No Such Change Set:
           when: The Change Set chosen for the Diagram View no longer exists; the diagram is shown without
             change marks.
@@ -1618,12 +1810,23 @@ System:
         draft is shown as it would land, and, for a committed Change Set, how many touched elements
         have changed since. Turning history mode off redraws the plain graph. With a Change Set
         selected, the element and its cross-references are read through it; a committed Change Set's
-        projection, and an element it removed, open read-only."
+        projection, and an element it removed, open read-only. The diagram drawn depends on the kind
+        of element opened. A System's Diagram is the Systems view: every System in the model, the
+        opened one highlighted. A Component's Diagram is its Component view: the Component, the
+        Components it depends on and the Components that depend on it, those of other Systems
+        outlined as external. Every other kind keeps its own diagram as above. In both dependency
+        views an arrow only shows that a dependency exists: solid for a call dependency, dashed for
+        an event dependency, with no label, count, Event name or hover text. History mode (Change
+        Set marks) is offered on the other kinds' diagrams, not on the dependency views. Pan, zoom,
+        fit, full screen and node highlight work as on any diagram. The inspector also shows what
+        binds the opened element — its effective set with the reason each entry applies (Resolve
+        Effective Set)."
       requirements:
         - Readable By Business Users
         - Works In A Browser
         - Nothing is saved until Save button is pressed
         - Elements Load In Bounded Queries
+        - Diagram Offers Dependency Views
       guardrails:
         - Presents The Model It Never Invents
     - name: Report Branch Merged
@@ -1665,12 +1868,67 @@ System:
         - Concurrent Writes Never Deadlock
       guardrails:
         - Engine Never Calls Git
+    - name: Resolve Bundles
+      description: Returns the Bundles a System reaches — its own and the global ones — whose names are in
+        a given set, in a bounded number of queries. Names with no matching Bundle are simply
+        absent, never an error.
+      steps:
+        - reads: Contour Bundle
+        - reads: Contour Bundle Member
+        - reads: Contour Bundle Include
+        - reads: Contour Requirement
+        - reads: Contour Guardrail
+        - reads: Contour Change Set
+        - reads: Contour Staged Change
+      result: Resolved
+      alternatives:
+        System Required: Neither a System nor a Change Set was named, so there is no reach to resolve within.
+        No Such Change Set: No Change Set has the id given to read through.
+      behavior: With a Change Set named, a draft is overlaid on the current Bundles without applying it,
+        each marked added, removed or changed.
+      requirements:
+        - Definitions Resolve In One Query
+        - A Draft Is Read Where It Is Worked On
+      guardrails:
+        - Read-only function
+        - Proper field indexes
+    - name: Resolve Effective Set
+      description: "Returns what binds one element: the Requirements and Guardrails in its effective set,
+        each with every path it arrived by."
+      steps:
+        - reads: Contour Element
+        - reads: Contour Record
+        - reads: Contour Relationship
+        - reads: Contour Requirement
+        - reads: Contour Guardrail
+        - reads: Contour Bundle
+        - reads: Contour Bundle Member
+        - reads: Contour Bundle Include
+        - reads: Contour Change Set
+        - reads: Contour Staged Change
+      result: Resolved
+      alternatives:
+        Not Found: No element has this id.
+        No Such Change Set: No Change Set has the id given to read through.
+      behavior: Requirements are those the element references directly or through its Bundles. Guardrails
+        are those it references, takes through its Bundles, or inherits from what contains it (its
+        System, its Component) and, for an Interface, those of the Actor it serves. A rule reached
+        by several paths is one entry listing each; a member of a global Bundle is named with its
+        Bundle. With a draft Change Set named, the set is read over the draft applied and rolled
+        back.
+      requirements:
+        - Effective Set Keeps Provenance
+        - Guardrails Follow Containment
+        - A Draft Is Read Where It Is Worked On
+      guardrails:
+        - Read-only function
+        - Draft Never Read As Current
     - name: Resolve Guardrails
-      description: Returns the Guardrail definitions whose names are in a given set, in one bounded query
-        (name = ANY(names)) — for a caller that already knows which definitions a model references
-        and needs their full definitions at once, such as the Console resolving the Guardrails a
-        System's tree nests by. Names with no matching definition are simply absent from the result,
-        never an error.
+      description: Returns a System's own Guardrail definitions whose names are in a given set, in one
+        bounded query (name = ANY(names)) — for a caller that already knows which definitions a
+        model references and needs their full definitions at once, such as the Console resolving the
+        Guardrails a System's tree nests by. Names with no matching definition are simply absent
+        from the result, never an error.
       steps:
         - reads: Contour Guardrail
         - reads: Contour Change Set
@@ -1678,6 +1936,7 @@ System:
         - reads: Contour Element Version
       result: Resolved
       alternatives:
+        System Required: Neither a System nor a Change Set was named, so there is no home to resolve within.
         No Such Change Set: No Change Set has the id given to read through.
       behavior: "Reads Contour Guardrail once with a single set-membership query over the given names, not
         one lookup per name. Returns each matched definition (id, name, description, version). An
@@ -1698,9 +1957,9 @@ System:
         - Read-only function
         - Proper field indexes
     - name: Resolve Requirements
-      description: Returns the Requirement definitions whose names are in a given set, in one bounded
-        query (name = ANY(names)) — for a caller that already knows which definitions a model
-        references and needs their full definitions at once, such as the Console resolving the
+      description: Returns a System's own Requirement definitions whose names are in a given set, in one
+        bounded query (name = ANY(names)) — for a caller that already knows which definitions a
+        model references and needs their full definitions at once, such as the Console resolving the
         Requirements a System's tree nests by. Names with no matching definition are simply absent
         from the result, never an error.
       steps:
@@ -1710,6 +1969,7 @@ System:
         - reads: Contour Element Version
       result: Resolved
       alternatives:
+        System Required: Neither a System nor a Change Set was named, so there is no home to resolve within.
         No Such Change Set: No Change Set has the id given to read through.
       behavior: "Reads Contour Requirement once with a single set-membership query over the given names,
         not one lookup per name. Returns each matched definition (id, name, description, version).
@@ -1729,6 +1989,20 @@ System:
       guardrails:
         - Read-only function
         - Proper field indexes
+    - name: Retrieve Bundle
+      description: Returns one Bundle by name, with the Requirements and Guardrails it holds and the
+        Bundles it includes.
+      steps:
+        - reads: Contour Bundle
+        - reads: Contour Bundle Member
+        - reads: Contour Bundle Include
+        - reads: Contour Requirement
+        - reads: Contour Guardrail
+      result: Found
+      alternatives:
+        Not Found: No Bundle has this name.
+      guardrails:
+        - Read-only function
     - name: Retrieve Element
       description: Returns one stored element by id — its record plus its immediate relationships,
         outgoing and incoming — not the whole model.
@@ -1800,20 +2074,22 @@ System:
         - Proper field indexes
         - Draft Never Read As Current
     - name: Retrieve Guardrail
-      description: Returns one Guardrail definition by name.
+      description: Returns one Guardrail definition by name within its home.
       steps:
         - reads: Contour Guardrail
       result: Found
       alternatives:
+        Invalid: The name exists in more than one home and none was named.
         Not Found: No Guardrail has this name.
       guardrails:
         - Read-only function
     - name: Retrieve Requirement
-      description: Returns one Requirement definition by name.
+      description: Returns one Requirement definition by name within its home.
       steps:
         - reads: Contour Requirement
       result: Found
       alternatives:
+        Invalid: The name exists in more than one home and none was named.
         Not Found: No Requirement has this name.
       guardrails:
         - Read-only function
@@ -1893,7 +2169,11 @@ System:
         No Such Change Set: No Change Set has this id.
       behavior: Lists the System's Change Sets, then shows the chosen one through Preview Change Set;
         choosing one also selects it as the projection for every view. Committing or reverting the
-        active draft is Commit Change Set In View or Revert Change Set In View.
+        active draft is Commit Change Set In View or Revert Change Set In View. For the chosen
+        Change Set, each element it touched whose diagram shows Change Set marks (every kind but a
+        System or a Component, whose diagrams are dependency views) carries a link that opens that
+        element's own diagram with the Change Set's marks (elements it removed open as they last
+        were); there is no single System-wide marked diagram.
       requirements:
         - Readable By Business Users
         - Works In A Browser
@@ -1938,6 +2218,17 @@ System:
         - A Draft Is Read Where It Is Worked On
       guardrails:
         - Writes Go Through Contour
+    - name: Search Bundles
+      description: Finds Bundles by free text over their name and description; for a System, its own and
+        the global ones.
+      steps:
+        - reads: Contour Bundle
+      result: Found
+      requirements:
+        - Uses full-text search
+      guardrails:
+        - Proper field indexes
+        - Read-only function
     - name: Search Guardrails
       description: Finds Guardrail definitions by free text over their name and description.
       steps:
@@ -2036,6 +2327,42 @@ System:
         - Readable By Business Users
       guardrails:
         - Writes Go Through Contour
+    - name: Store Bundle
+      description: Accepts one Bundle — name, description, category, status, and the Requirements,
+        Guardrails and Bundles it holds or includes — validates it, persists it, and announces the
+        change.
+      steps:
+        - reads: Contour Requirement
+        - reads: Contour Guardrail
+        - modifies: Contour Definition Version
+        - modifies: Contour Bundle
+        - modifies: Contour Bundle Member
+        - modifies: Contour Bundle Include
+        - produces: Bundle Stored
+      result: Stored
+      alternatives:
+        Invalid: The name is blank, a listed member is not the System's own, an included Bundle does not
+          exist or is out of reach, the Bundle would include itself, or its home would change.
+        Name Taken: Another Bundle, in any System or the global library, already has this name.
+        Version Conflict: The caller's expected version is not the Bundle's current version; nothing is stored.
+      behavior: A System Bundle (a systemId when new) lists its System's own Requirements and Guardrails
+        by name and may include its System's other Bundles and any global Bundle. A global Bundle
+        (no systemId) lists no members — they are stored with the Bundle as their home — and
+        includes only global Bundles. Omitted lists are left unchanged. Every write appends the
+        version it creates, with what the Bundle held. The write runs under the engine-wide write
+        lock.
+      requirements:
+        - Definition Write Is Atomic
+        - Definition Name Is Unique
+        - Bundles Are Applied Whole
+        - Bundle Inclusion Is Acyclic
+        - Definition Has One Home
+        - Record History Is Kept
+        - Every Version Carries Its Own Provenance
+        - Stale Writes Are Refused
+        - Concurrent Writes Never Deadlock
+      guardrails:
+        - History Is Append Only
     - name: Store Element
       description: Accepts one Contour element — its record and the relationships where it is the "from"
         side — validates it, persists it, and announces the change.
@@ -2092,16 +2419,18 @@ System:
         - Gaps Never Block A Write
         - History Is Append Only
     - name: Store Guardrail
-      description: Accepts one Guardrail definition — id, name and description — validates it, persists
-        it, and announces the change.
+      description: Accepts one Guardrail definition — id, name, description, its home (a System, or a
+        global Bundle) when new, category and status — validates it, persists it, and announces the
+        change.
       steps:
         - modifies: Contour Definition Version
         - modifies: Contour Guardrail
         - produces: Guardrail Stored
       result: Stored
       alternatives:
-        Invalid: The name or description is blank.
-        Name Taken: Another Guardrail already has this name.
+        Invalid: The name or description is blank, the home is missing, names two homes or does not exist, a
+          status is unknown, or the home would change.
+        Name Taken: Another Guardrail of this home already has this name.
         Version Conflict: The caller's expected version is not the Guardrail's current version; nothing is stored.
       behavior: "Every write appends the version it creates to Contour Definition Version: the Guardrail's
         name and description with its own change note, who wrote it, when and its Change Set, so a
@@ -2116,19 +2445,22 @@ System:
         - Every Version Carries Its Own Provenance
         - Stale Writes Are Refused
         - Concurrent Writes Never Deadlock
+        - Definition Has One Home
       guardrails:
         - History Is Append Only
     - name: Store Requirement
-      description: Accepts one Requirement definition — id, name and description — validates it, persists
-        it, and announces the change.
+      description: Accepts one Requirement definition — id, name, description, its home (a System, or a
+        global Bundle) when new, category and status — validates it, persists it, and announces the
+        change.
       steps:
         - modifies: Contour Definition Version
         - modifies: Contour Requirement
         - produces: Requirement Stored
       result: Stored
       alternatives:
-        Invalid: The name or description is blank.
-        Name Taken: Another Requirement already has this name.
+        Invalid: The name or description is blank, the home is missing, names two homes or does not exist, a
+          status is unknown, or the home would change.
+        Name Taken: Another Requirement of this home already has this name.
         Version Conflict: The caller's expected version is not the Requirement's current version; nothing is stored.
       behavior: "Every write appends the version it creates to Contour Definition Version: the
         Requirement's name and description with its own change note, who wrote it, when and its
@@ -2143,6 +2475,7 @@ System:
         - Every Version Carries Its Own Provenance
         - Stale Writes Are Refused
         - Concurrent Writes Never Deadlock
+        - Definition Has One Home
       guardrails:
         - History Is Append Only
     - name: Validate Element
@@ -2199,6 +2532,41 @@ System:
       guardrails:
         - Presents The Model It Never Invents
   dataObjects:
+    - name: Contour Bundle
+      description: "One stored Bundle (Section 3.6): a named set of Requirements and Guardrails,
+        referenced by name from the elements it applies to, that may include other Bundles. A System
+        Bundle holds its System's own definitions by name; a global Bundle belongs to no System and
+        holds members of its own."
+      schema:
+        id: uuid
+        name: string
+        status: enum(active, deprecated)
+        version: integer
+        category: string?
+        systemId: uuid?
+        createdAt: date-time
+        updatedAt: date-time
+        description: string
+      requirements:
+        - Uses full-text search
+      guardrails:
+        - Proper field indexes
+    - name: Contour Bundle Include
+      description: One Bundle another Bundle includes, applied whole with it. Acyclic.
+      schema:
+        bundleId: uuid
+        includedBundleId: uuid
+      guardrails:
+        - Proper field indexes
+    - name: Contour Bundle Member
+      description: One Requirement or Guardrail a System Bundle holds. (A global Bundle's members are the
+        definitions whose bundleId is that Bundle.)
+      schema:
+        kind: enum(Requirement, Guardrail)
+        bundleId: uuid
+        definitionId: uuid
+      guardrails:
+        - Proper field indexes
     - name: Contour Change Set
       description: "A named group of changes to one System's elements, and to the Requirement and
         Guardrail definitions they reference, drafted, reviewed and committed as one unit. It
@@ -2248,13 +2616,14 @@ System:
         changeSetId: uuid?
         componentId: uuid
     - name: Contour Definition Version
-      description: "An append-only record of one version of a Requirement or Guardrail definition: its
-        name and description as they were, with the provenance of the write that created it. Every
-        write appends the version it creates, and a delete appends a final version marked deleted,
-        so a definition a change is graded against can itself be diffed and its history outlives
-        it."
+      description: "An append-only record of one version of a Requirement, Guardrail or Bundle (a Bundle's
+        version also keeps what it held): its name and description as they were, with the provenance
+        of the write that created it. Every write appends the version it creates, and a delete
+        appends a final version marked deleted, so a definition a change is graded against can
+        itself be diffed and its history outlives it."
       schema:
-        kind: enum(Requirement, Guardrail)
+        body: object?
+        kind: enum(Requirement, Guardrail, Bundle)
         name: string?
         deleted: boolean
         version: integer
@@ -2306,12 +2675,16 @@ System:
       guardrails:
         - Proper field indexes
     - name: Contour Guardrail
-      description: One stored Guardrail definition (Section 3.6), referenced by name from the elements it
-        bounds.
+      description: One stored Guardrail definition (Section 3.6), homed in exactly one System or global
+        Bundle and referenced by name from the elements it bounds.
       schema:
         id: uuid
         name: string
+        status: enum(active, deprecated)
         version: integer
+        bundleId: uuid?
+        category: string?
+        systemId: uuid?
         createdAt: date-time
         updatedAt: date-time
         description: string
@@ -2343,12 +2716,16 @@ System:
         toElementId: uuid
         fromElementId: uuid
     - name: Contour Requirement
-      description: One stored Requirement definition (Section 3.6), referenced by name from the elements
-        it applies to.
+      description: One stored Requirement definition (Section 3.6), homed in exactly one System or global
+        Bundle and referenced by name from the elements it applies to.
       schema:
         id: uuid
         name: string
+        status: enum(active, deprecated)
         version: integer
+        bundleId: uuid?
+        category: string?
+        systemId: uuid?
         createdAt: date-time
         updatedAt: date-time
         description: string
@@ -2366,10 +2743,21 @@ System:
         targetId: uuid
         operation: enum(store, delete)
         changeNote: string?
-        targetKind: enum(Element, Requirement, Guardrail)
+        targetKind: enum(Element, Requirement, Guardrail, Bundle)
         baseVersion: integer?
         changeSetId: uuid
   events:
+    - name: Bundle Deleted
+      description: A Bundle was removed; its history is kept.
+      schema:
+        id: uuid
+        name: string
+    - name: Bundle Stored
+      description: A Bundle was created or updated.
+      schema:
+        id: uuid
+        name: string
+        version: integer
     - name: Change Set Committed
       description: "One Change Set was committed: all its staged changes were applied to its System together."
       schema:
@@ -2474,6 +2862,12 @@ Actor:
       - Report Branch Merged
       - Set Component Baseline
       - List Component Baselines
+      - Store Bundle
+      - Retrieve Bundle
+      - Delete Bundle
+      - Search Bundles
+      - Resolve Bundles
+      - Resolve Effective Set
     requirements:
       - Reaches The System As Tools
   - name: Git Host
@@ -2519,6 +2913,15 @@ Requirement:
     description: A Component's baseline — the main-branch revision its record is anchored to — moves
       only when a registered branch for that Component merges, or when it is set explicitly after
       verification. An unmerged branch never moves it.
+  - name: Bundle Inclusion Is Acyclic
+    description: A Bundle never includes itself, directly or through the Bundles it includes. A System
+      Bundle includes only its own System's Bundles or global ones; a global Bundle includes only
+      global ones. Bundle names are unique across the global library and every System's own Bundles
+      together.
+  - name: Bundles Are Applied Whole
+    description: "A Bundle is applied whole where an element references it, together with every Bundle
+      it includes: an element cannot take part of a Bundle. A rule reached through several Bundles
+      is one entry, named by the Bundle it lives in."
   - name: Cascaded Writes Name Their Change Set
     description: An element the engine re-stores as a side effect of a committed write, such as a
       dependent healed because its target now exists, is versioned with the same Change Set as the
@@ -2555,19 +2958,25 @@ Requirement:
       in every System, because the obligation those elements are graded against changed even though
       their records did not. The listing is information; the other Systems' elements are not
       re-validated.
+  - name: Definition Has One Home
+    description: Every Requirement and Guardrail has exactly one home — a System, or a global Bundle —
+      and is addressed by its home and its name. A System's definitions are reached only by that
+      System's elements and Bundles; a member of a global Bundle is reached only through its Bundle.
   - name: Definition Name Is Unique
-    description: Requirement and Guardrail names are what elements reference them by; a definition whose
-      name another definition of the same kind already has is refused, so a name always resolves to
-      exactly one definition.
+    description: A Requirement's or Guardrail's name is unique among the definitions of its home and
+      kind — a System's own Requirements, its own Guardrails, or a global Bundle's members — so a
+      name always resolves to exactly one definition within the home it is looked up in. A Bundle's
+      name is unique across the global library and every System together.
   - name: Definition Write Is Atomic
     description: Storing or deleting a Requirement or Guardrail definition happens in one transaction,
       or not at all.
   - name: Definitions Resolve In One Query
-    description: Resolving a known set of Requirement or Guardrail definitions by name is done in one
-      bounded query over the set (name = ANY(names)), not one lookup per name. A caller that has a
-      list of referenced definition names — such as the Console building a System's tree — gets them
-      all back in a single call, so page/tree load issues a fixed, small number of requests
-      regardless of how many distinct definitions the model references.
+    description: Resolving a known set of a System's own Requirement or Guardrail definitions, or the
+      Bundles it reaches, by name is done in one bounded query over the set (name = ANY(names)), not
+      one lookup per name. A caller that has a list of referenced names — such as the Console
+      building a System's tree — gets them all back in a single call per System, so page/tree load
+      issues a fixed, small number of requests regardless of how many distinct definitions the model
+      references.
   - name: Deleted Elements Keep Their History
     description: Removing an element, Requirement or Guardrail appends a final version marked deleted
       and keeps every earlier version readable. Deleting something never erases how it came to be.
@@ -2583,6 +2992,25 @@ Requirement:
       exposing Interface and a test; a changed performs may split a calls edge; an added requirement
       or guardrail reference becomes an obligation to grade against — so the delta reads as a change
       agent's task list, not just a record of what differs.
+  - name: Dependency Edges Are Derived From Uses
+    description: "A dependency between two Systems, or between two Components, is a summary derived at
+      read time from the stored uses relationships between their Functions: A depends on B when a
+      Function of A uses a Function of B. The exported graph carries, for each dependency, how many
+      uses it stands for and which, so a consumer that wants the evidence has it; a picture may show
+      only that the dependency exists. It is never stored as a relationship of its own, and nothing
+      is drawn that no stored uses supports."
+  - name: Dependency Views Show Only Their Own Level
+    description: "The Systems view draws only Systems, across the whole landscape: no Component,
+      Function or Event is drawn. The Component view draws the opened Component, the Components it
+      depends on and the Components that depend on it — of any System, one step out in each
+      direction — and nothing finer."
+  - name: Diagram Offers Dependency Views
+    description: "The Diagram follows the kind of element opened: a System's Diagram shows how Systems
+      depend on each other, and a Component's Diagram shows how that Component depends on other
+      Components and which depend on it; no switch is needed. The picture stays uncluttered and
+      reads without Contour knowledge: an arrow only shows that a dependency exists — solid for a
+      call dependency, dashed for an event dependency — with no label, count, Event name or hover
+      text on it."
   - name: Diagram Shows A Change Set's Delta
     description: With a Change Set chosen, the graph marks every element and relationship within its
       projection that the Change Set added, removed or changed as added, removed or changed.
@@ -2592,6 +3020,11 @@ Requirement:
   - name: Draft Changes Never Affect Current State
     description: A change staged in a Change Set is invisible to every read of the model until its
       Change Set commits. Only the Change Set's own preview shows it.
+  - name: Effective Set Keeps Provenance
+    description: "What binds an element is reported as its effective set, and every entry says how it
+      arrived: direct, via a Bundle (with the Bundles it passed through), inherited from a
+      container, or from the Actor an Interface serves. A rule reached by several paths is one entry
+      listing each path."
   - name: Element Must Be Well Formed
     description: A submitted element and its outgoing relationships must pass Validate Element before
       anything is persisted; a submission with any violation is rejected in full.
@@ -2617,6 +3050,11 @@ Requirement:
     description: "The System enforces the Contour v0.5 contradictions (Section 3.3): Validate Element
       those that can be decided at element scope against persisted state, Check Model all of them
       across a whole model."
+  - name: Event Coupling Is Shown Apart From Calls
+    description: "When a Function of one System or Component consumes an Event that another produces,
+      the coupling is reported as an event dependency, separate from call dependencies and never as
+      depends-on (contour.md 3.1: the Event is the coupling). A reader can tell, for every arrow,
+      whether it is a call or an event; the Console draws event dependencies dashed."
   - name: Every Version Carries Its Own Provenance
     description: The version a write creates records that write's own change note, author, time and
       Change Set. The first version and the current version carry theirs, so a version's note
@@ -2644,6 +3082,12 @@ Requirement:
       relationship verbs is carried as itself, so a consumer can map type and verb onto whatever
       notation its target uses (LikeC4, ArchiMate, …). The engine does not choose a picture; it
       states the graph (Contour §4).
+  - name: Guardrails Follow Containment
+    description: "A Requirement binds only the element that references it. A Guardrail binds that
+      element and everything it contains: a System binds all its elements; a Component binds what it
+      performs, owns, produces and the Interfaces on it. An Actor's Requirements and Guardrails bind
+      the Interfaces serving it and go no further. calls, uses, exposes and consumes are not
+      containment."
   - name: Healing Rewrites Only What Changes
     description: When a stored element becomes the target of references other elements already make by
       name, Store Element re-stores only those dependents whose reconcile would now change them — an
@@ -2802,9 +3246,10 @@ Guardrail:
   - name: Read-only function
     description: The Function modifies no Data Object; it only reads.
   - name: Referenced Definitions Must Exist
-    description: The Requirement and Guardrail names an element references resolve to stored
-      definitions. A definition still referenced by a stored element is never deleted; the delete is
-      refused.
+    description: "The Requirement, Guardrail and Bundle names an element references resolve within its
+      reach: a definition or Bundle of its own System, or a global Bundle. A definition or Bundle
+      still referenced by a stored element, or held by a System Bundle, or included by another
+      Bundle, is never deleted; the delete is refused."
   - name: Validation Precedes Persistence
     description: Store Element never writes any Data Object before Validate Element has ended Valid.
       Validation is not advisory and is never skipped or run after the write.

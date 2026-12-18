@@ -175,9 +175,9 @@ test("deletes and definition changes commit together, with impact across Systems
   const sys = await newSystem(), other = await newSystem();
   const rule = `Minimum ${randomUUID().slice(0, 8)}`;
   const ruleId = randomUUID();
-  await svc.storeRequirement(ruleId, rule, "At least 10.");
+  await svc.storeRequirement(ruleId, rule, "At least 10.", { home: { systemId: sys.id } });
   const user = await svc.storeElement({
-    element: { name: "Checkout", elementType: T("Function"), systemId: other.id },
+    element: { name: "Checkout", elementType: T("Function"), systemId: sys.id },
     record: { description: "c", result: "Done", requirements: [rule] },
   });
   const old = await svc.storeElement({
@@ -191,11 +191,11 @@ test("deletes and definition changes commit together, with impact across Systems
     (e: unknown) => e instanceof errors.VersionConflict && e.currentVersion === 0);
 
   const draft = await cs.diffChangeSet(set.id);
-  assert.deepEqual(draft.impact.map((i) => [i.name, i.systemName]), [["Checkout", other.name]], "impact reaches the other System");
+  assert.deepEqual(draft.impact.map((i) => [i.name, i.systemName]), [["Checkout", sys.name]], "impact names the elements that reference it");
   assert.equal(draft.changes.find((c) => c.targetKind === "Requirement")?.changes[0].field, "description");
 
   await cs.commitChangeSet(set.id);
-  assert.equal((await svc.retrieveRequirement(rule)).description, "At least 20.");
+  assert.equal((await svc.retrieveRequirement(rule, { systemId: sys.id })).description, "At least 20.");
   assert.equal((await svc.retrieveElements([old.id])).length, 0);
   const defRows = (await svc.pool.query(
     "SELECT version FROM contour_definition_version WHERE definition_id = $1 AND change_set_id = $2", [ruleId, set.id])).rows;

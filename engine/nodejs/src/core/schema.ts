@@ -50,7 +50,7 @@ CREATE INDEX IF NOT EXISTS ix_record_tsv ON contour_record USING gin (search_tsv
 
 CREATE TABLE IF NOT EXISTS contour_requirement (
   id          uuid PRIMARY KEY,
-  name        varchar(512) NOT NULL UNIQUE,
+  name        varchar(512) NOT NULL,
   description text NOT NULL,
   version     integer NOT NULL DEFAULT 1,
   created_at  timestamptz NOT NULL DEFAULT now(),
@@ -61,7 +61,7 @@ CREATE INDEX IF NOT EXISTS ix_requirement_tsv ON contour_requirement USING gin (
 
 CREATE TABLE IF NOT EXISTS contour_guardrail (
   id          uuid PRIMARY KEY,
-  name        varchar(512) NOT NULL UNIQUE,
+  name        varchar(512) NOT NULL,
   description text NOT NULL,
   version     integer NOT NULL DEFAULT 1,
   created_at  timestamptz NOT NULL DEFAULT now(),
@@ -149,7 +149,7 @@ CREATE INDEX IF NOT EXISTS ix_change_set_system ON contour_change_set (system_id
 -- payload but keeps the version the first staging was based on, so a moved baseline is still seen.
 CREATE TABLE IF NOT EXISTS contour_staged_change (
   change_set_id uuid NOT NULL REFERENCES contour_change_set(id) ON DELETE CASCADE,
-  target_kind   varchar(16) NOT NULL CHECK (target_kind IN ('Element', 'Requirement', 'Guardrail')),
+  target_kind   varchar(16) NOT NULL CHECK (target_kind IN ('Element', 'Requirement', 'Guardrail', 'Bundle')),
   target_id     uuid NOT NULL,
   operation     varchar(8) NOT NULL CHECK (operation IN ('store', 'delete')),
   base_version  integer NOT NULL,
@@ -199,6 +199,68 @@ CREATE TABLE IF NOT EXISTS contour_component_baseline (
   change_set_id uuid,
   updated_at    timestamptz NOT NULL DEFAULT now()
 );
+
+-- Contour v0.7: homes, Bundles, category and status (contour.md 3.6).
+-- A Requirement or Guardrail has exactly one home: a System (system_id) or a global Bundle
+-- (bundle_id). Names are unique within the home, not across the model. The "exactly one home"
+-- constraint is added by the v0.7 data migration, after it has homed the rows that predate it.
+CREATE TABLE IF NOT EXISTS contour_bundle (
+  id          uuid PRIMARY KEY,
+  name        varchar(512) NOT NULL UNIQUE,   -- unique across the global library and every System's Bundles
+  system_id   uuid,                            -- the home System; NULL = a global Bundle
+  category    varchar(32),
+  description text NOT NULL DEFAULT '',
+  status      varchar(16) NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'deprecated')),
+  version     integer NOT NULL DEFAULT 1,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now(),
+  search_tsv  tsvector
+);
+CREATE INDEX IF NOT EXISTS ix_bundle_system ON contour_bundle (system_id);
+CREATE INDEX IF NOT EXISTS ix_bundle_tsv ON contour_bundle USING gin (search_tsv);
+
+ALTER TABLE contour_requirement DROP CONSTRAINT IF EXISTS contour_requirement_name_key;
+ALTER TABLE contour_guardrail   DROP CONSTRAINT IF EXISTS contour_guardrail_name_key;
+ALTER TABLE contour_requirement
+  ADD COLUMN IF NOT EXISTS system_id uuid,
+  ADD COLUMN IF NOT EXISTS bundle_id uuid REFERENCES contour_bundle(id),
+  ADD COLUMN IF NOT EXISTS category  varchar(32),
+  ADD COLUMN IF NOT EXISTS status    varchar(16) NOT NULL DEFAULT 'active';
+ALTER TABLE contour_guardrail
+  ADD COLUMN IF NOT EXISTS system_id uuid,
+  ADD COLUMN IF NOT EXISTS bundle_id uuid REFERENCES contour_bundle(id),
+  ADD COLUMN IF NOT EXISTS category  varchar(32),
+  ADD COLUMN IF NOT EXISTS status    varchar(16) NOT NULL DEFAULT 'active';
+CREATE UNIQUE INDEX IF NOT EXISTS uq_requirement_system_name ON contour_requirement (system_id, name) WHERE system_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_requirement_bundle_name ON contour_requirement (bundle_id, name) WHERE bundle_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_guardrail_system_name   ON contour_guardrail (system_id, name) WHERE system_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_guardrail_bundle_name   ON contour_guardrail (bundle_id, name) WHERE bundle_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_requirement_name ON contour_requirement (name);
+CREATE INDEX IF NOT EXISTS ix_guardrail_name   ON contour_guardrail (name);
+
+-- A System Bundle's members are its System's own definitions (a global Bundle's members are the
+-- definitions whose bundle_id it is, and need no row here).
+CREATE TABLE IF NOT EXISTS contour_bundle_member (
+  bundle_id     uuid NOT NULL REFERENCES contour_bundle(id) ON DELETE CASCADE,
+  kind          varchar(16) NOT NULL CHECK (kind IN ('Requirement', 'Guardrail')),
+  definition_id uuid NOT NULL,
+  PRIMARY KEY (bundle_id, kind, definition_id)
+);
+CREATE INDEX IF NOT EXISTS ix_bundle_member_def ON contour_bundle_member (kind, definition_id);
+
+-- Bundles including Bundles. Acyclic (checked on every write).
+CREATE TABLE IF NOT EXISTS contour_bundle_include (
+  bundle_id          uuid NOT NULL REFERENCES contour_bundle(id) ON DELETE CASCADE,
+  included_bundle_id uuid NOT NULL REFERENCES contour_bundle(id),
+  PRIMARY KEY (bundle_id, included_bundle_id)
+);
+CREATE INDEX IF NOT EXISTS ix_bundle_include_inc ON contour_bundle_include (included_bundle_id);
+
+-- A definition version row also keeps what a Bundle holds, and a definition's category and status.
+ALTER TABLE contour_definition_version ADD COLUMN IF NOT EXISTS body jsonb;
+ALTER TABLE contour_staged_change DROP CONSTRAINT IF EXISTS contour_staged_change_target_kind_check;
+ALTER TABLE contour_staged_change ADD CONSTRAINT contour_staged_change_target_kind_check
+  CHECK (target_kind IN ('Element', 'Requirement', 'Guardrail', 'Bundle'));
 `;
 
 // One-time backfill to the self-describing version rows above, for history written before them.

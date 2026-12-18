@@ -7,6 +7,7 @@ import * as svc from "../core/service.js";
 import * as cs from "../core/changeSets.js";
 import * as proj from "../core/projection.js";
 import { checkModel } from "../core/checkModel.js";
+import * as bun from "../core/bundles.js";
 import { exportGraph, GRAPH_VIEWS } from "../core/render.js";
 import { exportGraphWithChanges } from "../core/graphHistory.js";
 import {
@@ -25,8 +26,19 @@ const rel = (r: RelationshipRow) => ({
   to: { id: r.to_element_id, name: r.to_name, elementType: r.to_type, systemId: r.to_system_id },
 });
 const def = (d: DefinitionRow & { change?: string }) => ({
-  id: d.id, name: d.name, description: d.description, version: d.version, ...(d.change ? { change: d.change } : {}),
+  id: d.id, name: d.name, description: d.description, version: d.version,
+  systemId: d.system_id, bundleId: d.bundle_id, ...(d.bundle_name ? { bundle: d.bundle_name } : {}),
+  category: d.category, status: d.status, ...(d.change ? { change: d.change } : {}),
 });
+const bundleDto = (b: bun.BundleView & { change?: string }) => ({
+  id: b.id, name: b.name, description: b.description, version: b.version, systemId: b.system_id, category: b.category,
+  status: b.status, requirements: b.requirements, guardrails: b.guardrails, bundles: b.bundles,
+  ...(b.change ? { change: b.change } : {}),
+});
+const HOME = {
+  systemId: z.string().optional().describe("The home System of the definition (its own Requirement or Guardrail). Exactly one of systemId / bundleId names the home."),
+  bundleId: z.string().optional().describe("The home global Bundle (a member of the shared library)."),
+};
 const noSuchCs = (e: unknown) => (e instanceof NoSuchChangeSet ? text({ outcome: "No Such Change Set", detail: e.message }) : null);
 const text = (obj: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(obj, null, 2) }] });
 const versionDto = (v: svc.ElementVersionRow | svc.DefinitionVersionRow) => ({
@@ -115,23 +127,23 @@ export function buildMcpServer(): McpServer {
     });
 
   mcp.tool("list_definition_versions",
-    "List every version of one Requirement or Guardrail by name, newest first — its name and description then, change note, who wrote it, when and whether it is the removal.",
-    { kind: z.enum(["Requirement", "Guardrail"]), name: z.string() },
+    "List every version of one Requirement, Guardrail or Bundle by name, newest first — its name and description then, change note, who wrote it, when and whether it is the removal. Name the home (systemId or bundleId) when the name exists in several.",
+    { kind: z.enum(["Requirement", "Guardrail", "Bundle"]), name: z.string(), ...HOME },
     async (a) => {
       try {
-        const items = (await svc.listDefinitionVersions(a.kind, a.name)).map((v) => ({ ...versionDto(v), description: v.description }));
+        const items = (await svc.listDefinitionVersions(a.kind, a.name, { systemId: a.systemId, bundleId: a.bundleId })).map((v) => ({ ...versionDto(v), description: v.description }));
         return text({ outcome: "Listed", items });
       } catch (e) { if (e instanceof NotFound) return text({ outcome: "Not Found", detail: e.message }); throw e; }
     });
 
   mcp.tool("diff_definition",
-    "Compare two versions of one Requirement or Guardrail: old and new name and text, plus every element in every System that references it (impact) — their records did not change, but what they must satisfy did. Omitted toVersion = latest, omitted fromVersion = the one before.",
+    "Compare two versions of one Requirement, Guardrail or Bundle: old and new name and text (and what a Bundle held), plus every element in every System that references it (impact) — their records did not change, but what they must satisfy did. Omitted toVersion = latest, omitted fromVersion = the one before.",
     {
-      kind: z.enum(["Requirement", "Guardrail"]), name: z.string(),
+      kind: z.enum(["Requirement", "Guardrail", "Bundle"]), name: z.string(), ...HOME,
       fromVersion: z.number().int().min(1).optional(), toVersion: z.number().int().min(1).optional(),
     },
     async (a) => {
-      try { return text({ outcome: "Diffed", ...(await svc.diffDefinition(a.kind, a.name, a.fromVersion, a.toVersion)) }); }
+      try { return text({ outcome: "Diffed", ...(await svc.diffDefinition(a.kind, a.name, a.fromVersion, a.toVersion, { systemId: a.systemId, bundleId: a.bundleId })) }); }
       catch (e) {
         if (e instanceof NotFound) return text({ outcome: "Not Found", detail: e.message });
         if (e instanceof NoSuchRevision) return text({ outcome: "No Such Revision", detail: e.message });
@@ -189,13 +201,70 @@ export function buildMcpServer(): McpServer {
       }
     });
 
-  mcp.tool("store_requirement", "Store one Requirement definition — id, name, description. Every write records a version with its change note.",
-    { id: z.string(), name: z.string(), description: z.string(), ...writeArgs },
+  const defTools = (kind: "Requirement" | "Guardrail") => {
+    const lower = kind.toLowerCase();
+    const store = kind === "Requirement" ? svc.storeRequirement : svc.storeGuardrail;
+    const retrieve = kind === "Requirement" ? svc.retrieveRequirement : svc.retrieveGuardrail;
+    const remove = kind === "Requirement" ? svc.deleteRequirement : svc.deleteGuardrail;
+    mcp.tool(`store_${lower}`,
+      `Store one ${kind} definition — id, name, description, and (when new) its home: a System (systemId) or a global Bundle (bundleId). Names are unique within the home. Optional category and status (active | deprecated). Every write records a version with its change note.`,
+      { id: z.string(), name: z.string(), description: z.string(), ...HOME, category: z.string().optional(), status: z.enum(["active", "deprecated"]).optional(), ...writeArgs },
+      async (a) => {
+        try {
+          const d = await store(a.id, a.name, a.description, {
+            changeNote: a.changeNote, changedBy: BY, expectedVersion: a.expectedVersion,
+            home: { systemId: a.systemId, bundleId: a.bundleId }, category: a.category, status: a.status,
+          });
+          return text({ outcome: "Stored", [lower]: def(d) });
+        } catch (e) {
+          if (e instanceof InvalidDefinition) return text({ outcome: "Invalid", detail: e.message });
+          if (e instanceof NameTaken) return text({ outcome: "Name Taken", detail: e.message });
+          if (e instanceof VersionConflict) return conflict(e);
+          throw e;
+        }
+      });
+    mcp.tool(`retrieve_${lower}`, `Return one ${kind} definition by name within its home (systemId or bundleId; may be omitted when the name is unambiguous).`,
+      { name: z.string(), ...HOME },
+      async (a) => {
+        try { return text({ outcome: "Found", [lower]: def(await retrieve(a.name, { systemId: a.systemId, bundleId: a.bundleId })) }); }
+        catch (e) {
+          if (e instanceof NotFound) return text({ outcome: "Not Found", detail: e.message });
+          if (e instanceof InvalidDefinition) return text({ outcome: "Invalid", detail: e.message });
+          throw e;
+        }
+      });
+    mcp.tool(`delete_${lower}`, `Remove one ${kind} definition of the given home. Refused while an element or System Bundle still references it. Its version history is kept: a final version marked deleted is recorded.`,
+      { name: z.string(), ...HOME, ...writeArgs },
+      async (a) => {
+        try {
+          const gone = await remove(a.name, { systemId: a.systemId, bundleId: a.bundleId }, { changeNote: a.changeNote, changedBy: BY, expectedVersion: a.expectedVersion });
+          return text({ outcome: gone ? "Deleted" : "Already Absent" });
+        } catch (e) {
+          if (e instanceof StillReferenced) return text({ outcome: "Still Referenced", detail: e.message });
+          if (e instanceof InvalidDefinition) return text({ outcome: "Invalid", detail: e.message });
+          if (e instanceof VersionConflict) return conflict(e);
+          throw e;
+        }
+      });
+  };
+  defTools("Requirement");
+  defTools("Guardrail");
+
+  // --- Bundles (contour.md 3.6) ---
+  mcp.tool("store_bundle",
+    "Store one Bundle: a named set of Requirements and Guardrails applied whole wherever an element lists it in `bundles`. A System Bundle (systemId given when new) groups that System's own Requirements and Guardrails by name (requirements, guardrails) and may include its other Bundles and any global Bundle (bundles). A global Bundle (no systemId) holds its own members — store them with store_requirement / store_guardrail and bundleId — and includes only global Bundles. Bundle names are unique across the library and every System; a Bundle never includes itself. Omitted lists are left unchanged.",
+    {
+      id: z.string().optional(), name: z.string(), description: z.string().optional(), category: z.string().optional(),
+      status: z.enum(["active", "deprecated"]).optional(), systemId: z.string().optional(),
+      requirements: z.array(z.string()).optional(), guardrails: z.array(z.string()).optional(), bundles: z.array(z.string()).optional(),
+      ...writeArgs,
+    },
     async (a) => {
       try {
-        const d = await svc.storeRequirement(a.id, a.name, a.description,
-          { changeNote: a.changeNote, changedBy: BY, expectedVersion: a.expectedVersion });
-        return text({ outcome: "Stored", requirement: def(d) });
+        return text({ outcome: "Stored", bundle: bundleDto(await bun.storeBundle(
+          { id: a.id, name: a.name, description: a.description, category: a.category, status: a.status, systemId: a.systemId,
+            requirements: a.requirements, guardrails: a.guardrails, bundles: a.bundles },
+          { changeNote: a.changeNote, changedBy: BY, expectedVersion: a.expectedVersion })) });
       } catch (e) {
         if (e instanceof InvalidDefinition) return text({ outcome: "Invalid", detail: e.message });
         if (e instanceof NameTaken) return text({ outcome: "Name Taken", detail: e.message });
@@ -204,18 +273,18 @@ export function buildMcpServer(): McpServer {
       }
     });
 
-  mcp.tool("retrieve_requirement", "Return one Requirement definition by name.",
+  mcp.tool("retrieve_bundle", "Return one Bundle by name, with the Requirements and Guardrails it holds and the Bundles it includes (by name).",
     { name: z.string() },
     async (a) => {
-      try { return text({ outcome: "Found", requirement: def(await svc.retrieveRequirement(a.name)) }); }
+      try { return text({ outcome: "Found", bundle: bundleDto(await bun.retrieveBundle(a.name)) }); }
       catch (e) { if (e instanceof NotFound) return text({ outcome: "Not Found", detail: e.message }); throw e; }
     });
 
-  mcp.tool("delete_requirement", "Remove one Requirement definition. Its version history is kept: a final version marked deleted is recorded.",
+  mcp.tool("delete_bundle", "Remove one Bundle. Refused while an element names it or another Bundle includes it. A global Bundle's members go with it. Version history is kept.",
     { name: z.string(), ...writeArgs },
     async (a) => {
       try {
-        const gone = await svc.deleteRequirement(a.name, { changeNote: a.changeNote, changedBy: BY, expectedVersion: a.expectedVersion });
+        const gone = await bun.deleteBundle(a.name, { changeNote: a.changeNote, changedBy: BY, expectedVersion: a.expectedVersion });
         return text({ outcome: gone ? "Deleted" : "Already Absent" });
       } catch (e) {
         if (e instanceof StillReferenced) return text({ outcome: "Still Referenced", detail: e.message });
@@ -224,38 +293,28 @@ export function buildMcpServer(): McpServer {
       }
     });
 
-  mcp.tool("store_guardrail", "Store one Guardrail definition — id, name, description. Every write records a version with its change note.",
-    { id: z.string(), name: z.string(), description: z.string(), ...writeArgs },
+  mcp.tool("search_bundles", "Find Bundles by free text; with systemId, that System's Bundles and the global ones.",
+    { query: z.string(), systemId: z.string().optional() },
+    async (a) => text({ outcome: "Found", items: (await bun.searchBundles(a.query, a.systemId)).map(bundleDto) }));
+
+  mcp.tool("resolve_bundles", "Resolve the Bundles a System can reach (its own and the global ones) by an exact set of names in a bounded number of queries. Names with no match are simply absent.",
+    { names: z.array(z.string()), systemId: z.string().optional().describe("The System. Optional when changeSetId is given (that Change Set's System)."), changeSetId: z.string().optional() },
     async (a) => {
       try {
-        const d = await svc.storeGuardrail(a.id, a.name, a.description,
-          { changeNote: a.changeNote, changedBy: BY, expectedVersion: a.expectedVersion });
-        return text({ outcome: "Stored", guardrail: def(d) });
-      } catch (e) {
-        if (e instanceof InvalidDefinition) return text({ outcome: "Invalid", detail: e.message });
-        if (e instanceof NameTaken) return text({ outcome: "Name Taken", detail: e.message });
-        if (e instanceof VersionConflict) return conflict(e);
-        throw e;
-      }
+        if (a.changeSetId) return text({ outcome: "Resolved", items: (await proj.resolveBundlesThrough(a.names, a.changeSetId, a.systemId)).map(bundleDto) });
+        if (!a.systemId) return text({ outcome: "System Required", detail: "Name the System whose Bundles to resolve." });
+        return text({ outcome: "Resolved", items: (await bun.resolveBundles(a.names, a.systemId)).map(bundleDto) });
+      } catch (e) { return noSuchCs(e) ?? (() => { throw e; })(); }
     });
 
-  mcp.tool("retrieve_guardrail", "Return one Guardrail definition by name.",
-    { name: z.string() },
+  mcp.tool("resolve_effective_set",
+    "What binds one element: its effective set (contour.md 3.6) — the Requirements it references directly or through Bundles; the Guardrails it references, takes through Bundles, or inherits from its System or Component; for an Interface also those of the Actor it serves — each entry with every path it arrived by (direct, via a Bundle, inherited from a container, from an Actor). With changeSetId, a draft Change Set is read applied (and rolled back). Read-only.",
+    { id: z.string(), changeSetId: z.string().optional() },
     async (a) => {
-      try { return text({ outcome: "Found", guardrail: def(await svc.retrieveGuardrail(a.name)) }); }
-      catch (e) { if (e instanceof NotFound) return text({ outcome: "Not Found", detail: e.message }); throw e; }
-    });
-
-  mcp.tool("delete_guardrail", "Remove one Guardrail definition. Its version history is kept: a final version marked deleted is recorded.",
-    { name: z.string(), ...writeArgs },
-    async (a) => {
-      try {
-        const gone = await svc.deleteGuardrail(a.name, { changeNote: a.changeNote, changedBy: BY, expectedVersion: a.expectedVersion });
-        return text({ outcome: gone ? "Deleted" : "Already Absent" });
-      } catch (e) {
-        if (e instanceof StillReferenced) return text({ outcome: "Still Referenced", detail: e.message });
-        if (e instanceof VersionConflict) return conflict(e);
-        throw e;
+      try { return text({ outcome: "Resolved", ...(await cs.resolveEffectiveSet(a.id, a.changeSetId)) }); }
+      catch (e) {
+        if (e instanceof NotFound) return text({ outcome: "Not Found", detail: e.message });
+        return noSuchCs(e) ?? changeSetFailure(e);
       }
     });
 
@@ -268,26 +327,34 @@ export function buildMcpServer(): McpServer {
     },
     async (a) => text({ outcome: "Found", ...(await svc.searchSpecifications(a)) }));
 
-  mcp.tool("search_requirements", "Find Requirement definitions by free text.",
-    { query: z.string() },
-    async (a) => text({ outcome: "Found", items: (await svc.searchRequirements(a.query)).map(def) }));
+  mcp.tool("search_requirements", "Find Requirement definitions by free text; with systemId, only that System's own.",
+    { query: z.string(), systemId: z.string().optional() },
+    async (a) => text({ outcome: "Found", items: (await svc.searchRequirements(a.query, a.systemId)).map(def) }));
 
-  mcp.tool("search_guardrails", "Find Guardrail definitions by free text.",
-    { query: z.string() },
-    async (a) => text({ outcome: "Found", items: (await svc.searchGuardrails(a.query)).map(def) }));
+  mcp.tool("search_guardrails", "Find Guardrail definitions by free text; with systemId, only that System's own.",
+    { query: z.string(), systemId: z.string().optional() },
+    async (a) => text({ outcome: "Found", items: (await svc.searchGuardrails(a.query, a.systemId)).map(def) }));
 
-  mcp.tool("resolve_requirements", "Resolve Requirement definitions by an exact set of names in one query (not one lookup per name). Names with no match are simply absent.",
-    { names: z.array(z.string()), changeSetId: z.string().optional().describe("Read through this Change Set: a draft is overlaid (staged records in place of current ones, marked added/removed/changed; derived relationships stay the baseline's); a committed one is the current model marked with what it changed.") },
+  const RESOLVE_CS = z.string().optional().describe("Read through this Change Set: a draft is overlaid (staged records in place of current ones, marked added/removed/changed; derived relationships stay the baseline's); a committed one is the current model marked with what it changed.");
+  const RESOLVE_SYS = z.string().optional().describe("The System whose own definitions to resolve (names are unique only within a System). Optional when changeSetId is given: that Change Set's System.");
+  mcp.tool("resolve_requirements", "Resolve a System's own Requirement definitions by an exact set of names in one query (not one lookup per name). Names with no match are simply absent. A member of a global Bundle is never reached by its own name.",
+    { names: z.array(z.string()), systemId: RESOLVE_SYS, changeSetId: RESOLVE_CS },
     async (a) => {
-      try { return text({ outcome: "Resolved", items: (a.changeSetId ? await proj.resolveRequirementsThrough(a.names, a.changeSetId) : await svc.resolveRequirements(a.names)).map(def) }); }
-      catch (e) { return noSuchCs(e) ?? (() => { throw e; })(); }
+      try {
+        if (a.changeSetId) return text({ outcome: "Resolved", items: (await proj.resolveRequirementsThrough(a.names, a.changeSetId, a.systemId)).map(def) });
+        if (!a.systemId) return text({ outcome: "System Required", detail: "Name the System whose Requirements to resolve." });
+        return text({ outcome: "Resolved", items: (await svc.resolveRequirements(a.names, a.systemId)).map(def) });
+      } catch (e) { return noSuchCs(e) ?? (() => { throw e; })(); }
     });
 
-  mcp.tool("resolve_guardrails", "Resolve Guardrail definitions by an exact set of names in one query (not one lookup per name). Names with no match are simply absent.",
-    { names: z.array(z.string()), changeSetId: z.string().optional().describe("Read through this Change Set: a draft is overlaid (staged records in place of current ones, marked added/removed/changed; derived relationships stay the baseline's); a committed one is the current model marked with what it changed.") },
+  mcp.tool("resolve_guardrails", "Resolve a System's own Guardrail definitions by an exact set of names in one query (not one lookup per name). Names with no match are simply absent. A member of a global Bundle is never reached by its own name.",
+    { names: z.array(z.string()), systemId: RESOLVE_SYS, changeSetId: RESOLVE_CS },
     async (a) => {
-      try { return text({ outcome: "Resolved", items: (a.changeSetId ? await proj.resolveGuardrailsThrough(a.names, a.changeSetId) : await svc.resolveGuardrails(a.names)).map(def) }); }
-      catch (e) { return noSuchCs(e) ?? (() => { throw e; })(); }
+      try {
+        if (a.changeSetId) return text({ outcome: "Resolved", items: (await proj.resolveGuardrailsThrough(a.names, a.changeSetId, a.systemId)).map(def) });
+        if (!a.systemId) return text({ outcome: "System Required", detail: "Name the System whose Guardrails to resolve." });
+        return text({ outcome: "Resolved", items: (await svc.resolveGuardrails(a.names, a.systemId)).map(def) });
+      } catch (e) { return noSuchCs(e) ?? (() => { throw e; })(); }
     });
 
   mcp.tool("export_graph", "Export one stored element as a neutral graph (nodes + edges in Contour's own vocabulary, no notation): a System id yields the whole-System graph, any other element id yields a graph scoped to that element and its relationships. One-way and lossy (Contour §4) — a consumer turns the graph into views; the engine draws nothing. With view systems (a System id), the whole landscape as only Systems with derived depends-on / consumes edges (labelled by verb; count, hint, coupling call|event); with view components (a Component id), that Component, the Components it depends on and those that depend on it (any System), with the same derived edges. Edges are derived from stored uses and consumes, never stored; view is ignored for any other element. With changeSetId, the same projection marked with that Change Set's delta: nodes and edges it added or removed carry change: added | removed (removed ones put back from their recorded versions), elements it changed carry change: changed; a draft is shown as it would land; a committed one also reports movedSince — how many touched elements have changed since.",
@@ -322,10 +389,10 @@ export function buildMcpServer(): McpServer {
     });
 
   mcp.tool("stage_change",
-    "Stage one change in an open Change Set: store or delete an element of its System (payload { name, elementType, record, relationships? } — the same shape store_element takes; omit id for a new element and one is assigned), or store/delete a Requirement or Guardrail (payload { name, description } / { name }). Validity is decided on the merged state at commit, so staged elements may reference each other. Staging the same target again replaces its payload. expectedVersion, when given, must be the target's current version.",
+    "Stage one change in an open Change Set: store or delete an element of its System (payload { name, elementType, record, relationships? } — the same shape store_element takes; omit id for a new element and one is assigned), or store/delete a Requirement or Guardrail of that System (payload { name, description, category?, status? } / { name }) or a System Bundle (payload { name, description?, category?, status?, requirements?, guardrails?, bundles? } / { name }). Global Bundles and their members belong to no System and are never staged. Validity is decided on the merged state at commit, so staged elements may reference each other. Staging the same target again replaces its payload. expectedVersion, when given, must be the target's current version.",
     {
       changeSetId: z.string(),
-      targetKind: z.enum(["Element", "Requirement", "Guardrail"]),
+      targetKind: z.enum(["Element", "Requirement", "Guardrail", "Bundle"]),
       operation: z.enum(["store", "delete"]),
       id: z.string().optional(),
       payload: z.record(z.any()).optional(),
