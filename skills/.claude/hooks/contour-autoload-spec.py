@@ -70,18 +70,18 @@ except Exception:
 print("The request relates to the Contour framework. Before applying the "
       "contour-reverse, contour-verify or contour-workshop skill, use the "
       "framework spec below "
-      "(contour.md, Contour v0.6) as the normative reference: the seven "
+      "(contour.md, Contour v0.7) as the normative reference: the seven "
       "elements, nine relationship verbs (the Component-to-Component one spelled "
       "depends-on), the two zoom levels (Context view and Functionality view), "
       "Interfaces that declare no owning Component and serve one caller (an Actor "
-      "or the reserved word System), Section 3.6 Requirements and Guardrails "
-      "(enforced, not declarative), and Section 3.7 One Model, Two Directions "
+      "or the reserved word System), Section 3.6 Requirements, Guardrails and Bundles "
+      "(enforced, not declarative; what binds an element is its effective set), and Section 3.7 One Model, Two Directions "
       "(contradiction vs gap, rationale on Components and Interfaces, Actor uses "
       "equals what serving Interfaces expose, and the half-open Neighbour block). "
       "The record shape is defined in contour.schema.json (local YAML) and the "
       "contour-engine MCP tools; when no MCP engine is available, contour-check.py "
       "in the repo runs the Section 3.3 contradictions and Section 3.7 gaps over a "
-      "local YAML model and exits non-zero only on contradictions.\n")
+      "local YAML model and exits non-zero only on contradictions, and does not yet run check 11 or the Bundle gaps.\n")
 print("===== BEGIN contour.md =====")
 print(spec)
 print("===== END contour.md =====")

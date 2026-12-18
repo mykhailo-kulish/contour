@@ -19,8 +19,19 @@ You carry a change **through** a Contour record **into** code. Contour is the
 framework in `contour.md`; the record shape is `contour.schema.json` (local YAML)
 or the `contour-engine` MCP tools. Read those if they are not already in context —
 this skill assumes the vocabulary (seven elements, nine relationship verbs, two
-zoom levels, outcomes, `becomes`, bindings, Requirements and Guardrails,
-contradiction vs gap).
+zoom levels, outcomes, `becomes`, bindings, Requirements, Guardrails and
+Bundles, effective sets, contradiction vs gap).
+
+**Version note (v0.7).** Contour v0.7 added Bundles, one home per definition,
+Guardrail inheritance and `category`/`status` on definitions (`contour.md` §3.6).
+A change is scoped and checked against each element's **effective set** — what
+binds it directly, through a Bundle, or by inheritance — not only the names it
+lists. The schema, `contour-check.py` and the contour-engine still follow v0.6:
+they may reject `bundles`, Bundle definitions, `category` or `status`, the
+checker does not yet run check 11 or the Bundle gaps, and the engine has no
+Bundle tool (a Change Set cannot stage one). When the delta needs a Bundle,
+say so and agree with the user where that part is recorded; never drop it or
+flatten it silently.
 
 Workshop is the third skill of the set:
 
@@ -120,6 +131,11 @@ Load the record exactly as `contour-verify` §0 does:
   `retrieve_elements`, resolve definitions with `resolve_requirements` /
   `resolve_guardrails`, and run `check_model_tool` on the System.
 
+For either source, note the Bundles the System uses (its own, and the global
+ones its elements reference — ask where the shared library lives; never guess a
+global Bundle's members). Step 2 turns them into effective sets for the touched
+area.
+
 Then establish two preconditions. Both are about not building on sand:
 
 1. **The record is internally sound.** Contradictions in the baseline must be
@@ -160,8 +176,16 @@ Take the change as the requester states it (ticket, prose, conversation). Then:
   (Actor) needs what to become possible, true, or impossible. One or two
   sentences, no class names, no endpoints.
 - **Classify it** — this decides where the delta starts:
-  - a new or changed **rule** → a Requirement (positive obligation);
-  - a new or changed **boundary** → a Guardrail;
+  - a new or changed **rule** → a Requirement (positive obligation, binds only
+    the element it is on);
+  - a new or changed **boundary** → a Guardrail (binds the element and
+    everything it contains);
+  - a **set of rules that applies to many elements** (a regulation, a platform
+    baseline) → a Bundle: a System Bundle when it concerns this System alone, a
+    global Bundle when it holds beyond it (a change to the shared library, not to
+    this System);
+  - a rule being **retired** → `status: deprecated`, not deletion (it still
+    applies until nothing references it);
   - a new **capability for a caller** → Actor `uses` + Function (+ Interface);
   - a new **ending** of existing work → an `alternative` (+ `responses`);
   - a new **fact to keep** → Data Object schema;
@@ -207,10 +231,20 @@ the paper says an implementer otherwise guesses, from the record, before draftin
      Systems' models that `consumes` it;
    - every Function that `reads`/`modifies` a touched Data Object, and every
      request/response that projects it;
-   - neighbours whose own model holds the other side of a touched `uses`.
-4. **What must stay as it is.** Collect every Requirement and Guardrail
-   referenced by any element in the touched set *and its blast radius*. These
-   are the boundary of the change; each will be re-graded in step 8.
+   - neighbours whose own model holds the other side of a touched `uses`;
+   - every element that references an amended definition or Bundle — directly,
+     through a Bundle that includes it, or (for a Guardrail) by inheriting it —
+     including elements of other Systems when the Bundle is global.
+4. **What must stay as it is.** Collect the **effective set** (`contour.md` §3.6)
+   of every element in the touched set *and its blast radius*: the Requirements
+   it references directly or through Bundles; the Guardrails it references,
+   takes through Bundles, or inherits from its System or Component; and, for an
+   Interface, those of the Actor it serves. Keep each entry's provenance. These
+   are the boundary of the change; each will be re-graded in step 8. If the
+   change moves a Function, Data Object, Event or Interface to another
+   Component, **allocation is a boundary decision**: its own record is
+   unchanged, but its inherited Guardrails are not — list what it gains and
+   loses.
 
 Produce a **scope statement**: touched elements (to be changed), affected
 elements (must be checked, may need a cascading change), reuse candidates
@@ -234,11 +268,29 @@ expand/contract across releases rather than a single cut.
 Draft the delta **top-down**, in this order, so each piece is derived from the
 one before it (`contour.md` §3.7):
 
-1. **Requirements and Guardrails** — new or amended definitions, worded so they
-   can be checked (`contour-reverse` §5.3): a Requirement names the condition and
-   the outcome it drives; a Guardrail names what crossing it would look like.
-   Amending a definition's text changes it for **every** element that
-   references it — list them.
+1. **Requirements, Guardrails and Bundles** — new or amended definitions, worded
+   so they can be checked (`contour-reverse` §5.3): a Requirement names the
+   condition and the outcome it drives; a Guardrail names what crossing it would
+   look like. Then place each one (`contour-reverse` §5.4):
+   - a Requirement on the element that owns the decision — it will not flow
+     down;
+   - a Guardrail on the highest element it should bind — it binds everything
+     that element contains, and a contained element cannot opt out; to bind part
+     of a Component, reference it on that part;
+   - a rule about what an Actor may see or which channel it gets on the Actor
+     (it binds the Interfaces serving it, not the Functions they expose);
+   - nothing the element's effective set already holds (a redundant reference is
+     a gap), and nothing a Guardrail would only restate from `steps`, outcomes or
+     `behavior` — that is the record's own rule;
+   - optionally a `category`; retire with `status: deprecated`, never by silent
+     deletion.
+   Amending a definition's text changes it for **every** element whose effective
+   set holds it; amending a Bundle changes every element that references it,
+   directly or through a Bundle that includes it. List them all. A **global**
+   Bundle belongs to no System: do not edit it inside one System's change. Treat
+   it as a separate change to the shared library, name every System that
+   references it, and agree it with its owner. Adding a member to one binds every
+   System that references it without touching that System's model.
 2. **Actor `uses`** — what each caller must now be able to do.
 3. **Functions** — `description`, `steps` (straight line, relationship verbs
    only), `result`, `alternatives` (short or long form with `effects`),
@@ -283,7 +335,7 @@ the shared model. Abandon the draft (`abandon_change_set`) if the user drops the
 change. Staging a change of **another System** is refused (`Outside Change Set
 System`): open a Change Set there with the same `ticket`.
 
-**Present the delta for approval** in three forms:
+**Present the delta for approval** in four forms:
 
 - **Plain-language summary** — what changes for whom, readable by the requester:
   "Support Staff can now … ; Customers will now see *Below Minimum* when … ;
@@ -299,6 +351,12 @@ System`): open a Change Set there with the same `ticket`.
   Function (`contour.md` §3.2 / §5), showing every path, its ending and the
   response each caller gets. A change that alters a trace nobody asked to alter
   is a scoping error.
+- **Effective-set delta** — for every touched and affected element, the
+  Requirements and Guardrails it gains and loses, with provenance (direct, via
+  Bundle, inherited from a container, from an Actor). Required whenever the
+  delta adds or amends a Guardrail on a System or Component, changes a Bundle,
+  or re-allocates an element; otherwise one line saying only direct references
+  changed.
 
 Also list: breaking vs additive per contract, consumers affected, Requirements/
 Guardrails that govern the change, gaps the delta will open, and open questions.
@@ -330,7 +388,12 @@ accepted by the user as a follow-up (e.g. a `rationale` not yet agreed). A
 contradiction found here goes back to step 3, not into code.
 
 Hand-check what the checker cannot see: that the delta stays inside the scope
-statement, and that every amended Requirement/Guardrail is still checkable.
+statement, and that every amended Requirement/Guardrail is still checkable. Also
+hand-check what the v0.6-era tooling does not run yet: every name the delta adds
+to `requirements`, `guardrails` or `bundles` resolves within the element's reach
+and no Bundle includes itself (`contour.md` §3.3 check 11), and the delta opens
+no redundant reference (a rule the element's effective set already holds) and
+leaves no deprecated definition newly in effect (`contour.md` §3.7 gaps).
 
 ---
 
@@ -383,8 +446,11 @@ YAML diff (or a `diff_element` range) with this table:
 
 | Record delta | Code implication |
 |---|---|
-| Requirement added to / amended on an element | The decision in that element's code: a guard/branch reaching the named outcome; a test asserting the rule exactly as worded |
-| Guardrail added / amended | A constraint on how code is written: search for existing crossings (fixing them is part of the change); an architecture/static test where the boundary is mechanically checkable, otherwise a documented review check |
+| Requirement added to / amended on an element | The decision in that element's code: a guard/branch reaching the named outcome; a test asserting the rule exactly as worded. On a System or Component it binds that whole, not each Function in it |
+| Guardrail added / amended | A constraint on how code is written: search for existing crossings (fixing them is part of the change); an architecture/static test where the boundary is mechanically checkable, otherwise a documented review check. On a System or Component it binds everything contained: sweep every Function, Data Object, Event and Interface in scope, not just the element it is written on |
+| Requirement / Guardrail on an Actor | Applies to the Interfaces serving that Actor (channel, access, what may be returned), not to the Functions they expose |
+| Bundle added / amended, or a Bundle it includes changed | Each member applied by its own kind on every element that references the Bundle: one code implication per member per element in the effective sets |
+| `status: deprecated` on a definition | No new code relies on it; it is still graded until nothing references it |
 | Function added | A new unit of business work in the performing Component (service/handler method); private unless an Interface exposes it |
 | `steps`: `calls` added | An in-process invocation of the callee, at that position |
 | `steps`: `uses` added | An outbound client call through the named Interface's binding (client, timeout/retry/breaker per the binding and house style), with the `Unreachable` mapping implemented as the caller's alternative |
@@ -392,7 +458,7 @@ YAML diff (or a `diff_element` range) with this table:
 | `steps`: `produces` added | An event publication after the state change it reports |
 | `steps`: `consumes` (first step) | A subscription/listener that starts the Function |
 | `steps` reordered | Reorder; re-check ordering Guardrails (e.g. *All Or Nothing*: nothing persisted or announced before all checks) |
-| `result` / `alternative` added | A new ending branch; its `effects` on that branch only; a `responses` mapping in every exposing Interface; one test per new outcome |
+| `result` / `alternative` added | A new ending branch; an alternative changes nothing and produces no Event unless it lists `effects` of its own (`contour.md` §3.3), so no write or announcement happens on that branch; a `responses` mapping in every exposing Interface; one test per new outcome |
 | `alternative` removed | Remove the branch and its response mapping; every caller's `becomes` key on it is now a contradiction — fixed in the record before code |
 | `becomes` changed | The caller's mapping of the callee's ending (error/result translation) |
 | `behavior` changed | The business rule's logic |
@@ -402,7 +468,7 @@ YAML diff (or a `diff_element` range) with this table:
 | Interface `binding` changed | Transport, auth, error-envelope or versioning configuration |
 | Interface added | A new entry surface with the binding's auth applied; default-deny for anything not exposed |
 | Actor `uses` | No code by itself — must already be matched by `exposes` |
-| Component `performs` / `owns` moved | Moving code (and possibly data) between deployables; a `calls` split is the redesign decided in step 3 |
+| Component `performs` / `owns` moved | Moving code (and possibly data) between deployables; a `calls` split is the redesign decided in step 3; the moved element's inherited Guardrails change: those it gains must now hold, those it loses no longer bind |
 | `Neighbour` changed | The outbound client to that System; check the neighbour's own model agrees (the cross-model seam, `contour.md` §6) |
 | `rationale`, `x-notes`, `description` only | No code change |
 
@@ -465,9 +531,10 @@ Run the `contour-verify` procedure over the **scope statement** from step 2
 - structural and behavioral conformance of every touched element;
 - every outcome reachable, and no unhandled ending, in every touched Function;
 - `responses` coverage in every Interface exposing a touched Function;
-- **every Requirement and Guardrail in the scope** graded with evidence —
-  including those on affected (unchanged) elements, because the change must not
-  have broken them;
+- **every Requirement and Guardrail in the effective set of every element in the
+  scope** graded with evidence — inherited and Bundle-borne ones included, and
+  those on affected (unchanged) elements, because the change must not have broken
+  them. A Guardrail on a Component is graded against everything it contains;
 - branch budget: re-measure cyclomatic complexity of touched Functions; new
   business branches must each map to a new outcome or obligation in the delta.
 
@@ -502,9 +569,10 @@ Concise, skimmable:
 
 - The change as restated (step 1) and the scope statement (touched, affected,
   reuse considered, governing Requirements/Guardrails).
-- The approved record delta: elements changed, definitions added/amended, the
-  Change Set id(s) and status (engine) or file path (YAML); trace before → after
-  for each touched Function.
+- The approved record delta: elements changed, definitions and Bundles
+  added/amended, the Change Set id(s) and status (engine) or file path (YAML);
+  trace before → after for each touched Function; the effective-set delta
+  (what each touched or affected element gained and lost, and from where).
 - Contract impact: additive vs breaking per Interface/Event, consumers
   identified, expand/contract steps planned.
 - Code changes: per delta item → file/symbol → test; contract artifacts updated.
@@ -544,10 +612,17 @@ Concise, skimmable:
   technology in `binding`, shapes in `schema`/`request`/`responses`, code
   locations and ticket IDs in `x-notes` or `changeNote`. No IDs in names,
   descriptions or code comments.
-- **Hold the model's rules** (`contour.md` v0.6): seven elements, nine verbs;
+- **Hold the model's rules** (`contour.md` v0.7): seven elements, nine verbs;
   an Interface serves one caller and declares no owner; Actors are one-way;
   `consumes` is a first step; one owner per Data Object, one producer per Event;
   `calls` stays within a Component, and splitting one is a redesign decision.
+  A Requirement binds only the element it is on; a Guardrail binds that element
+  and what it contains; an Actor's rules bind its serving Interfaces; a Bundle is
+  applied whole, with the Bundles it includes; allocation is a boundary decision
+  because it changes inherited Guardrails.
+- **A global Bundle is not this System's to edit.** Changing one is a separate,
+  agreed change to the shared library that names every System referencing it;
+  never fold it into one System's Change Set or edit it as a side effect.
 - **Shared-store writes are medium-risk.** On the engine, a workshop delta goes
   through a Change Set — staged, previewed, approved, committed — never as loose
   `store_element` calls. State what the Change Set will commit before committing;

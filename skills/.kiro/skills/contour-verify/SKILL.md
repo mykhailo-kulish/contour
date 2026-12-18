@@ -6,8 +6,9 @@ description: >
   tools — and checks the source code against it: structural conformance (the
   seven elements and nine relationships the record declares actually exist and
   connect as stated), behavioral conformance (each Function's steps, outcomes,
-  and behavior match the code), and, above all, that every referenced
-  Requirement is satisfied and every Guardrail is respected in the code. Every
+  and behavior match the code), and, above all, that every Requirement and
+  Guardrail that binds an element (directly, through a Bundle, or inherited
+  from what contains it) is satisfied and respected in the code. Every
   business branch is traced back to the outcome and the obligation that governs
   it, so a missed Requirement, a crossed Guardrail, or an unhandled outcome is
   reported as a failed check, not a documentation note. Use when asked to verify,
@@ -21,7 +22,18 @@ You check source code **against** a Contour record. Contour is the framework in
 `contour.md`; the record shape is `contour.schema.json` (local YAML) or the
 `contour-engine` MCP tools (`mcp_contour_engine_*`). Read those if not already in
 context — this skill assumes the framework's vocabulary (seven elements, nine
-relationship verbs, two zoom levels, outcomes, bindings) and the schema's fields.
+relationship verbs, two zoom levels, outcomes, bindings, Requirements,
+Guardrails and Bundles) and the schema's fields.
+
+**Version note (v0.7).** Contour v0.7 added Bundles, one home per definition,
+Guardrail inheritance and `category`/`status` on definitions (`contour.md` §3.6).
+Verify grades against the v0.7 model: what binds an element is its **effective
+set** (§0), not only the names it lists. The schema, `contour-check.py` and the
+contour-engine still follow v0.6: a record may carry `bundles`, Bundle
+definitions, `category` or `status` that a validator rejects, and the checker
+does not yet run check 11 or the Bundle gaps. A rejection of those fields is
+tooling lag, reported as such (§5 item 8), not a defect of the record; resolve
+Bundles and effective sets by hand.
 
 Verify is the mirror of Reverse. Reverse derives a record *from* code; Verify
 holds an existing record as the **specification and boundary** and asks whether
@@ -63,8 +75,10 @@ Determine the source and load it fully before touching code:
   conforms" can even mean. If the checker isn't present alongside `contour.md`,
   note that and proceed with the structural/consistency checks by hand. Parse the
   nested ownership (Components under `System.groups`;
-  functions/interfaces/dataObjects/events under their Component; top-level Actors
-  and Requirement/Guardrail definitions) and resolve every inline name reference.
+  functions/interfaces/dataObjects/events under their Component; top-level Actors,
+  Requirement/Guardrail definitions and System Bundles) and resolve every inline
+  name reference. Global Bundles live outside the model: ask where the shared
+  library is, and do not guess a Bundle's members.
 - **MCP / contour-engine** (`--source mcp`): pull the model with
   `mcp_contour_engine_search_specifications` (no `query` to list; filter by
   `elementType`/`systemId`, and page through with `page`/`pageSize` until
@@ -88,8 +102,29 @@ Build an in-memory map of:
   Events, Functions (name + outcomes) and Interfaces, each Interface serving
   this System as its Actor. A cross-System `uses` step resolves against this
   block, not against a Component of the model under check;
-- each Requirement/Guardrail **definition text** keyed by name, plus the list of
-  elements that reference it;
+- each Requirement/Guardrail **definition text** keyed by name, with its home (a
+  System, or a global Bundle — a global member is named `Bundle › Name` and is
+  reached only through its Bundle), its optional `category`, its `status`
+  (`deprecated` still applies), and the list of elements that reference it;
+- each **Bundle** (System or global): its members, the Bundles it includes
+  (through its own `bundles` list, expanded transitively), and every element
+  that references it;
+- each element's **effective set** (`contour.md` §3.6, *How they apply*) — what
+  actually binds it, every entry with its provenance (*direct*, *via Bundle*,
+  *inherited from container*, *from Actor*):
+  - **Requirements**: those the element references directly or through its
+    Bundles — and **only** that element. A Requirement never flows down to what
+    the element contains;
+  - **Guardrails**: direct, through Bundles, or **inherited from the container**.
+    A System binds every Component, Function, Data Object, Event and Interface of
+    it; a Component binds the Functions it `performs`, the Data Objects it
+    `owns`, the Events it `produces` and the Interfaces on it. `calls`, `uses`,
+    `exposes` and `consumes` are not containment, and a `Neighbour` is outside;
+  - an **Interface** also takes the Requirements and Guardrails of the Actor it
+    serves. An Actor's rules bind its serving Interfaces and go no further —
+    not the Functions those Interfaces expose;
+  - a rule reaching an element by several paths is **one** entry listing every
+    path;
 - each element's optional **`x-notes`** sub-object (repository, revision,
   `sources`, `cyclomaticComplexity`, `schemaRegistry`, `findings`, …). It is a
   developer/LLM notebook, **non-normative**: use it only as *hints* to locate
@@ -97,9 +132,13 @@ Build an in-memory map of:
   of the specification being graded, creates no edge, and is ignored by
   `contour-check.py`.
 
-If the record references a definition that isn't defined, or a `uses` step names
-an Interface/Function that doesn't exist, that is itself a finding (dangling
-reference).
+If the record references a definition that isn't defined, a name in
+`requirements`, `guardrails` or `bundles` that does not resolve within the
+element's reach (`contour.md` §3.3 check 11: its own System's definitions and
+Bundles, or a global Bundle; a global member only through its Bundle; another
+System's definitions never), a Bundle that includes itself (directly or through
+the Bundles it includes), or a `uses` step names an Interface/Function that
+doesn't exist, that is itself a finding (dangling reference).
 
 ---
 
@@ -205,7 +244,11 @@ For each Function, compare the record's `steps`, `result`, `alternatives`, and
   - a **`becomes` mismatch** — a callee ending the record maps onto this
     Function's alternative that the code maps differently (or not at all);
   - a **missing `Unreachable` handling** — a `uses` whose failure path the code
-    doesn't handle the way the record's `Unreachable` mapping says.
+    doesn't handle the way the record's `Unreachable` mapping says;
+  - an **alternative with side effects** — an ending that persists, announces or
+    calls something its record entry doesn't list under `effects`. An alternative
+    leaves nothing changed unless it lists effects of its own (`contour.md` §3.3);
+    that is the record's rule, checked here, not a Guardrail.
   Business endings only: malformed-request and auth-failure paths are the
   binding's concern and should not appear as alternatives — flag it if they do.
 - **`responses` coverage**: for each exposed Function, the Interface's
@@ -223,13 +266,23 @@ For each Function, compare the record's `steps`, `result`, `alternatives`, and
 ## 4. Requirement and Guardrail verification — the core of Verify
 
 This is the enforced check. For **every element** in the record, take each
-Requirement and Guardrail it references and grade it against the code, tracing
-through the element's branches and outcomes so nothing business-relevant is
-skipped.
+Requirement and Guardrail in its **effective set** (§0) and grade it against the
+code, tracing through the element's branches and outcomes so nothing
+business-relevant is skipped.
+
+Grade each rule once, with its **scope**: the elements it binds. A Requirement's
+scope is the element it is referenced from. A Guardrail's scope is the element it
+is referenced from and everything that element contains (an Actor's rules: its
+serving Interfaces), so a Guardrail on a Component is checked against every
+Function it performs, every Data Object it owns, every Event it produces and
+every Interface on it, not only against the Component. Grade by the record's own
+allocation; if the code allocates an element to a different Component than the
+record says, that is a structural finding, and report which inherited Guardrails
+differ between the two allocations.
 
 ### 4.1 Re-establish branch coverage
 
-For each Function that carries obligations (and any it calls), enumerate the
+For each Function that carries or inherits obligations (and any it calls), enumerate the
 business decision points in the code — `if` / `else if` / `switch`-`case` /
 guard clause / early return / ternary / `&&`/`||` short-circuit / loop condition
 / exception path. Measuring cyclomatic complexity (a tool such as `radon`,
@@ -263,6 +316,12 @@ A **Requirement** is a positive obligation — verify the code *does* it:
    test exists that asserts the rule, note it; if the interface can be exercised
    live and the user permits, exercise it. Otherwise grade statically against the
    code and label it a static grade.
+4. **A Requirement binds the element it is on, as a whole.** One on a System or
+   Component is an obligation on that whole (`Checkout Responds Within 2
+   Seconds`), not on each Function in it: grade it at that level, from whatever
+   inside delivers it. When nothing inside visibly addresses such an aggregate
+   Requirement, say so and grade it Unverifiable or Violated on the evidence —
+   the checker makes no such judgement (`contour.md` §6).
 
 ### 4.3 Grade each Guardrail
 
@@ -273,10 +332,14 @@ are harder to test than to state (`contour.md` §6), so reason explicitly:
    settles payments locally instead of delegating to Billing"; or, for an
    ordering guardrail like `All Or Nothing`, "persists or announces before all
    checks passed").
-2. Search for that crossing: local reimplementation of delegated logic, direct
-   access to data owned elsewhere, bypassing an Interface, reaching past a
-   declared boundary, leaking something an Interface "must never expose," or
-   effects produced on an alternative path the guardrail forbids.
+2. Search for that crossing **across the Guardrail's whole scope** (§4 intro, not
+   only the element it is written on): local reimplementation of delegated
+   logic, direct access to data owned elsewhere, bypassing an Interface,
+   reaching past a declared boundary, leaking something an Interface "must
+   never expose," or writing or announcing before a check the Guardrail says must
+   come first. (That an alternative ending changes nothing and produces no Event
+   unless it lists effects of its own is the record's rule, `contour.md` §3.3 —
+   check it under §3, not as a Guardrail.)
 3. Verdict:
    - **Respected** — no crossing found; state what you checked (so "respected"
      isn't mistaken for "unchecked").
@@ -285,12 +348,13 @@ are harder to test than to state (`contour.md` §6), so reason explicitly:
 
 ### 4.4 Coverage guarantee
 
-Every referenced Requirement and Guardrail gets an explicit verdict — no silent
-omissions. Every business branch identified in §4.1 is tied to the outcome and
+Every Requirement and Guardrail in every effective set gets an explicit verdict —
+no silent omissions. Every business branch identified in §4.1 is tied to the outcome and
 the obligation that governs it, or flagged as **uncovered** (a branch with
 business meaning that no outcome/Requirement/Guardrail in the record addresses).
-A dangling reference (element cites a definition the record doesn't define, or a
-`uses`/`becomes` names something undefined) is reported as a failure.
+A dangling reference (element cites a definition or Bundle the record doesn't
+define or can't reach, or a `uses`/`becomes` names something undefined) is
+reported as a failure.
 
 ---
 
@@ -301,7 +365,13 @@ way `contour.md` §3.7 separates them: a **contradiction** — the record and th
 code conflict, so one is wrong (a declared element/edge/outcome the code
 disproves, or code behavior the record forbids) — versus a **gap** — something
 the record leaves unfilled that the code reveals (an undeclared endpoint, an
-unclaimed Actor `use`, a Component or Interface with no recoverable rationale).
+unclaimed Actor `use`, a Component or Interface with no recoverable rationale),
+plus the two record-only gaps `contour.md` §3.7 adds: a **deprecated**
+Requirement or Guardrail still in an effective set (it still applies, so it is
+still graded), and a **redundant reference** — a Guardrail listed on an element
+that also inherits it, a rule listed on an Interface that it already takes from
+the Actor it serves, or a definition listed both directly and through a Bundle.
+A rule reaching an element through several Bundles is not a gap.
 A contradiction fails the verdict; a gap is reported as drift-to-reconcile, not
 a hard failure, unless it hides a contradiction.
 
@@ -311,10 +381,14 @@ a hard failure, unless it hides a contradiction.
    respected; otherwise FAIL, with the count of each failure class. List gaps and
    Unverifiable items separately — they do not silently pass, nor do they
    silently fail the verdict on their own.
-2. **Requirements table** — name · governing element · verdict
-   (Satisfied/Violated/Unverifiable) · code evidence · static-or-runtime.
-3. **Guardrails table** — name · governing element · verdict
-   (Respected/Crossed/Unverifiable) · what was checked · evidence.
+2. **Requirements table** — name (`Bundle › Name` for a global member) ·
+   governing element and provenance · verdict (Satisfied/Violated/Unverifiable) ·
+   code evidence · static-or-runtime.
+3. **Guardrails table** — name (`Bundle › Name` for a global member) · scope (the
+   elements it binds, with provenance: direct / via Bundle / inherited / from
+   Actor) · verdict (Respected/Crossed/Unverifiable) · what was checked across
+   that scope · evidence. A Crossed verdict names the contained element where the
+   crossing is.
 4. **Structural findings** — record-declared-but-missing, and
    code-present-but-undeclared (drift both ways), including Interface
    `serves`/`binding`/`exposes` mismatches and any depended-on Component modeled
@@ -348,7 +422,11 @@ a hard failure, unless it hides a contradiction.
    10. allocation is single — one performing Component per Function, one owning
        Component per Data Object, one producing Component per Event;
        `reads`/`modifies` stay with the owner, and an Event is produced where
-       its Function runs (`contour.md` §3.3 check 10).
+       its Function runs (`contour.md` §3.3 check 10);
+   11. every name in `requirements`, `guardrails` and `bundles` resolves within
+       the element's reach, and no Bundle includes itself, directly or through
+       the Bundles it includes (`contour.md` §3.3 check 11 — not yet run by
+       `contour-check.py`, so hand-check it).
 7. **Unverifiable / assumptions** — what couldn't be determined and why (vague
    obligation text, code not found, complexity unmeasured, a caller you couldn't
    classify as Actor vs `System`). State plainly; never convert an unchecked
@@ -357,7 +435,8 @@ a hard failure, unless it hides a contradiction.
    hints, complexity values that no longer match, and any element `findings`
    still open in the notes. These are gaps to refresh, never contradictions, and
    never change the verdict. Propose the corrected values; Verify does not write
-   them.
+   them. Also here: any v0.7 field (`bundles`, `category`, `status`, Bundle
+   definitions) the schema or engine rejected, reported as tooling lag.
 9. Where the record came from (file path, or engine + element/definition names)
    and the code boundary checked.
 
@@ -376,8 +455,10 @@ a hard failure, unless it hides a contradiction.
 - **Vet the record before judging code against it.** With no MCP engine, run
   `contour-check.py` on the local-YAML record (§0); a contradiction in the record
   is a defect in the specification itself, reported independently of the code.
-- **Every Requirement and Guardrail gets an explicit verdict**; "not mentioned"
-  is not an allowed outcome.
+- **Every Requirement and Guardrail in every effective set gets an explicit
+  verdict**; "not mentioned" is not an allowed outcome. Inherited Guardrails
+  count: a Guardrail on a Component is graded against everything the Component
+  contains.
 - **Every declared outcome is checked both ways** — reachable in code, and every
   code ending named by a `result`/`alternative`. An unhandled or phantom outcome
   is a finding.
@@ -386,10 +467,13 @@ a hard failure, unless it hides a contradiction.
 - **The record is the specification; the code is what's judged.** But report
   *both* directions of drift — code doing more than the record admits is a
   finding too. A linked interface spec is an output, not a second authority.
-- **Hold the v0.5 model**: a Function carries no technology (technology is on the
+- **Hold the v0.7 model**: a Function carries no technology (technology is on the
   Interface `binding`); an Interface serves exactly one caller (Actor or
   `System`); Actors are one-way; a request/response in transit is an inline
-  shape, not a Data Object; `consumes` is a first-step trigger.
+  shape, not a Data Object; `consumes` is a first-step trigger; a Requirement
+  binds only the element it is on, a Guardrail binds that element and what it
+  contains, an Actor's rules bind its serving Interfaces, and a Bundle is applied
+  whole with the Bundles it includes.
 - **Ground checks in real branches.** Use cyclomatic complexity as the branch
   budget so no business `if` escapes the outcome/Requirement/Guardrail trace.
 - **Prefer behavioral/runtime evidence** where feasible and permitted; label

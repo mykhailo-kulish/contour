@@ -21,8 +21,19 @@ You reconstruct a **Contour** record from source code. Contour is the framework
 in `contour.md`; the record shape is `contour.schema.json` (local YAML) or the
 `contour-engine` MCP tools (`mcp__contour-engine__*`). Read those before starting
 if they are not already in context — the framework's vocabulary (seven elements,
-nine relationship verbs, two zoom levels, outcomes, bindings) and the schema's
-field names are normative and this skill assumes them.
+nine relationship verbs, two zoom levels, outcomes, bindings, Requirements,
+Guardrails and Bundles) and the schema's field names are normative and this skill
+assumes them.
+
+**Version note (v0.7).** Contour v0.7 added Bundles, one home per definition,
+Guardrail inheritance and `category`/`status` on definitions (`contour.md` §3.6).
+Reverse attaches obligations by the v0.7 rules (§5.4). The schema,
+`contour-check.py` and the contour-engine still follow v0.6 and may reject
+`bundles`, a Bundle definition, `category` or `status`. When the target rejects
+them, keep every obligation as a Requirement or Guardrail referenced directly by
+the elements it binds, say in the report (§8) what could not be recorded, and
+recommend extending the schema/engine. Never reference a Bundle the target
+cannot hold, and never drop what the spec calls for.
 
 The output of Reverse is a **record change**: a new or updated Contour record
 that faithfully describes the code as it actually is, with every business
@@ -110,14 +121,16 @@ how you write, not what you find:
   path is named or the MCP tools are unavailable): produce a single YAML document
   that validates against `contour.schema.json` — nested ownership
   (Components under `System.groups`; functions/interfaces/dataObjects/events
-  under their Component; Actors and Requirement/Guardrail definitions top-level),
-  camelCase fields, relationships inline by name, no IDs. Prefer editing the
+  under their Component; Actors and Requirement/Guardrail definitions top-level,
+  System Bundles beside them where the schema carries them), camelCase fields,
+  relationships inline by name, no IDs. Prefer editing the
   existing file in place when updating.
 - **MCP / contour-engine** (`--target mcp`): write through the
   `mcp__contour-engine__*` tools. There is no whole-model submit — the engine works
   **one element at a time**, and **every element named by a relationship must
   already exist before you reference it**, and **every Requirement/Guardrail must
-  be stored before any element references it**. See §7 for the ordering.
+  be stored before any element references it** (a Bundle likewise, where the engine
+  has them). See §7 for the ordering.
 
 If the target is ambiguous and both are available, ask once; otherwise default to
 local YAML and say so.
@@ -368,10 +381,12 @@ flattened `if`/`else` modeled as a double call (§4 smell).
   it doesn't own, not bypassing an Interface. → Create/attach a **Guardrail**:
   a boundary the implementation must stay inside, named, described as what must
   **not** be done / must be delegated. Guardrails also hold rules about *how* and
-  *where* endings are reached (e.g. an `All Or Nothing` guardrail that says
-  nothing is persisted or announced unless every check passed), which keeps the
-  Function a simple path and lets an alternative like `Below Minimum` need no
-  position in `steps`.
+  *where* endings are reached (e.g. an `All Or Nothing` guardrail: nothing is
+  persisted or announced until every check has passed — an implementation never
+  writes first and undoes it later), which keeps the Function a simple path and
+  lets an alternative like `Below Minimum` need no position in `steps`. That an
+  alternative itself changes nothing is the record's own rule (§4), so the
+  Guardrail does not repeat it.
 - **Non-business branch** — pure defensive/technical plumbing (null check before
   a library call, framework retry, serialization guard) with no business meaning.
   → Not a Requirement, Guardrail, or alternative; it is a technical detail of a
@@ -389,7 +404,8 @@ branch.
 
 Reuse existing definitions by name where the same rule/boundary recurs across
 Functions (definitions are defined once and referenced). Do not duplicate a
-definition under two names.
+definition under two names. Where each one is attached matters as much as its
+wording: see §5.4.
 
 ### 5.3 Requirement vs Guardrail — write them so they can be checked
 
@@ -406,7 +422,59 @@ grade it:
 
 Either may be attached to **any** element, not only a Function — an Interface can
 carry a boundary about what must never be returned through it; a Component-level
-Guardrail (`All Or Nothing`) applies to every one of its Functions.
+Guardrail (`All Or Nothing`) binds everything the Component contains (§5.4).
+
+Both may carry an optional **`category`** — Business, Responsibility, Data,
+Consistency, Compatibility, Performance, Operability or Compliance — naming the
+topic they are about, so related definitions can be found and read together.
+File a definition under one when it clearly fits; leave it out rather than
+force a fit. A definition marked **`status: deprecated`** still applies; mark one
+only where a source you were given says the rule is being retired, never on
+your own judgement.
+
+A Guardrail draws a boundary on how the code may be built; it does not restate
+what a Function does or how it ends — that is in `steps`, outcomes and
+`behavior`, and a second statement of it is a second place to drift.
+
+### 5.4 Where an obligation attaches — effective sets (v0.7)
+
+Writing a definition is half the job; the other half is attaching it to the
+elements it binds, and no more. What binds an element is its **effective set**
+(`contour.md` §3.6, *How they apply*), and the two kinds reach it differently:
+
+- **A Requirement binds only the element it is referenced from.** Put it on the
+  element that owns the decision (`Place Order`, not `Calculate Total`). It does
+  not flow down: on a Component or System it is an obligation on that whole, not
+  on each Function in it. The same rule enforced in several Functions is several
+  decisions: reference it from each Function that owns one.
+- **A Guardrail binds the element it is referenced from and everything that
+  element contains**: a System binds its Components, Functions, Data Objects,
+  Events and Interfaces; a Component binds the Functions it performs, the Data
+  Objects it owns, the Events it produces and the Interfaces on it. Attach it at
+  the **highest element it genuinely holds for** — a boundary the code keeps
+  across a whole Component goes on the Component once, not on every Function. A
+  contained element cannot opt out: if only part of a Component keeps the
+  boundary, attach it to that part. `calls`, `uses`, `exposes` and `consumes`
+  are not containment.
+- **A rule on an Actor binds the Interfaces serving it**, and nothing further.
+  What a role may see, or the channel it is owed, goes on the Actor when it holds
+  for all its Interfaces and on the Interface when it concerns one channel.
+- **List a rule once, where it binds.** A Guardrail an element already inherits,
+  a rule on an Interface it already takes from its Actor, or one listed both
+  directly and through a Bundle is a *redundant reference* gap.
+- **Bundles.** A Bundle is a named set of Requirements and Guardrails referenced
+  as one through `bundles` and applied whole, with every Bundle it includes. It
+  has one home: a **System Bundle** groups this System's own definitions (and may
+  include its other Bundles and global ones); a **global Bundle** lives outside
+  any one System and its members are reached only through it, named
+  `Bundle › Name`. Reference an existing Bundle when the code visibly follows a
+  shared baseline it names (a platform standard, a regulation); resolve it by
+  name and never guess its members. Group several of this System's own
+  definitions into a System Bundle only when the code treats them as one concern
+  applied to several elements. If only part of a Bundle fits, the Bundle is too
+  large: reference the fitting definitions directly, or raise it. **Never create
+  a global Bundle**: a rule that holds beyond this System is a proposal for the
+  owner of the shared library, raised in the report (§8).
 
 ---
 
@@ -677,7 +745,8 @@ Produce/patch one document conforming to `contour.schema.json`:
 
 - Nest ownership: `System` → `groups` (Components) → each Component's
   `functions` / `interfaces` / `dataObjects` / `events`. `Actor`, `Requirement`,
-  `Guardrail` are top-level arrays.
+  `Guardrail` are top-level arrays, with System Bundles beside them where the
+  schema carries them.
 - Cross-boundary edges inline by name: `groups`, `performs`, `exposes`, `uses`,
   `consumes`, `produces`, `references`, `depends-on`, `owns`; Function `steps` as
   ordered `{verb: Target}` entries, with `becomes` maps where a callee's ending
@@ -699,10 +768,11 @@ Produce/patch one document conforming to `contour.schema.json`:
 - When updating an existing file, edit in place and preserve untouched elements;
   don't rewrite the whole file if only a few elements changed.
 
-> **Schema sync note.** If `contour.schema.json` lags the v0.5 vocabulary — e.g.
-> it lacks `result`/`alternatives`/`becomes` on a Function, `serves`/
+> **Schema sync note.** If `contour.schema.json` lags the framework vocabulary —
+> e.g. it lacks `result`/`alternatives`/`becomes` on a Function, `serves`/
 > `binding`/`exposes` on an Interface, `uses` on an Actor, `rationale` on a
-> Component/Interface, or a top-level `Neighbour` block; still *requires* a
+> Component/Interface, a top-level `Neighbour` block, or v0.7's `bundles` list,
+> Bundle definitions, and `category`/`status` on definitions; still *requires* a
 > `component` owner on an Interface; or still sets `additionalProperties: false`
 > where this skill needs a field — treat that as the schema trailing the
 > framework spec. Emit the v0.5-correct record, flag the specific field the
@@ -737,7 +807,10 @@ drift-to-fill (§8), not failures. If the checker isn't present in the repo (it
 ships as `contour-check.py` alongside `contour.md`), fall back to the hand-run
 §7.3 checks and say the automated check was unavailable. Prefer the checker over
 a hand pass whenever it is available — it is the same check the contour-engine
-runs, so the local and MCP paths agree.
+runs, so the local and MCP paths agree. It does not yet run `contour.md` §3.3
+check 11 (references resolve within reach, no Bundle cycles) or the v0.7 gaps
+(a deprecated definition in effect, a redundant reference); hand-check those
+(§7.3 check 12, §5.4).
 
 ### 7.2 MCP / contour-engine target
 
@@ -745,7 +818,10 @@ Write through `mcp__contour-engine__*` in **dependency order**, because the engi
 validates references against already-persisted state:
 
 1. **Definitions first**: `store_requirement` / `store_guardrail` for every
-   Requirement/Guardrail you introduced (upsert by name).
+   Requirement/Guardrail you introduced (upsert by name). The engine does not
+   model Bundles yet (v0.7) and has no tool for one: attach obligations directly,
+   and report any Bundle, `category` or `status` it rejects as not recordable
+   (§8).
 2. **Elements in reference order** via `store_element`, each with its
    `elementType`, owning `systemId`/`componentId`, and `record` body:
    System → its Components → each Component's Data Objects and Events (targets of
@@ -851,6 +927,14 @@ real defect, not a cosmetic one:
 11. Each Actor's `uses` equals exactly what the Interface(s) serving it
     `exposes`; for an Interface serving `System`, what it exposes equals what the
     `uses` steps calling it use (`contour.md` §3.7).
+12. Every name in `requirements`, `guardrails` and `bundles` resolves within the
+    element's reach (`contour.md` §3.3 check 11): a definition or Bundle of its
+    own System, or a global Bundle; a member of a global Bundle only through its
+    Bundle, never by its own name; another System's definitions never. A System
+    Bundle includes only its own System's Bundles or global ones, a global
+    Bundle only global Bundles, and no Bundle includes itself, directly or
+    through the Bundles it includes. `contour-check.py` does not run this yet;
+    hand-check it.
 
 ---
 
@@ -868,6 +952,10 @@ End with a concise summary the user can act on:
   #business branches → named outcomes (`result` + `alternatives`) →
   Requirements/Guardrails covering them, flagging any branch you classified as
   non-business.
+- **Where obligations attach** (§5.4): each Guardrail you put on a System or
+  Component (it binds everything contained), any Bundle you referenced or
+  grouped, any rule you propose for a global Bundle (for its owner, never
+  created by you), and any definition marked deprecated or categorised.
 - Which consistency checks (§7.3) you ran and their result.
 - Any Component or Interface whose `rationale` you could **not** recover — called
   out as a finding (a missing Requirement or a design worth questioning,
@@ -878,9 +966,10 @@ End with a concise summary the user can act on:
 - What was recorded in `x-notes` (repository/revision, code locations,
   measured complexity, registry links) and which keys you left out because the
   evidence wasn't available.
-- Whether any v0.5 field (or `x-notes`) was rejected by the schema/engine, with a recommendation
-  to extend `contour.schema.json` / the contour-engine record schema to match
-  `contour.md`.
+- Whether any v0.5 field, v0.7 field (`bundles`, `category`, `status`, a Bundle
+  definition) or `x-notes` was rejected by the schema/engine, with a
+  recommendation to extend `contour.schema.json` / the contour-engine record
+  schema to match `contour.md`.
 - Where the record was written (file path, or the engine + element/definition
   names).
 
@@ -951,6 +1040,14 @@ End with a concise summary the user can act on:
   logic maps to a named outcome and, where it is a decision or boundary, to a
   Requirement or Guardrail — or is explicitly stated as a non-business branch.
 - **Don't invent Requirements/Guardrails for plumbing.** Precision beats volume.
+- **Attach obligations where they bind (v0.7, §5.4).** A Requirement binds only
+  the element it is on; a Guardrail binds that element and everything it
+  contains; an Actor's rules bind its serving Interfaces. Put a Guardrail at the
+  highest element it holds for, list a rule once, and never write a Guardrail
+  that restates `steps`, outcomes or `behavior`.
+- **Never create a global Bundle, and never guess one's members.** Resolve a
+  shared Bundle by name; a rule that holds beyond this System is a proposal in
+  the report, not something Reverse writes.
 - **Respect data ownership**: one owner per Data Object; cross-Component data is
   `references`/`consumes`, never a direct read. A request/response in transit is
   an inline shape in an Interface, not a Data Object.
