@@ -1,0 +1,38 @@
+# Contour v0.7 global Bundle: Hexagonal Architecture (Ports and Adapters).
+# Only the rules the model does not already enforce. Already structural, so not
+# restated here: a technology-free core ≈ Functions and Data Objects, whose
+# records carry nothing technical; driving port ≈ an Interface's exposes, in
+# the core type notation; driving adapter ≈ its binding; several adapters for
+# one use case ≈ several Interfaces exposing one Function with one set of
+# rules; driven port to another System ≈ a uses step, with Unreachable mapped
+# to a business alternative.
+# Attach to each Component built in this style; its Guardrails then bind the
+# Component's Functions, Data Objects, Events and the Interfaces on it.
+
+Bundle:
+- name: Hexagonal Architecture
+  category: Responsibility
+  description: Ports and Adapters rules the model does not already enforce.
+  bundles: [Clean Core]
+  requirements:
+  - name: Core Is Testable Without Infrastructure
+    category: Operability
+    description: >-
+      Every outcome of every Function the Component performs can be reached in a test that replaces
+      each adapter, with no database, network or broker running.
+  guardrails:
+  - name: Core Reaches Out Only Through Ports
+    category: Responsibility
+    description: >-
+      A Function reaches a store, another System, a broker or the clock only through an interface
+      the core defines and an adapter implements.
+  - name: Persistence Is Behind A Port
+    category: Data
+    description: >-
+      Data Objects are loaded and saved through a port in the core's own terms; no query, table or
+      driver type appears in the core.
+  - name: Technical Failures Stop At The Adapter
+    category: Consistency
+    description: >-
+      An adapter turns timeouts, connection errors and protocol errors into the port's business
+      outcomes; no technical exception reaches the core.
