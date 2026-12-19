@@ -1,0 +1,85 @@
+# Contour v0.7 global Bundles: GDPR.
+# Two Bundles, because their rules bind in two places (Section 3.6, How they apply):
+#   GDPR Personal Data — attach to every Data Object and Event that holds
+#     personal data. Attached to a Component instead, its Guardrails reach
+#     everything the Component holds, but its Requirements bind only the
+#     Component as a whole and name no data.
+#   GDPR System Obligations — attach to the System.
+# Article numbers cite Regulation (EU) 2016/679; rule names and wording are
+# Contour's own, and are not legal advice.
+
+Bundle:
+- name: GDPR Personal Data
+  category: Compliance
+  description: What every piece of personal data must allow, and where it must not go.
+  bundles: [Encryption]                      # Art. 32 Security of processing
+  requirements:
+  - name: Personal Data Is Erasable
+    category: Compliance
+    description: >-
+      A data subject's personal data can be erased on a verified request, including every copy the
+      owning Component keeps. (Art. 17)
+  - name: Personal Data Can Be Exported
+    category: Compliance
+    description: >-
+      A data subject's personal data can be given to them in a structured, commonly used,
+      machine-readable form. (Art. 15, Art. 20)
+  - name: Personal Data Can Be Corrected
+    category: Compliance
+    description: A data subject's inaccurate personal data can be corrected on request. (Art. 16)
+  - name: Retention Period Is Defined
+    category: Data
+    description: >-
+      How long the data is kept is stated, and data past that period is deleted or anonymised.
+      (Art. 5(1)(e))
+  - name: Purpose And Basis Are Recorded
+    category: Compliance
+    description: >-
+      The purpose the data is kept for, and the lawful basis for keeping it, are recorded.
+      (Art. 5(1)(b), Art. 6)
+  guardrails:
+  - name: Collect Only What The Purpose Needs
+    category: Data
+    description: >-
+      No personal field is collected or kept that the recorded purpose does not need.
+      (Art. 5(1)(c))
+  - name: No Use Beyond The Recorded Purpose
+    category: Compliance
+    description: >-
+      Personal data is not used for a purpose other than the one recorded for it. (Art. 5(1)(b))
+  - name: Personal Data Stays Out Of Logs And Test Data
+    category: Data
+    description: >-
+      Personal data does not appear in logs, metrics, error messages or non-production environments
+      unless it is pseudonymised. (Art. 5(1)(f), Art. 25)
+  - name: No Transfer Outside Approved Regions
+    category: Compliance
+    description: >-
+      Personal data is not stored in or sent to a country without an adequacy decision or another
+      approved safeguard. (Art. 44–49)
+
+- name: GDPR System Obligations
+  category: Compliance
+  description: What the System as a whole must be able to do for data subjects and the authority.
+  requirements:
+  - name: Processing Is Recorded
+    category: Compliance
+    description: >-
+      The System's processing of personal data — the data, purposes, recipients and retention — is
+      recorded and kept current. (Art. 30)
+  - name: Data Subject Requests Are Answered Within A Month
+    category: Compliance
+    description: >-
+      A request to access, export, correct or erase personal data is answered within one month of
+      receipt. (Art. 12(3))
+  - name: Breaches Can Be Reported Within 72 Hours
+    category: Operability
+    description: >-
+      A personal-data breach can be detected and its scope established in time to notify the
+      supervisory authority within 72 hours of becoming aware of it. (Art. 33)
+  guardrails:
+  - name: Personal Data Goes Only To Recorded Recipients
+    category: Compliance
+    description: >-
+      Personal data is sent to another System, processor or third party only if it is recorded as a
+      recipient for that purpose. (Art. 28, Art. 30)
