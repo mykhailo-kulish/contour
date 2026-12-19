@@ -1,0 +1,46 @@
+# Contour v0.7 global Bundle: Domain-Driven Design.
+# Only the DDD rules the model does not already enforce. Already structural, so
+# not restated here: bounded context ≈ System (names mean one thing within it);
+# aggregate ≈ Data Object with nested types and one owner (principle 4); domain
+# events crossing Components ≈ Events (Section 3.4); context map ≈ Neighbour
+# blocks and Actors; open host service ≈ an Interface with declared shapes;
+# translating a neighbour's outcomes ≈ becomes. Inside one Component, domain
+# events are calls (principle 3).
+# Attach to a System; its Guardrails then bind everything in it.
+
+Bundle:
+- name: Domain-Driven Design
+  category: Responsibility
+  description: The tactical and strategic DDD rules the model does not already enforce.
+  bundles: [Clean Core]
+  requirements:
+  - name: Code Speaks The Model's Language
+    category: Business
+    description: >-
+      The domain types and operations in code are named as the model names its Data Objects,
+      Functions, Events and outcomes; a term means one thing throughout the System.
+  guardrails:
+  - name: Invariants Are Enforced Where The Data Is Owned
+    category: Business
+    description: >-
+      A rule that must hold for every state of a Data Object is enforced in one place in its owning
+      Component, not repeated in each Function that changes it.
+  - name: Nested Parts Change Only Through Their Data Object
+    category: Data
+    description: >-
+      A nested type, such as an Order's Line Item, is loaded, changed and saved only as part of its
+      Data Object, never on its own.
+  - name: Data Objects Refer To Each Other By Id
+    category: Data
+    description: >-
+      One Data Object's schema holds another's identifier, never the other Data Object itself.
+  - name: One Data Object Per Transaction
+    category: Consistency
+    description: >-
+      A transaction changes one Data Object. A change that must ripple to another happens in a
+      transaction of its own, after the first commits.
+  - name: Translate At The Boundary
+    category: Responsibility
+    description: >-
+      Data received from another System is translated into this System's own terms where it
+      arrives; the other System's types and names are not used inside.
