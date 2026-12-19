@@ -96,6 +96,14 @@
       "w": 1440,
       "x": 1520,
       "y": 2132
+    },
+    "BundleApplication.dc.html": {
+      "h": 1030,
+      "is_interactive": true,
+      "title": "Bundle application",
+      "w": 1440,
+      "x": 3040,
+      "y": 4789
     }
   },
   "createdOnFiles": {
@@ -110,7 +118,7 @@
     "t1": {
       "kind": "title1",
       "maxW": 2960,
-      "text": "Meanings UI — contour-engine Console",
+      "text": "Meanings UI \u2014 contour-engine Console",
       "w": 240,
       "x": 0,
       "y": -300
@@ -125,6 +133,7 @@
     "DataObject.dc.html",
     "Requirement.dc.html",
     "Bundle.dc.html",
+    "BundleApplication.dc.html",
     "Diagram.dc.html",
     "History.dc.html",
     "Changes.dc.html",

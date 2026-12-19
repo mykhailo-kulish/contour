@@ -75,12 +75,14 @@ System:
         - Set Component Baseline
         - List Component Baselines
         - Filter Model Tree
+        - Review Bundle Application
         - Store Bundle
         - Retrieve Bundle
         - Delete Bundle
         - Search Bundles
         - Resolve Bundles
         - Resolve Effective Set
+        - Resolve Bundle Application
       owns:
         - Contour Element
         - Contour Relationship
@@ -609,6 +611,24 @@ System:
               code: result
             Not Found: error
             No Such Change Set: error
+        Resolve Bundle Application:
+          request:
+            systemId: uuid
+            bundleName: string?
+            changeSetId: uuid?
+          operation: resolve_bundle_application
+          responses:
+            Resolved:
+              body:
+                system: Contour Element { id, name, elementType }
+                bundles: "{ name: string, scope: enum(system, global), includes: string[], requirements:
+                  string[], guardrails: string[], appliedTo: { id: uuid, name: string, elementType:
+                  Contour Element.elementType, componentId: uuid?, provenance: string[] }[] }[]"
+                components: "{ id: uuid, name: string, bundles: { name: string, provenance: string[] }[] }[]"
+              code: result
+            System Not Found: error
+            Bundle Not Found: error
+            No Such Change Set: error
         Retrieve System Scope:
           request:
             systemId: uuid
@@ -836,6 +856,11 @@ System:
             block — the same decomposition editing and viewing."
           Requirement/Guardrail: Name + description definition editors (defined once, referenced by name from
             any element).
+          Bundle: "Name, description, scope (System or global), the Requirements and Guardrails it holds and
+            the Bundles it includes. Beside the Form a read-only 'Applied to' tab opens the Bundle
+            Application view (see Review Bundle Application): the elements and Components the
+            Bundle binds, each with its path. The System's 'Bundles' tree group opens the same
+            view for the whole System, By Bundle or By Component."
         framework:
           name: React
           runtime: NodeJS 22.x
@@ -975,6 +1000,7 @@ System:
         - Define Requirement or Guardrail
         - View Element History
         - Review Change Set
+        - Review Bundle Application
         - Start Change Set
         - Commit Change Set In View
         - Revert Change Set In View
@@ -1503,6 +1529,42 @@ System:
         - Graph Derives Only From Stored State
         - Gaps Never Block An Export
         - Draft Never Read As Current
+    - name: Review Bundle Application
+      description: "Shows the Modeler how Bundles are applied across a System: pick a Bundle to see every
+        element and Component it binds and by which path, or pick a Component to see every Bundle
+        that binds it. The view is read-only; Bundles are edited in their own editor."
+      steps:
+        - calls: Resolve Bundle Application
+          becomes:
+            System Not Found: No Such System
+            Bundle Not Found: No Such Bundle
+            No Such Change Set: No Such Change Set
+        - calls: Retrieve Bundle
+          becomes:
+            Not Found: No Such Bundle
+      result: Reviewed
+      alternatives:
+        No Such System: No System has this id.
+        No Such Bundle: The Bundle chosen no longer exists; the view returns to the whole System.
+        No Such Change Set: The Change Set chosen as the projection no longer exists; the view reads the current model.
+      behavior: "Opened from a Bundle's editor ('Applied to') or from the System's 'Bundles' group in the
+        tree. The view has two readings over one answer, chosen by a two-tab selector: 'By Bundle'
+        lists each Bundle with its members (Requirements and Guardrails), the Bundles it includes,
+        and the elements it applies to, grouped by Component; 'By Component' is a matrix — a row
+        per Component, a column per Bundle — whose cell is filled when the Bundle binds the
+        Component, and selecting a cell shows the path (direct, via an included Bundle, via the
+        System, or via a served Actor). A Bundle that applies to nothing is flagged Unused. Global
+        Bundles are marked and listed apart from the System's own. Selecting an element or Component
+        opens its editor; selecting a Bundle opens its Bundle editor. While a Change Set is active
+        the view reads through it and marks each Bundle, element and path the draft adds, changes or
+        removes. Nothing is edited here."
+      requirements:
+        - Readable By Business Users
+        - Works In A Browser
+        - Effective Set Keeps Provenance
+        - A Draft Is Read Where It Is Worked On
+      guardrails:
+        - Presents The Model It Never Invents
     - name: Filter Model Tree
       description: Lets the Modeler narrow the model tree by typing part of a name, so one element in a
         large model can be found without expanding branch after branch. The tree then shows only
@@ -1899,6 +1961,40 @@ System:
         by several paths is one entry listing each; a member of a global Bundle is named with its
         Bundle. With a draft Change Set named, the set is read over the draft applied and rolled
         back.
+      requirements:
+        - Effective Set Keeps Provenance
+        - Guardrails Follow Containment
+        - A Draft Is Read Where It Is Worked On
+      guardrails:
+        - Read-only function
+        - Draft Never Read As Current
+    - name: Resolve Bundle Application
+      description: "Returns, for a System, where each Bundle it reaches is applied: for every Bundle, the
+        elements it binds and the path by which it reaches each; and for every Component, the Bundles
+        that bind it. One answer serves both the by-Bundle and the by-Component reading."
+      steps:
+        - reads: Contour Element
+        - reads: Contour Record
+        - reads: Contour Relationship
+        - reads: Contour Bundle
+        - reads: Contour Bundle Member
+        - reads: Contour Bundle Include
+        - reads: Contour Change Set
+        - reads: Contour Staged Change
+      result: Resolved
+      alternatives:
+        System Not Found: No System has this id.
+        Bundle Not Found: A Bundle name was given and the System reaches no Bundle of that name.
+        No Such Change Set: No Change Set has the id given to read through.
+      behavior: A Bundle applies to an element when the element names it, when an included Bundle that the
+        element names holds it (each hop of the include chain is listed in the path), or when it
+        applies to what contains the element — its System or its Component — and the element
+        inherits Guardrails from it. A Component is bound by a Bundle when the Bundle applies to
+        the Component itself, to its System, or through an Interface it exposes that serves an
+        Actor the Bundle applies to. A Bundle no element names is still returned, with an empty
+        appliedTo, so the Modeler sees it is unused. A Bundle reached by several paths is one
+        entry listing each path. With a Change Set named, the answer is read over the draft applied
+        and rolled back, never the current model.
       requirements:
         - Effective Set Keeps Provenance
         - Guardrails Follow Containment
@@ -2851,6 +2947,7 @@ Actor:
       - Search Bundles
       - Resolve Bundles
       - Resolve Effective Set
+      - Resolve Bundle Application
     requirements:
       - Reaches The System As Tools
   - name: Git Host
@@ -2872,6 +2969,7 @@ Actor:
       - Define Requirement or Guardrail
       - View Element History
       - Review Change Set
+      - Review Bundle Application
       - Start Change Set
       - Commit Change Set In View
       - Revert Change Set In View
