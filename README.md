@@ -44,6 +44,7 @@ contour-v0.5-notes.md       working notes and decisions behind v0.5
 contour-v0.7-notes.md       working notes and decisions behind v0.7 (Bundles, homes, inheritance)
 engine/                     the contour-engine model and its implementations (see engine/README.md)
 example/                    worked examples and their companion walkthrough
+bundles/                    generic global Bundles: OWASP, GDPR, DDD, Hexagonal, Modular Monolith
 experiments/                evidence log, roadmap and experiment notes
 skills/                     the checker and agent skills that apply Contour
 ```

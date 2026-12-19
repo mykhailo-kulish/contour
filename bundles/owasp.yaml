@@ -1,0 +1,87 @@
+# Contour v0.7 global Bundles: OWASP.
+# Two Bundles, because their rules bind in two places (Section 3.6, How they apply):
+#   OWASP Application Baseline — attach to the System; its Guardrails then bind
+#     every element in it, its Requirements bind the System as a whole.
+#   OWASP API Security — attach to each Actor; its rules then bind every
+#     Interface that serves that Actor. An Actor's rules stop at the Interface.
+# Codes cite the OWASP Top 10 (2021) and the OWASP API Security Top 10 (2023);
+# rule names and wording are Contour's own. Renumber the citations if you
+# follow a later edition.
+
+Bundle:
+- name: OWASP Application Baseline
+  category: Compliance
+  description: The OWASP Top 10 as obligations and boundaries for a whole System.
+  bundles: [Encryption]                      # A02 Cryptographic Failures
+  requirements:
+  - name: Security Events Are Logged
+    category: Operability
+    description: >-
+      Failed sign-in, refused access and rate-limit refusals are logged with the caller's identity,
+      and can raise an alert. (A09)
+  - name: Every Reachable Operation Is Modeled
+    category: Operability
+    description: >-
+      Every endpoint the System's code serves is an operation of one of its Interfaces; nothing is
+      reachable that the model does not show. (API9)
+  guardrails:
+  - name: Input Never Becomes Code
+    category: Data
+    description: >-
+      Caller input is never concatenated into a query, command, template or expression; it is passed
+      only as parameters. (A03)
+  - name: No Caller-Supplied Destinations
+    category: Responsibility
+    description: >-
+      No Function fetches a URL, host or path taken from a caller; outbound calls go only to the
+      Interfaces its uses steps name. (A10, API7)
+  - name: Other Systems' Data Is Not Trusted
+    category: Data
+    description: >-
+      What a neighbour System returns is validated like caller input before it is used or stored.
+      (API10)
+  - name: No Known-Vulnerable Dependencies
+    category: Operability
+    description: >-
+      No Component is released with a dependency that has a known, fixable vulnerability. (A06)
+  - name: Release Artifacts Are Verified
+    category: Operability
+    description: >-
+      Only artifacts built by the System's own pipeline, from reviewed source, are deployed; nothing
+      is installed from an unverified source at runtime. (A08)
+  - name: No Default Configuration In Production
+    category: Operability
+    description: >-
+      No default credentials, sample endpoints, debug modes or verbose error output reach production.
+      (A05, API8)
+
+- name: OWASP API Security
+  category: Data
+  description: The OWASP API Security Top 10 as rules for every Interface an Actor is served by.
+  requirements:
+  - name: Every Caller Is Authenticated
+    category: Data
+    description: >-
+      No operation is reachable without an authenticated caller identity, established as the
+      binding's auth says. (API2, A07)
+  - name: Callers Are Rate Limited
+    category: Performance
+    description: >-
+      Each caller has limits on request rate, payload size and page size; a request over a limit is
+      refused, not queued without bound. (API4)
+  guardrails:
+  - name: Objects Are Checked Against The Caller
+    category: Data
+    description: >-
+      An operation never reads or changes an object only because its identifier was supplied; it
+      first establishes that this caller may reach it. (API1, A01)
+  - name: Only Declared Fields Cross
+    category: Data
+    description: >-
+      A response carries no field beyond its declared shape, and a request changes no field it does
+      not declare. (API3)
+  - name: Only Exposed Functions Are Reachable
+    category: Responsibility
+    description: >-
+      Nothing outside the Interface's exposes is reachable through it: no debug, admin or
+      undocumented operations. (API5, A01)

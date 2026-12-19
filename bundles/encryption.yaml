@@ -1,0 +1,20 @@
+# Contour v0.7 global Bundle: Encryption.
+# Shared by OWASP Application Baseline (A02:2021) and GDPR Personal Data
+# (Art. 32), written once and included by both (Section 3.6, Bundles).
+
+Bundle:
+- name: Encryption
+  category: Data
+  description: Sensitive data and the keys that protect it.
+  requirements:
+  - name: Sensitive Data Is Encrypted
+    category: Data
+    description: >-
+      Personal and secret data is encrypted in transit and at rest, with current algorithms and keys
+      managed outside the application.
+  guardrails:
+  - name: Secrets Stay Out Of Code And Logs
+    category: Data
+    description: >-
+      No key, password or token is written in source code, configuration committed with it, logs or
+      error messages.
