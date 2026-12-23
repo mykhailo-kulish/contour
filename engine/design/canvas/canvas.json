@@ -110,8 +110,24 @@
       "is_interactive": true,
       "title": "Home",
       "w": 1440,
-      "x": 3040,
-      "y": 0
+      "x": 3314,
+      "y": 185
+    },
+    "BundleByBundle.dc.html": {
+      "h": 1030,
+      "is_interactive": true,
+      "title": "Bundle application, by Bundle",
+      "w": 1440,
+      "x": 4560,
+      "y": 4789
+    },
+    "Workspace.dc.html": {
+      "h": 1030,
+      "is_interactive": true,
+      "title": "Workspace home",
+      "w": 1440,
+      "x": 4834,
+      "y": 185
     }
   },
   "createdOnFiles": {
@@ -126,7 +142,7 @@
     "t1": {
       "kind": "title1",
       "maxW": 2960,
-      "text": "Meanings UI \u2014 contour-engine Console",
+      "text": "Meanings UI — contour-engine Console",
       "w": 240,
       "x": 0,
       "y": -300
@@ -134,6 +150,7 @@
   },
   "order": [
     "Main.dc.html",
+    "Workspace.dc.html",
     "Home.dc.html",
     "Function.dc.html",
     "Actor.dc.html",
@@ -143,6 +160,7 @@
     "Requirement.dc.html",
     "Bundle.dc.html",
     "BundleApplication.dc.html",
+    "BundleByBundle.dc.html",
     "Diagram.dc.html",
     "History.dc.html",
     "Changes.dc.html",

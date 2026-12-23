@@ -11,7 +11,7 @@ The Design canvas is the **single visual source of truth** for the Meanings UI
   chips, the searchable picker. Colours are CSS variables (`--c-*`) in each
   file's `:root`.
 - `Function`, `Actor`, `System`, `Interface`, `DataObject`, `Requirement`,
-  `Home`, `Bundle`, `BundleApplication`, `Diagram`, `History`, `Changes`, `ChangeSet` — the screens, linked
+  `Workspace`, `Home`, `Bundle`, `BundleApplication`, `BundleByBundle`, `Diagram`, `History`, `Changes`, `ChangeSet` — the screens, linked
   to one another so they click through.
 
 Edit it visually in the Claude canvas "Meanings UI design", then copy its
