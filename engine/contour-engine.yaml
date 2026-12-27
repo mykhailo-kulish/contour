@@ -76,6 +76,8 @@ System:
         - List Component Baselines
         - Filter Model Tree
         - Review Bundle Application
+        - View System Home
+        - View Workspace
         - Store Bundle
         - Retrieve Bundle
         - Delete Bundle
@@ -784,10 +786,13 @@ System:
           Functions it performs. Both groupings are built from the one light System scope (an
           Actor's uses and a Component's performs are both carried there), so switching tabs needs
           no further fetch and does not change which element is selected. After the grouping branch
-          come four always-present group nodes (Data Objects, Events, Requirements, Guardrails),
-          each showing a count, regardless of the active tab. Actor → the Functions it uses;
+          come five always-present group nodes (Data Objects, Events, Requirements, Guardrails,
+          Bundles), each showing a count, regardless of the active tab. The Bundles group lists
+          the System's own Bundles and the global ones it reaches, the global ones marked; its
+          label opens the Bundle Application view (Review Bundle Application) for the whole
+          System, and a Bundle row opens that Bundle's editor. Actor → the Functions it uses;
           Component → the Functions it performs; Group node → its members. Leaves (Function, Data
-          Object, Event, Requirement, Guardrail) have no chevron; clicking only selects. Every
+          Object, Event, Requirement, Guardrail, Bundle) have no chevron; clicking only selects. Every
           actionable row carries a status dot (green complete / amber has gaps / red wrong); a
           System's dot is the worst of everything under it. Each expanded branch ends with a '+ Add'
           row (in 'By Actor', '+ Function' adds a Function to the open Actor; in 'By Component' the
@@ -861,6 +866,21 @@ System:
             Application view (see Review Bundle Application): the elements and Components the
             Bundle binds, each with its path. The System's 'Bundles' tree group opens the same
             view for the whole System, By Bundle or By Component."
+        home: "Two landing screens above the editor, reached from the Contour mark and the
+          breadcrumb. Workspace (all Systems): a card per System — name, wrong / gaps / complete
+          counts, its active Change Set, and the Systems it depends on or is used by (a
+          half-open neighbour is marked) — beside one attention queue across Systems, ordered
+          wrong before gap, and the active Change Sets. System Home (one System, opened from a
+          card or the System's tree row): the verdict in a sentence; Wrong, Gaps, Complete and
+          Unused Bundles counts; three starting points (Describe a change, Model a new Function,
+          Reverse from code); and 'What needs attention', a queue where each finding shows its
+          kind, its severity chip, the checker's top-down and bottom-up next steps, how many
+          elements the fix touches, and a Fix button that opens the element; beside it the
+          active Change Set with Review, 'Code baseline' per Component of this System only
+          (revision and age, from the baseline the Component records), 'Connected Systems'
+          (Systems it depends on or is used by, each with its health and a link to its own
+          home), and recent activity tagged human, agent or inferred. Neither screen edits
+          anything."
         framework:
           name: React
           runtime: NodeJS 22.x
@@ -1001,6 +1021,8 @@ System:
         - View Element History
         - Review Change Set
         - Review Bundle Application
+        - View System Home
+        - View Workspace
         - Start Change Set
         - Commit Change Set In View
         - Revert Change Set In View
@@ -1529,6 +1551,80 @@ System:
         - Graph Derives Only From Stored State
         - Gaps Never Block An Export
         - Draft Never Read As Current
+    - name: View System Home
+      description: "Shows the Modeler one System at a glance: how sound the model is, what to fix next,
+        which Change Set is open, where the code stands, and which neighbour Systems it affects or
+        depends on."
+      steps:
+        - calls: Check Model
+          becomes:
+            System Not Found: No Such System
+        - calls: List Change Sets
+        - calls: List Component Baselines
+        - calls: Resolve Bundle Application
+          becomes:
+            System Not Found: No Such System
+            No Such Change Set: No Such Change Set
+        - calls: Export Graph
+          becomes:
+            Not Found: No Such System
+            No Such Change Set: No Such Change Set
+      result: Viewed
+      alternatives:
+        No Such System: No System has this id.
+        No Such Change Set: The Change Set chosen as the projection no longer exists; the screen reads the current model.
+      behavior: "Reads the System through five calls and composes them; it stores nothing. Check Model
+        gives the verdict: contradictions are Wrong, gaps are Gaps, and every finding keeps the
+        checker's top-down and bottom-up next steps. Complete is the elements with neither. The
+        attention queue lists wrong before gap, then by how many elements a fix touches, and each
+        row's Fix opens that element. Unused Bundles are the Bundles Resolve Bundle Application
+        returns with nothing applied. List Change Sets supplies the active Change Set and its
+        touched-element counts. List Component Baselines supplies each of this System's
+        Components' recorded revision and its age; a Component with no baseline says so, and the
+        screen never claims the code matches or was verified, because the engine records a
+        baseline, not a verification. Export Graph with the systems view supplies the Systems
+        this one depends on or is used by, each marked half-open when only one side is modeled.
+        The health shown for a neighbour is the counts the Workspace already holds. Only this
+        System's own Components, findings and Change Sets appear in the lists; other Systems
+        appear only as Connected Systems. With a Change Set selected the screen reads through it
+        and marks what the draft adds, changes or removes."
+      requirements:
+        - Readable By Business Users
+        - Works In A Browser
+        - A Draft Is Read Where It Is Worked On
+      guardrails:
+        - Presents The Model It Never Invents
+        - Read-only function
+    - name: View Workspace
+      description: "Shows the Modeler every System they can open, with how sound each is, the active
+        Change Sets, and one attention queue across Systems."
+      steps:
+        - calls: Search Specifications
+        - calls: Check Model
+          becomes:
+            System Not Found: No Such System
+        - calls: List Change Sets
+        - calls: Export Graph
+          becomes:
+            Not Found: No Such System
+      result: Viewed
+      alternatives:
+        No Such System: A System listed meanwhile was removed; its card is dropped.
+      behavior: "Lists the Systems with Search Specifications, then fills each card with that System's
+        Check Model verdict (wrong, gaps, complete counts), its active Change Set from List Change
+        Sets, and its dependencies from Export Graph with the systems view. Cards fill in as
+        their results arrive, in the order the Modeler can see them, and a System not yet read
+        shows only its name; a verdict is never guessed. The attention queue merges the findings
+        of the Systems read so far, wrong before gap. A neighbour System that is half-open is
+        shown with only its side modeled. Selecting a card or a queue row opens that System's
+        Home (View System Home) or the element in its editor."
+      requirements:
+        - Readable By Business Users
+        - Works In A Browser
+        - Tree Loads Without Per-Element Fetches
+      guardrails:
+        - Presents The Model It Never Invents
+        - Read-only function
     - name: Review Bundle Application
       description: "Shows the Modeler how Bundles are applied across a System: pick a Bundle to see every
         element and Component it binds and by which path, or pick a Component to see every Bundle
@@ -1706,7 +1802,7 @@ System:
         System and the elements that belong to it. The Functions can be grouped two ways, chosen per
         System with a view selector: 'By Actor' nests each Actor over the Functions it uses, and 'By
         Component' nests each Component over the Functions it performs; either way the System's Data
-        Objects, Events, Requirements and Guardrails follow as group nodes. The tree is a light
+        Objects, Events, Requirements, Guardrails and Bundles follow as group nodes. The tree is a light
         index only — it carries each Actor's and Function's uses, each Component's performs, and
         each element's requirements and guardrails — the Requirement/Guardrail definitions it
         references are resolved in one batch call each, and a full record is loaded one element at a
@@ -1723,6 +1819,7 @@ System:
         - calls: Resolve Guardrails
           becomes:
             No Such Change Set: No Such Change Set
+        - calls: Search Bundles
         - calls: List Change Sets
       result: Opened
       alternatives:
@@ -1736,7 +1833,9 @@ System:
         performs, and each element's requirements and guardrails. The Requirement and Guardrail
         definitions those lists reference are then resolved in two batch calls — Resolve
         Requirements and Resolve Guardrails, one set-membership query each — not one Search per
-        name, so opening a model issues a fixed, small number of requests. Under each System the
+        name. The Bundles group is filled by one Search Bundles call for the System, which
+        returns its own Bundles and the global ones. Opening a model issues a fixed, small number
+        of requests. Under each System the
         Modeler chooses how the Functions are grouped with a view selector: 'By Actor' nests each
         Actor over the Functions it uses (the default), and 'By Component' nests each Component over
         the Functions it performs; both are drawn from the same light scope, so switching between
@@ -2970,6 +3069,8 @@ Actor:
       - View Element History
       - Review Change Set
       - Review Bundle Application
+      - View System Home
+      - View Workspace
       - Start Change Set
       - Commit Change Set In View
       - Revert Change Set In View
