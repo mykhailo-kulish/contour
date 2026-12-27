@@ -75,12 +75,16 @@ System:
         - Set Component Baseline
         - List Component Baselines
         - Filter Model Tree
+        - Review Bundle Application
+        - View System Home
+        - View Workspace
         - Store Bundle
         - Retrieve Bundle
         - Delete Bundle
         - Search Bundles
         - Resolve Bundles
         - Resolve Effective Set
+        - Resolve Bundle Application
       owns:
         - Contour Element
         - Contour Relationship
@@ -609,6 +613,24 @@ System:
               code: result
             Not Found: error
             No Such Change Set: error
+        Resolve Bundle Application:
+          request:
+            systemId: uuid
+            bundleName: string?
+            changeSetId: uuid?
+          operation: resolve_bundle_application
+          responses:
+            Resolved:
+              body:
+                system: Contour Element { id, name, elementType }
+                bundles: "{ name: string, scope: enum(system, global), includes: string[], requirements:
+                  string[], guardrails: string[], appliedTo: { id: uuid, name: string, elementType:
+                  Contour Element.elementType, componentId: uuid?, provenance: string[] }[] }[]"
+                components: "{ id: uuid, name: string, bundles: { name: string, provenance: string[] }[] }[]"
+              code: result
+            System Not Found: error
+            Bundle Not Found: error
+            No Such Change Set: error
         Retrieve System Scope:
           request:
             systemId: uuid
@@ -746,243 +768,50 @@ System:
         wrong and what is still to fill in. The Modeler explores, opens, reads, edits, saves and
         checks Contour models here, each element edited through fields shaped for its kind rather
         than drawn on a canvas. A Web UI binding over the engine's own Functions, served in-process
-        from the same runtime as the core and the MCP Server. The full design — shell, dark-theme
-        Roboto tokens, per-kind editor bodies and interaction conventions — is carried inline in
-        this Interface's binding (designSystem, shell, tree, perKind, conventions); the React
-        components under src/ui replicate it (theme.js holds the tokens, styles.css the global
-        chrome)."
+        from the same runtime as the core and the MCP Server. How it looks and flows — colours, type, layout, navigation and every screen —
+        is decided in design/ (the Design canvas plus short notes), the single source of truth for
+        the Console's design; this model carries the Functions the screens call and the rules any
+        implementation must keep (the binding's conventions). The React components under src/ui
+        replicate both (theme.js holds the tokens, styles.css the global chrome)."
       serves: Modeler
       binding:
-        tree: "Every Contour System is a root node, expanded progressively (collapsed by default). Each
-          expandable row has two click targets: a chevron (› rotating 0°→90°) that toggles
-          expand/collapse, and the label that selects the element (opens its editor) and opens its
-          branch (never collapses — only the chevron collapses). Directly under an expanded System
-          sits a grouping selector — a two-tab row, 'By Actor' and 'By Component', scoped to that
-          System — that chooses how the System's Functions are nested: 'By Actor' (the default)
-          nests each Actor over the Functions it uses; 'By Component' nests each Component over the
-          Functions it performs. Both groupings are built from the one light System scope (an
-          Actor's uses and a Component's performs are both carried there), so switching tabs needs
-          no further fetch and does not change which element is selected. After the grouping branch
-          come four always-present group nodes (Data Objects, Events, Requirements, Guardrails),
-          each showing a count, regardless of the active tab. Actor → the Functions it uses;
-          Component → the Functions it performs; Group node → its members. Leaves (Function, Data
-          Object, Event, Requirement, Guardrail) have no chevron; clicking only selects. Every
-          actionable row carries a status dot (green complete / amber has gaps / red wrong); a
-          System's dot is the worst of everything under it. Each expanded branch ends with a '+ Add'
-          row (in 'By Actor', '+ Function' adds a Function to the open Actor; in 'By Component' the
-          Component branch lists performed Functions read-only, as allocation is edited on the
-          Component); a legend and '+ New System' sit at the foot. A filter box sits at the top of
-          the tree, above the first System: typing narrows the tree to the elements whose names
-          contain the text (any case) and the branches leading to them, opened while the filter is
-          on; a clear button and Escape empty it, and a line under the box says how many elements
-          match, and that Systems not yet opened are matched by name only. It is presentation over
-          the scope already loaded and makes no engine call."
-        view: Business view
-        shell: "Three panes under a top bar. Top bar: Contour mark and product name, a breadcrumb trail
-          (System › Actor or Component, depending on the active grouping › element), a right-aligned
-          'Check model' button showing live contradictions/gaps counts, and a 'Business view' badge.
-          Left: Tree (280px). Center: Editor (flex, per kind). Right: Inspector (320px)."
         style: Web UI
-        layout: "Three panes under a top bar: model tree (left, 280px), per-kind form editor (center, flex),
-          inspector (right, 320px)."
-        perKind:
-          Actor: A Uses list of the Functions the Actor uses (each a row with a status dot, opening that
-            Function), plus '+ New Function for this Actor'.
-          System: "Four count cards: Actors, Functions, Data Objects, Events."
-          Function: "Steps (ordered main path: one verb consumes/calls/uses/reads/modifies/produces + one
-            target; verb dropdown shows the bare verb, the target dropdown is scoped to what that
-            verb may reach — calls to a same-Component Function, uses to Interface/Function grouped
-            by System own-first, reads/modifies to a Data Object of this Component, produces to an
-            Event of this Component, and consumes to an Event grouped by System: every Event in the
-            model, labelled with its owning Component and grouped under its System, with this
-            System's own Events listed first — because a consumes step subscribes to an Event
-            another Component produces, usually in another System, so the dropdown is never scoped
-            to the own System). The uses and consumes target pickers are type-in searchable
-            comboboxes (see conventions: Searchable picker) because their option lists span every
-            System and can grow long; the shorter calls/reads/modifies/produces pickers are plain
-            selects. Outcome mapping (becomes): resolves the actual target Function and offers its
-            real outcomes (result + alternatives), plus Unreachable for uses; each maps to one of
-            this Function's own outcomes, unmapped continues the main path. Outcomes: the main
-            result (green) and named alternatives (amber) with a plain-language when and optional
-            effects. Business rules: behavior prose. Data it touches: chips derived from
-            reads/modifies. Exposed by: a read-only panel listing the Interfaces that expose this
-            Function (derived from each Interface's exposes), each row showing the Interface name,
-            who it serves and its binding style, and opening that Interface when clicked; a Function
-            no Interface exposes reads as private. A Form/Diagram toggle switches the editor body to
-            a read-only Diagram View of the element's graph (see conventions)."
-          Component: The Component's description, the Functions it performs, the Data Objects it owns, the
-            Events it produces, and its rationale/requirements/guardrails.
-          Interface: "The channel's serves (the one caller it is for — an Actor of this System, or the
-            reserved word System for this System's own Components — chosen from the System's Actors
-            plus System), its binding (a style dropdown — OpenAPI / gRPC / MCP / AsyncAPI / Web UI —
-            and the free-form binding keys that style interprets, edited as key/value rows), and its
-            exposes: the Functions it makes reachable, each a block with the Function name (chosen
-            from the System's Functions), an operation string, a request shape and a per-outcome
-            responses map. The request is edited with the same universal shape editor Data Objects
-            and Events use (see conventions: Shape editor), scoped so a reference may only name a
-            Data Object the Interface's own Component owns (contour.md §3.3 check 4). Each response
-            is a code plus an optional body; the body is edited with that same shape editor. The
-            exposes editor offers the target Function's real outcomes (result + alternatives) as the
-            response rows to fill in, so responses stay aligned with the Function. Because an
-            Interface sits on whichever Component performs what it exposes, the Component is shown
-            read-only (derived), never chosen here. A Form/Diagram toggle switches the editor body
-            to a read-only Diagram View of the element's graph."
-          DataObject/Event: "The universal shape editor (see conventions: Shape editor) in Contour core type
-            notation, or a link to an external spec (AsyncAPI/JSON Schema/Avro). A Data Object may
-            also define named nested types; an Event edits a single payload shape. Nested/embedded
-            objects render as their own separate block — the root shape first, then every named
-            nested type (Owner.Type) and every anonymous inline { … } shape as its own labelled
-            block — the same decomposition editing and viewing."
-          Requirement/Guardrail: Name + description definition editors (defined once, referenced by name from
-            any element).
+        view: Business view
         framework:
           name: React
           runtime: NodeJS 22.x
           version: 19.x
-        conventions: "Tree navigation with two click targets per expandable row (chevron toggles, label
-          selects+opens). Under each System a two-tab grouping selector ('By Actor' / 'By
-          Component') chooses how Functions are nested; the choice is per System and persists while
-          the System stays open; it re-nests the same light-scope data and makes no further engine
-          call. Inline-editable name, kind-specific description, and (for non-definitions) a
-          Requirements + Guardrails panel; a Save bar at the foot writes through to the core. Status
-          per element: green complete, amber has gaps, red contradicts; gaps never block a save
-          (incomplete is not invalid). The inspector shows WRONG: CONTRADICTS THE MODEL (red), STILL
-          TO FILL IN (amber gaps), and a references panel (USED BY / APPLIES TO / USED BY
-          FUNCTIONS). The top bar's Check model is the core's authoritative verdict, shown next to
-          the editor's instant local hints. Confirm-before-remove. Names resolve within the System;
-          a step or attachment refers to another element by name, never by id — except a consumes
-          step, whose target Event may belong to another System, so it is resolved by Event name
-          across the whole model (disambiguated by its owning Component/System in the picker).
-          Searchable picker: a target dropdown that can grow long — a Steps editor's uses target
-          (every Interface/Function across Systems) and its consumes target (every Event across
-          Systems) — is a type-in searchable combobox, not a plain select. It shows the current
-          value, opens a filter box on focus/click, and narrows the options as the Modeler types
-          (case-insensitive substring match over the option label, including the owning
-          Component/System text), while preserving the System grouping (an optgroup is shown only
-          while it still has a match, with its System heading). Keyboard works throughout: type to
-          filter, arrow keys to move through visible options, Enter to pick, Escape to close without
-          changing; the control is reachable and labelled for assistive tech. Choosing an option
-          stores the bare name (for consumes/produces/reads/modifies/calls) or the 'Interface /
-          Function' string (for uses), exactly as the plain select did — the search is presentation
-          only and changes no stored value, no scoping rule, and makes no further engine call. A
-          short list still behaves sensibly (the filter box simply matches everything). Shareable
-          View URL: the Console keeps the browser's address bar in step with the current view so a
-          Modeler can copy the URL and share it. The path carries the selected System and element by
-          id (so it survives renames), and query parameters carry the per-System Function grouping
-          (By Actor / By Component) and whether the center pane shows the Form or the Diagram.
-          Selecting an element, switching grouping, or toggling Form/Diagram replaces the URL in
-          place (history.replaceState) without a reload; a cross-view jump a Modeler would expect
-          Back to undo pushes a history entry, so the browser Back/Forward buttons walk the visited
-          views. On load, and on popstate (Back/Forward), the Console reads the URL and restores
-          that view: it selects the element, reveals its branch in the tree, and applies the
-          grouping and pane. An id that no longer resolves falls back to the nearest valid view —
-          the System if only the element is gone, or the model root if neither resolves — never an
-          error. Shape editor: one universal editor edits every structured shape in the model — a
-          Data Object's fields, an Event's payload, and an Interface's request and each response
-          body. A shape is a set of fields; each field has a name, a kind (basic type, enum, Data
-          Object reference, nested type, projection, inline shape, or type-notation as written), an
-          optional list suffix ([] / [1..]) and an optional flag (?), with a live 'As written in
-          Contour' preview and every nested/inline shape lifted into its own labelled block. The
-          shape is stored structurally, not as an opaque string: a field maps to its type-notation
-          string, and an inline { … } shape is extracted into a real nested object rather than kept
-          as a string — so a request stored as { id: uuid } is the object { id: \"uuid\" }, and a
-          response body { code: 200, body: \"Order { id, status }\" } keeps body as a shape. When a
-          shape is used inside an Interface (a request or a response body), reference options are
-          scoped to the Data Objects the Interface's own Component owns (contour.md §3.3 check 4);
-          Data Object and Event schemas may reference any Data Object and may define named nested
-          types, and may instead link to an external spec. The Function editor's Exposed by panel
-          and the Interface editor's exposes list are two views of the same exposes relationship:
-          editing an Interface's exposes is authoritative, and a Function's Exposed by panel is
-          derived read-only from it, so the two never disagree. An Interface's serves names exactly
-          one caller and must resolve to an existing Actor of the System or the reserved word
-          System; the Component an Interface sits on is derived from what it exposes, never chosen.
-          A Data Object's or Event's schema, and an Interface's request and response bodies, are
-          rendered as separate blocks (root first, then each nested/inline shape as its own block) —
-          the same decomposition when editing and when viewing. For non-definition elements a
-          Form/Diagram toggle switches the center pane to a read-only Diagram View of the element's
-          graph. The Diagram View has zoom, fit and full-screen controls: zoom in, zoom out, reset
-          to 100%, fit-to-view (scale and centre the whole diagram), and expand to full screen (and
-          back); the Modeler can also drag to pan when the diagram overflows its frame. Wheel zoom
-          is smooth and eased — proportional to the scroll amount, not a fixed jump — and keeps the
-          point under the pointer fixed. Dragging to pan never selects the diagram's label text
-          (text selection is suppressed on the diagram surface, and any selection a drag starts is
-          cleared), so panning stays clean. The view opens with nothing highlighted; selecting a
-          node highlights that node and its downstream path — following the relationships in their
-          direction, in full depth (the transitive closure of outgoing edges), each reached node and
-          the edge reaching it at full strength, nothing dimmed. Upstream nodes that point at the
-          selected one are not highlighted. A single click (press and release without dragging) is
-          what selects a node or, on empty canvas, clears the selection; clicking the selected node
-          again also clears it. Zoom, pan, full screen and highlight are presentation over the graph
-          the engine already returned — they re-derive no structure and make no further engine call.
-          For a stored element (not a Requirement/Guardrail definition) a third tab beside Form and
-          Diagram, History, is View Element History: it lists the element's versions newest first —
-          version number, when, who wrote it and its change note, with a removed element's final
-          version marked as the removal — and compares two of them, by default the latest with the
-          one before, the Modeler picking any other pair. Each change is shown by what it touched (a
-          record field, a renamed name, a moved System, an added or removed relationship, a single
-          step), whether it was added, removed or changed, its value and what it means for the code.
-          A version written by a committed Change Set is labelled with it — 'via Change Set' and the
-          Change Set's title — and the label links to the System's Changes tab with that Change Set
-          open (shareable as ?v=changes&cs=<id>), so the version is read as part of the whole change
-          it belonged to. The tab is shareable like the others (?v=history) and read-only: it makes
-          no write and offers no restore. On a System, a further tab, Changes, is Review Change Set:
-          it lists the System's Change Sets newest first — title, ticket, status, who opened it and,
-          for a draft, what it stages — and opening one shows it before and after: each touched
-          element and definition with what changed, its value and what it means for the code, any
-          element healed by a commit marked as cascaded, the elements in every System that reference
-          a changed definition, and for a draft whether it would commit — the contradictions it
-          would introduce and the gaps it would open. Shareable as ?v=changes. Read-only: the
-          Console neither stages, commits nor abandons; those go through the Contour MCP Server. In
-          the Diagram View, history mode is chosen from a Change Set selector above the diagram
-          ('History: off' by default); it is shareable as ?v=diagram&cs=<id>. Marks use the existing
-          tokens — green (added), red (removed), amber (changed) as node outline and edge colour —
-          plus a '+ ', '− ' or '~ ' label prefix, dashed lines for removed relationships and a
-          legend strip under the diagram that never covers a node, so nothing relies on colour
-          alone. Selection highlight, zoom, pan and full screen work the same in history mode. Save
-          is a split button: Save (the default) writes directly to the current baseline — or, while
-          a Change Set is active, stages into it; its menu offers Start a new Change Set…, which
-          asks for a title, an optional ticket and the Modeler's name (remembered in the browser)
-          and makes the new Change Set active. A projection selector in the top bar ('Viewing:
-          Baseline ▾') lists the System's open drafts and committed Change Sets; selecting an open
-          draft makes it active (anyone may work in any open draft until proper authentication
-          exists), selecting a committed one shows a read-only projection over the current baseline.
-          The tree, editor, inspector, Check model and Diagram all read through the selection — the
-          tree and editor show the draft's staged records at once, the inspector's 'used by' and
-          other derived relationships stay the baseline's until commit (said in the banner), and
-          Check model on a draft runs the full preview; tree rows carry the +, − and ~ marks in
-          green, red and amber, and a removed element stays where it was in the tree, struck through
-          and marked −; the editor shows the open Change Set's own mark on the element and, for a
-          committed projection, a read-only note. An active draft shows a banner under the top bar
-          with its title, how many changes it stages, Commit and Revert; Revert asks for
-          confirmation and then deletes the draft. The selection is shareable as ?cs=<id> on any
-          view; the Diagram's History selector and the Changes tab select the same Change Set."
+        design: "design/ — the Meanings design: the Design canvas (canvas/, editable click-through
+          artboards, the visual source of truth) and short notes for what a picture cannot say
+          (shell.md, tree.md, editors.md, home.md, conventions.md). Layout, navigation, labels and
+          flows are decided there, not in this model; a change to them is made in design/ first
+          and then carried into the implementation. This model keeps the Functions the screens
+          call, what each ending means, and the rules below. Where the two ever disagree about how
+          something looks or flows, design/ wins; where they disagree about what a Function does,
+          this model wins."
         designSystem:
-          font: Roboto (400/500/700), system-ui fallback; monospace (ui-monospace, Menlo, Consolas) for the
-            schema notation preview
-          theme: Dark mode
-          radius: 4px on controls/cards, 16–18px on chips/badges, 50% on icon buttons
-          tokens:
-            red: "#e57373 (wrong / contradicts)"
-            text: "#ffffff (primary)"
-            amber: "#ffa726 (has gaps)"
-            green: "#66bb6a (complete)"
-            panel: "#1e1e1e (cards, grouped field blocks)"
-            accent: "#90caf9 (links, selection, Contour mark, Requirement chips, highlighted diagram node/edge)"
-            purple: "#ce93d8 (Guardrail chips)"
-            topBar: "#272727 (header)"
-            textDim: rgba(255,255,255,0.7) (labels, secondary)
-            hairline: rgba(255,255,255,0.12) (borders)
-            background: "#121212 (app, sidebars)"
-            inputBorder: rgba(255,255,255,0.23) (field outlines)
-          styling: Hand-built inline design tokens (no component library); tokens in src/ui/theme.js, global
-            chrome in src/ui/styles.css
-          controls: 40px tall single-line, 36px in dense rows; floating labels sit on the field border on the
-            panel/background colour; the Diagram View's zoom/fit/full-screen controls are a small
-            cluster of icon buttons overlaid on the diagram frame. A searchable picker is a 40px
-            control showing the current value with a search/▾ affordance; its open popover is a
-            panel-coloured card with a text filter row on top and a scrollable grouped option list
-            below (System headings as muted optgroup labels), the highlighted option in the accent
-            colour.
+          source: "design/canvas/ — Main.dc.html is the design-system sheet (colour tokens, type, radii,
+            control sizes, chips, the searchable picker); every other artboard is one screen
+            composed from it. This model does not restate those values: an implementation rebuilt
+            from it reproduces that canvas (nodejs: src/ui/theme.js, styles.css)."
+        conventions: "Rules any implementation of this Interface must keep, wherever the design
+          places them. An element refers to another by name, never by id; names resolve within the
+          System, except a consumes step, whose target Event may belong to another System and so
+          resolves by Event name across the whole model. Gaps never block a save (incomplete is not
+          invalid); only a contradiction is refused. Save writes to the current baseline, or stages
+          into the active Change Set. Removing anything asks for confirmation. Check model is the
+          core's authoritative verdict; the editor's instant local checks are hints only. A
+          Function's 'Exposed by' is derived from the Interfaces' exposes, which are authoritative,
+          so the two never disagree; an Interface's serves names exactly one caller (an Actor of the
+          System or the reserved word System) and the Component it sits on is derived, never chosen;
+          its request and response shapes may reference only Data Objects its own Component owns.
+          Grouping the tree, filtering it, and diagram zoom, pan, highlight and full screen are
+          presentation over data already returned and make no further engine call. History and
+          Changes are read-only: they make no write and offer no restore. Everything is read
+          through the selected Change Set (baseline, an open draft, or a committed one); the
+          inspector's derived relationships stay the baseline's until a draft commits. A selection
+          — view, Change Set — is shareable in the URL. Change marks (added, removed, changed)
+          never rely on colour alone."
       exposes:
         - Explore Models
         - Open Model
@@ -992,6 +821,9 @@ System:
         - Define Requirement or Guardrail
         - View Element History
         - Review Change Set
+        - Review Bundle Application
+        - View System Home
+        - View Workspace
         - Start Change Set
         - Commit Change Set In View
         - Revert Change Set In View
@@ -1520,6 +1352,116 @@ System:
         - Graph Derives Only From Stored State
         - Gaps Never Block An Export
         - Draft Never Read As Current
+    - name: View System Home
+      description: "Shows the Modeler one System at a glance: how sound the model is, what to fix next,
+        which Change Set is open, where the code stands, and which neighbour Systems it affects or
+        depends on."
+      steps:
+        - calls: Check Model
+          becomes:
+            System Not Found: No Such System
+        - calls: List Change Sets
+        - calls: List Component Baselines
+        - calls: Resolve Bundle Application
+          becomes:
+            System Not Found: No Such System
+            No Such Change Set: No Such Change Set
+        - calls: Export Graph
+          becomes:
+            Not Found: No Such System
+            No Such Change Set: No Such Change Set
+      result: Viewed
+      alternatives:
+        No Such System: No System has this id.
+        No Such Change Set: The Change Set chosen as the projection no longer exists; the screen reads the current model.
+      behavior: "Reads the System through five calls and composes them; it stores nothing. Check Model
+        gives the verdict: contradictions are Wrong, gaps are Gaps, and every finding keeps the
+        checker's top-down and bottom-up next steps. Complete is the elements with neither. The
+        attention queue lists wrong before gap, then by how many elements a fix touches, and each
+        row's Fix opens that element. Unused Bundles are the Bundles Resolve Bundle Application
+        returns with nothing applied. List Change Sets supplies the active Change Set and its
+        touched-element counts. List Component Baselines supplies each of this System's
+        Components' recorded revision and its age; a Component with no baseline says so, and the
+        screen never claims the code matches or was verified, because the engine records a
+        baseline, not a verification. Export Graph with the systems view supplies the Systems
+        this one depends on or is used by, each marked half-open when only one side is modeled.
+        The health shown for a neighbour is the counts the Workspace already holds. Only this
+        System's own Components, findings and Change Sets appear in the lists; other Systems
+        appear only as Connected Systems. With a Change Set selected the screen reads through it
+        and marks what the draft adds, changes or removes."
+      requirements:
+        - Readable By Business Users
+        - Works In A Browser
+        - A Draft Is Read Where It Is Worked On
+      guardrails:
+        - Presents The Model It Never Invents
+        - Read-only function
+    - name: View Workspace
+      description: "Shows the Modeler every System they can open, with how sound each is, the active
+        Change Sets, and one attention queue across Systems."
+      steps:
+        - calls: Search Specifications
+        - calls: Check Model
+          becomes:
+            System Not Found: No Such System
+        - calls: List Change Sets
+        - calls: Export Graph
+          becomes:
+            Not Found: No Such System
+      result: Viewed
+      alternatives:
+        No Such System: A System listed meanwhile was removed; its card is dropped.
+      behavior: "Lists the Systems with Search Specifications, then fills each card with that System's
+        Check Model verdict (wrong, gaps, complete counts), its active Change Set from List Change
+        Sets, and its dependencies from Export Graph with the systems view. Cards fill in as
+        their results arrive, in the order the Modeler can see them, and a System not yet read
+        shows only its name; a verdict is never guessed. The attention queue merges the findings
+        of the Systems read so far, wrong before gap. A neighbour System that is half-open is
+        shown with only its side modeled. Selecting a card or a queue row opens that System's
+        Home (View System Home) or the element in its editor."
+      requirements:
+        - Readable By Business Users
+        - Works In A Browser
+        - Tree Loads Without Per-Element Fetches
+      guardrails:
+        - Presents The Model It Never Invents
+        - Read-only function
+    - name: Review Bundle Application
+      description: "Shows the Modeler how Bundles are applied across a System: pick a Bundle to see every
+        element and Component it binds and by which path, or pick a Component to see every Bundle
+        that binds it. The view is read-only; Bundles are edited in their own editor."
+      steps:
+        - calls: Resolve Bundle Application
+          becomes:
+            System Not Found: No Such System
+            Bundle Not Found: No Such Bundle
+            No Such Change Set: No Such Change Set
+        - calls: Retrieve Bundle
+          becomes:
+            Not Found: No Such Bundle
+      result: Reviewed
+      alternatives:
+        No Such System: No System has this id.
+        No Such Bundle: The Bundle chosen no longer exists; the view returns to the whole System.
+        No Such Change Set: The Change Set chosen as the projection no longer exists; the view reads the current model.
+      behavior: "Opened from a Bundle's editor ('Applied to') or from the System's 'Bundles' group in the
+        tree. The view has two readings over one answer, chosen by a two-tab selector: 'By Bundle'
+        lists each Bundle with its members (Requirements and Guardrails), the Bundles it includes,
+        and the elements it applies to, grouped by Component; 'By Component' is a matrix — a row
+        per Component, a column per Bundle — whose cell is filled when the Bundle binds the
+        Component, and selecting a cell shows the path (direct, via an included Bundle, via the
+        System, or via a served Actor). A Bundle that applies to nothing is flagged Unused. Global
+        Bundles are marked and listed apart from the System's own. Selecting an element or Component
+        opens its editor; selecting a Bundle opens its Bundle editor. While a Change Set is active
+        the view reads through it and marks each Bundle, element and path the draft adds, changes or
+        removes. Nothing is edited here."
+      requirements:
+        - Readable By Business Users
+        - Works In A Browser
+        - Effective Set Keeps Provenance
+        - A Draft Is Read Where It Is Worked On
+      guardrails:
+        - Presents The Model It Never Invents
     - name: Filter Model Tree
       description: Lets the Modeler narrow the model tree by typing part of a name, so one element in a
         large model can be found without expanding branch after branch. The tree then shows only
@@ -1661,7 +1603,7 @@ System:
         System and the elements that belong to it. The Functions can be grouped two ways, chosen per
         System with a view selector: 'By Actor' nests each Actor over the Functions it uses, and 'By
         Component' nests each Component over the Functions it performs; either way the System's Data
-        Objects, Events, Requirements and Guardrails follow as group nodes. The tree is a light
+        Objects, Events, Requirements, Guardrails and Bundles follow as group nodes. The tree is a light
         index only — it carries each Actor's and Function's uses, each Component's performs, and
         each element's requirements and guardrails — the Requirement/Guardrail definitions it
         references are resolved in one batch call each, and a full record is loaded one element at a
@@ -1678,6 +1620,7 @@ System:
         - calls: Resolve Guardrails
           becomes:
             No Such Change Set: No Such Change Set
+        - calls: Search Bundles
         - calls: List Change Sets
       result: Opened
       alternatives:
@@ -1691,7 +1634,9 @@ System:
         performs, and each element's requirements and guardrails. The Requirement and Guardrail
         definitions those lists reference are then resolved in two batch calls — Resolve
         Requirements and Resolve Guardrails, one set-membership query each — not one Search per
-        name, so opening a model issues a fixed, small number of requests. Under each System the
+        name. The Bundles group is filled by one Search Bundles call for the System, which
+        returns its own Bundles and the global ones. Opening a model issues a fixed, small number
+        of requests. Under each System the
         Modeler chooses how the Functions are grouped with a view selector: 'By Actor' nests each
         Actor over the Functions it uses (the default), and 'By Component' nests each Component over
         the Functions it performs; both are drawn from the same light scope, so switching between
@@ -1916,6 +1861,40 @@ System:
         by several paths is one entry listing each; a member of a global Bundle is named with its
         Bundle. With a draft Change Set named, the set is read over the draft applied and rolled
         back.
+      requirements:
+        - Effective Set Keeps Provenance
+        - Guardrails Follow Containment
+        - A Draft Is Read Where It Is Worked On
+      guardrails:
+        - Read-only function
+        - Draft Never Read As Current
+    - name: Resolve Bundle Application
+      description: "Returns, for a System, where each Bundle it reaches is applied: for every Bundle, the
+        elements it binds and the path by which it reaches each; and for every Component, the Bundles
+        that bind it. One answer serves both the by-Bundle and the by-Component reading."
+      steps:
+        - reads: Contour Element
+        - reads: Contour Record
+        - reads: Contour Relationship
+        - reads: Contour Bundle
+        - reads: Contour Bundle Member
+        - reads: Contour Bundle Include
+        - reads: Contour Change Set
+        - reads: Contour Staged Change
+      result: Resolved
+      alternatives:
+        System Not Found: No System has this id.
+        Bundle Not Found: A Bundle name was given and the System reaches no Bundle of that name.
+        No Such Change Set: No Change Set has the id given to read through.
+      behavior: A Bundle applies to an element when the element names it, when an included Bundle that the
+        element names holds it (each hop of the include chain is listed in the path), or when it
+        applies to what contains the element — its System or its Component — and the element
+        inherits Guardrails from it. A Component is bound by a Bundle when the Bundle applies to
+        the Component itself, to its System, or through an Interface it exposes that serves an
+        Actor the Bundle applies to. A Bundle no element names is still returned, with an empty
+        appliedTo, so the Modeler sees it is unused. A Bundle reached by several paths is one
+        entry listing each path. With a Change Set named, the answer is read over the draft applied
+        and rolled back, never the current model.
       requirements:
         - Effective Set Keeps Provenance
         - Guardrails Follow Containment
@@ -2868,6 +2847,7 @@ Actor:
       - Search Bundles
       - Resolve Bundles
       - Resolve Effective Set
+      - Resolve Bundle Application
     requirements:
       - Reaches The System As Tools
   - name: Git Host
@@ -2889,6 +2869,9 @@ Actor:
       - Define Requirement or Guardrail
       - View Element History
       - Review Change Set
+      - Review Bundle Application
+      - View System Home
+      - View Workspace
       - Start Change Set
       - Commit Change Set In View
       - Revert Change Set In View

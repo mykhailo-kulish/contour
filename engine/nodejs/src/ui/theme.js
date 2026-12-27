@@ -1,7 +1,6 @@
-// Design tokens lifted from the Modeler Editor mockup (meanings-template.zip,
-// Main.dc.html). The mockup carries its precise values in inline styles; these
-// constants are the single source so every component replicates them faithfully
-// rather than copying literals around.
+// Design tokens for the Meanings UI. The visual source of truth is the Design canvas
+// (engine/design/canvas, Main.dc.html); these constants replicate its values so every
+// component uses one set rather than copying literals around.
 
 export const C = {
   bg: "#121212", // app background / sidebars
