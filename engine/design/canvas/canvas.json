@@ -1,0 +1,171 @@
+{
+  "v": 3,
+  "attachments": {},
+  "boards": {
+    "Actor.dc.html": {
+      "h": 815,
+      "is_interactive": true,
+      "title": "Actor editor",
+      "w": 1440,
+      "x": 0,
+      "y": 2132
+    },
+    "Bundle.dc.html": {
+      "h": 1030,
+      "is_interactive": true,
+      "title": "Bundle editor",
+      "w": 1440,
+      "x": 1520,
+      "y": 4789
+    },
+    "ChangeSet.dc.html": {
+      "h": 928,
+      "is_interactive": true,
+      "title": "Active Change Set",
+      "w": 1440,
+      "x": 1520,
+      "y": 6874
+    },
+    "Changes.dc.html": {
+      "h": 815,
+      "is_interactive": true,
+      "title": "Changes tab",
+      "w": 1440,
+      "x": 0,
+      "y": 6874
+    },
+    "DataObject.dc.html": {
+      "h": 1602,
+      "is_interactive": true,
+      "title": "Data Object editor",
+      "w": 1440,
+      "x": 1520,
+      "y": 3067
+    },
+    "Diagram.dc.html": {
+      "h": 815,
+      "is_interactive": true,
+      "title": "Diagram view",
+      "w": 1440,
+      "x": 0,
+      "y": 5939
+    },
+    "Function.dc.html": {
+      "h": 2012,
+      "is_interactive": true,
+      "title": "Function editor",
+      "w": 1440,
+      "x": 1520,
+      "y": 0
+    },
+    "History.dc.html": {
+      "h": 815,
+      "is_interactive": true,
+      "title": "History tab",
+      "w": 1440,
+      "x": 1520,
+      "y": 5939
+    },
+    "Interface.dc.html": {
+      "h": 1491,
+      "is_interactive": true,
+      "title": "Interface editor",
+      "w": 1440,
+      "x": 0,
+      "y": 3067
+    },
+    "Main.dc.html": {
+      "h": 1400,
+      "title": "Design system",
+      "w": 1440,
+      "x": 0,
+      "y": 0
+    },
+    "Requirement.dc.html": {
+      "h": 815,
+      "is_interactive": true,
+      "title": "Requirement editor",
+      "w": 1440,
+      "x": 0,
+      "y": 4789
+    },
+    "System.dc.html": {
+      "h": 815,
+      "is_interactive": true,
+      "title": "System editor",
+      "w": 1440,
+      "x": 1520,
+      "y": 2132
+    },
+    "BundleApplication.dc.html": {
+      "h": 1030,
+      "is_interactive": true,
+      "title": "Bundle application",
+      "w": 1440,
+      "x": 3040,
+      "y": 4789
+    },
+    "Home.dc.html": {
+      "h": 1030,
+      "is_interactive": true,
+      "title": "Home",
+      "w": 1440,
+      "x": 3314,
+      "y": 185
+    },
+    "BundleByBundle.dc.html": {
+      "h": 1030,
+      "is_interactive": true,
+      "title": "Bundle application, by Bundle",
+      "w": 1440,
+      "x": 4560,
+      "y": 4789
+    },
+    "Workspace.dc.html": {
+      "h": 1030,
+      "is_interactive": true,
+      "title": "Workspace home",
+      "w": 1440,
+      "x": 4834,
+      "y": 185
+    }
+  },
+  "createdOnFiles": {
+    "at": "2026-12-18T20:15:54Z",
+    "v": 1
+  },
+  "designSystems": [],
+  "launch": {
+    "view": "canvas"
+  },
+  "notes": {
+    "t1": {
+      "kind": "title1",
+      "maxW": 2960,
+      "text": "Meanings UI — contour-engine Console",
+      "w": 240,
+      "x": 0,
+      "y": -300
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "Workspace.dc.html",
+    "Home.dc.html",
+    "Function.dc.html",
+    "Actor.dc.html",
+    "System.dc.html",
+    "Interface.dc.html",
+    "DataObject.dc.html",
+    "Requirement.dc.html",
+    "Bundle.dc.html",
+    "BundleApplication.dc.html",
+    "BundleByBundle.dc.html",
+    "Diagram.dc.html",
+    "History.dc.html",
+    "Changes.dc.html",
+    "ChangeSet.dc.html"
+  ],
+  "pages": [],
+  "title": "Meanings UI design"
+}

@@ -1,5 +1,5 @@
 /* Global styling for the Meanings Modeler Editor (business view).
-   Values replicated from meanings-template.zip (Main.dc.html <helmet>). */
+   Values come from the Design canvas (engine/design/canvas, Main.dc.html). */
 :root {
   color-scheme: dark;
 }
