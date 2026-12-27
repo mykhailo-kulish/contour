@@ -1387,7 +1387,13 @@ System:
         this one depends on or is used by, each marked half-open when only one side is modeled.
         The health shown for a neighbour is the counts the Workspace already holds. Only this
         System's own Components, findings and Change Sets appear in the lists; other Systems
-        appear only as Connected Systems. With a Change Set selected the screen reads through it
+        appear only as Connected Systems. Recent Change Sets are the latest from List Change Sets:
+        title, status (draft, committed, implemented), who opened it and when; the engine keeps
+        no System-wide feed of single edits, so the screen shows none and labels nothing 'agent'
+        or 'inferred'. Three starting points sit on the screen: Start a Change Set (Start Change
+        Set), Model a new Function (adds a Function to an Actor), and Ask your agent, which only
+        offers prompts to copy — for describing a change or reading a repository through the MCP
+        Server — and calls nothing itself. With a Change Set selected the screen reads through it
         and marks what the draft adds, changes or removes."
       requirements:
         - Readable By Business Users
