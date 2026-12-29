@@ -837,7 +837,6 @@ System:
         - Works In A Browser
         - Readable By Business Users
         - Reaches The System As A Console
-      view: Business view
       requirements:
         - Shareable View URL
   functions:
