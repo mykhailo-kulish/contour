@@ -158,6 +158,21 @@ A provider missing what it needs is treated as none, and the panel says why. Rou
 [`design/assistant.md`](design/assistant.md) and the model's `Ask The Assistant`,
 `Run Assistant Skill` and `Read Assistant Settings`.
 
+## Loading a YAML record
+
+`nodejs/scripts/ingest.mjs` loads a Contour v0.7 YAML file into a running engine through its MCP server,
+and is safe to run again (it updates what is stored). It takes a System file (the System, its Actors,
+Requirements and Guardrails), a global Bundle file from `bundles/`, or both:
+
+```bash
+cd nodejs && npm install
+node scripts/ingest.mjs ../../bundles/owasp.yaml http://localhost:8000/mcp
+node scripts/ingest.mjs ../contour-engine.yaml http://localhost:8000/mcp
+```
+
+Load the Bundles a System names before the System. A `Neighbour` block is not stored; model that
+System in its own file. The run ends with the engine's own Check Model result.
+
 ## Using the engine
 
 The usual way to use the engine is **bottom-up**: point an agent at a real
