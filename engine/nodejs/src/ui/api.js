@@ -142,6 +142,8 @@ export const api = {
   startChangeSet: (payload) => call("POST", `/change-sets`, payload),
   commitChangeSet: (id) => call("POST", `/change-sets/${encodeURIComponent(id)}/commit`, {}),
   revertChangeSet: (id) => call("DELETE", `/change-sets/${encodeURIComponent(id)}`),
+  // View System Home — one System at a glance (read-only).
+  systemHome: (systemId, cs) => call("GET", `/systems/${encodeURIComponent(systemId)}/home` + (cs ? `?cs=${encodeURIComponent(cs)}` : "")),
   // Read Assistant Settings / Run Assistant Skill (Ask The Assistant): read-only; ask false only builds the prompt.
   assistantSettings: () => call("GET", `/assistant/settings`),
   assistantRun: (payload) => call("POST", `/assistant/run`, payload),

@@ -14,6 +14,7 @@ import { BundleMembers, DefinitionMeta, ResolvedContents } from "./DefinitionEdi
 import { DiagramView } from "./DiagramView.jsx";
 import { HistoryView } from "./HistoryView.jsx";
 import { ChangeSetsView } from "./ChangeSetsView.jsx";
+import { HomeView } from "./HomeView.jsx";
 import { AddButton } from "./primitives.jsx";
 import { writeSteps, writeAlternatives, writeSchema, writeBinding, writeExposes, fmtType } from "../model.js";
 
@@ -120,6 +121,8 @@ export function Editor({
   // Projection: `readOnly` for a committed Change Set (or an element it removed); `draftTitle` while a
   // Change Set is active (Save stages into it); `onStartChangeSet(payload|null)` opens a new one.
   readOnly = false, readOnlyReason = "", draftTitle = null, onStartChangeSet,
+  // System Home: when the model last changed (to re-read), opening a definition or a System, the assistant.
+  homeStamp, onOpenSystem, onAssistant,
 }) {
   const [buf, setBuf] = useState(element);
   const [dirty, setDirty] = useState(false);
@@ -139,6 +142,10 @@ export function Editor({
   // A diagram exists only for real stored elements (not Requirement/Guardrail
   // definition pseudo-elements, which carry "req:"/"gr:" ids and no graph).
   const hasDiagram = !isDef(kind) && !!buf.id;
+  // A System opens on its Home; its form is the "Details" tab. Every other element opens on its form.
+  const isSystem = kind === "System" && !!buf.id;
+  const showHome = isSystem && view === "form";
+  const showForm = isSystem ? view === "details" : view === "form";
 
   const buildPayload = () => ({
     element: { id: buf.id || undefined, name: buf.name, elementType: kind, systemId: kind === "System" ? null : buf.systemId },
@@ -177,7 +184,7 @@ export function Editor({
 
       {hasDiagram && (
         <div style={{ display: "flex", gap: 2, alignSelf: "flex-start", background: C.panel, border: `1px solid ${C.line}`, borderRadius: 4, padding: 2 }}>
-          {[["form", "Form"], ["diagram", "Diagram"], ["history", "History"], ...(kind === "System" ? [["changes", "Changes"]] : [])].map(([v, label]) => (
+          {[...(isSystem ? [["form", "Home"], ["details", "Details"]] : [["form", "Form"]]), ["diagram", "Diagram"], ["history", "History"], ...(kind === "System" ? [["changes", "Changes"]] : [])].map(([v, label]) => (
             <button
               key={v}
               type="button"
@@ -201,7 +208,23 @@ export function Editor({
 
       {view === "changes" && kind === "System" && buf.id && <ChangeSetsView systemId={buf.id} openId={openChangeSet} onOpenId={onOpenChangeSet} onGoTo={onGoTo} kindOf={(id) => elementsById?.[id]?.kind} />}
 
-      {view === "form" && (
+      {showHome && (
+        <HomeView
+          systemId={buf.id}
+          changeSetId={openChangeSet}
+          stamp={homeStamp}
+          actors={Object.values(elementsById || {}).filter((x) => x.kind === "Actor")}
+          onOpen={onOpen}
+          onOpenDef={onOpenDef}
+          onOpenSystem={onOpenSystem}
+          onOpenChangeSet={onOpenChangeSet}
+          onStartChangeSet={onStartChangeSet}
+          onNewFunction={onNewFunction}
+          onAssistant={onAssistant}
+        />
+      )}
+
+      {showForm && (
       <>
       {readOnly && (
         <div role="note" style={{ fontSize: 13, color: C.amber, background: C.amberBg, borderRadius: 4, padding: "8px 12px" }}>

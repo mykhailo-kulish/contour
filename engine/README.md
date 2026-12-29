@@ -118,6 +118,22 @@ docker compose down -v
 The composition builds `./nodejs`; see [`nodejs/`](nodejs/) for that
 implementation's own sources, Dockerfile and developer workflow.
 
+## System Home and the sample model
+
+Selecting a System opens its **Home** (the first tab; the form is under **Details**): the verdict in a
+sentence; Wrong, Gaps, Complete and Unused Bundles; three starting points (Start a Change Set,
+Model a new Function, Ask the assistant); the attention queue with the checker's top-down and
+bottom-up next steps and a Fix button that opens the element; and, beside it, the open Change Set,
+each Component's recorded code baseline (a record, not a verification), Connected Systems and recent
+Change Sets. It is read-only: `GET /bff/systems/:id/home` composes Check Model, List Change Sets,
+the Component baselines and the systems dependency view, and stores nothing. See
+[`design/home.md`](design/home.md).
+
+On the first start with no System stored, the engine loads a small **sample model** (Order Management,
+beside a Payments System it depends on, with a few deliberate gaps, one contradiction, a draft Change
+Set and a baseline) so the Console opens on something to read. It never loads into an engine that
+already holds a System. `CONTOUR_SAMPLE_MODEL=0` turns it off.
+
 ## Assistant (read-only, off by default)
 
 The Console's **Assistant** panel runs the existing Contour skills (`skills/`) read-only. It

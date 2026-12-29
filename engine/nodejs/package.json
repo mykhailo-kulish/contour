@@ -15,7 +15,7 @@
     "dev:ui": "vite",
     "start": "node dist/server/main.js",
     "migrate": "node dist/server/migrate.js",
-    "test": "node --test --import tsx tests/*.test.ts"
+    "test": "node --test --test-concurrency=1 --import tsx tests/*.test.ts"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-runtime": "^3.1198.0",

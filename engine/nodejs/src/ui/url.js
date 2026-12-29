@@ -10,7 +10,7 @@
 //   ?cs=<changeSetId>                      → every view projected through that Change Set (a draft
 //                                            overlaid and active, a committed one marked, read-only)
 //   ?g=component                           → the System's Functions grouped By Component (default: actor, omitted)
-//   ?v=diagram | ?v=history | ?v=changes   → the center pane shows the Diagram, the History, or (a System) its Change Sets (default: form, omitted)
+//   ?v=diagram | ?v=history | ?v=changes | ?v=details → the center pane shows the Diagram, the History, or (a System) its Change Sets or its Details (default: the form, and for a System its Home; omitted)
 //
 // Elements are referenced by id so a link survives renames. Grouping and pane
 // are only meaningful for an element view, so they are dropped otherwise.
@@ -20,7 +20,7 @@ export function buildUrl(view) {
   if (!view) return "/";
   const q = [];
   if (view.grouping === "component") q.push("g=component");
-  if (["diagram", "history", "changes"].includes(view.pane)) q.push(`v=${view.pane}`);
+  if (["diagram", "history", "changes", "details"].includes(view.pane)) q.push(`v=${view.pane}`);
   if (view.changeSet) q.push(`cs=${encodeURIComponent(view.changeSet)}`);
   const qs = q.length ? "?" + q.join("&") : "";
   if (view.defKind && view.defId) {
@@ -42,7 +42,7 @@ export function parseUrl(loc = window.location) {
   const parts = (loc.pathname || "/").split("/").filter(Boolean);
   const params = new URLSearchParams(loc.search || "");
   const grouping = params.get("g") === "component" ? "component" : "actor";
-  const pane = ["diagram", "history", "changes"].includes(params.get("v")) ? params.get("v") : "form";
+  const pane = ["diagram", "history", "changes", "details"].includes(params.get("v")) ? params.get("v") : "form";
   const changeSet = params.get("cs") || null;
 
   if (parts[0] === "d" && ["req", "gr", "bn"].includes(parts[1]) && parts[2]) {

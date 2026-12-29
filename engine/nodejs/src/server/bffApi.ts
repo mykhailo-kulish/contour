@@ -32,6 +32,7 @@ import {
 } from "../core/errors.js";
 import * as bun from "../core/bundles.js";
 import * as assistant from "../core/assistant.js";
+import { systemHome } from "../core/home.js";
 import type { ElementRow, DefinitionRow, RelationshipRow, RecordRow } from "../core/service.js";
 
 type Marked<T> = T & { change?: string };
@@ -486,6 +487,16 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
       });
     } catch (e) {
       if (e instanceof assistant.AssistantOutcome) return reply.code(404).send({ outcome: e.outcome, detail: e.message });
+      return fail(reply, e);
+    }
+  });
+
+  // --- View System Home: one System at a glance (verdict, queue, Change Sets, baselines, neighbours). Read-only. ---
+  app.get("/bff/systems/:id/home", async (req, reply) => {
+    try {
+      return await systemHome((req.params as { id: string }).id, csOf(req));
+    } catch (e) {
+      if (e instanceof NotFound) return reply.code(404).send({ outcome: "No Such System" });
       return fail(reply, e);
     }
   });

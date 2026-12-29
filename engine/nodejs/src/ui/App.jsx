@@ -124,7 +124,7 @@ export function App() {
     const grouping = groupBy[systemId] || "actor";
     const view = { systemId, elementId: current.id, grouping };
     // The pane only matters for an element that has a diagram — or, for any element, its History.
-    if (current.id !== systemId || pane === "history" || pane === "changes") view.pane = pane;
+    if (current.id !== systemId || pane === "history" || pane === "changes" || pane === "details") view.pane = pane;
     if (openChangeSet) view.changeSet = openChangeSet;
     return view;
   }, [current, groupBy, pane, openChangeSet]);
@@ -812,6 +812,9 @@ export function App() {
             openChangeSet={openChangeSet}
             onOpenChangeSet={setOpenChangeSet}
             onGoTo={goTo}
+            homeStamp={elements}
+            onOpenSystem={selectAndReveal}
+            onAssistant={() => setAssistantOpen(true)}
           />
         )}
 
@@ -832,7 +835,7 @@ export function App() {
           />
         )}
 
-        {elements && current && !assistantOpen && (
+        {elements && current && !assistantOpen && !(current.kind === "System" && pane === "form") && (
           <Inspector wrong={inspector.wrong} gaps={inspector.gaps} refs={inspector.refs} refsTitle={inspector.refsTitle} elementId={current.id} />
         )}
       </div>

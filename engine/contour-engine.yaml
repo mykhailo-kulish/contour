@@ -1503,7 +1503,7 @@ System:
         Components' recorded revision and its age; a Component with no baseline says so, and the
         screen never claims the code matches or was verified, because the engine records a
         baseline, not a verification. Export Graph with the systems view supplies the Systems
-        this one depends on or is used by, each marked half-open when only one side is modeled.
+        this one depends on or is used by, each marked half-open when nothing is modeled behind it (no Components).
         The health shown for a neighbour is the counts the Workspace already holds. Only this
         System's own Components, findings and Change Sets appear in the lists; other Systems
         appear only as Connected Systems. Recent Change Sets are the latest from List Change Sets:

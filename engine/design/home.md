@@ -16,3 +16,12 @@ Component of this System only (revision and age, from the baseline the Component
 'Connected Systems' (Systems it depends on or is used by, each with its health and a link to
 its own home), and recent Change Sets with their status. Neither screen edits
 anything.
+
+## Implementation notes
+
+System Home is the first tab of a System in the Console (`nodejs/src/ui/components/HomeView.jsx`);
+the form is its "Details" tab (`?v=details`). It replaces the inspector while open. The Home read is
+`nodejs/src/core/home.ts`. The elements a finding "affects" are the System's own elements the checker's
+finding names; Complete is the elements none names; a half-open neighbour is one with no Components.
+The top bar's counts come from the editor's own local checks and may differ from Home's, which are the
+engine's Check Model — Check Model is the authority. Workspace (all Systems) is not built yet.

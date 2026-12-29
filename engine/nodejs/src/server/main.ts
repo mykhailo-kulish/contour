@@ -16,12 +16,16 @@ import { buildMcpServer } from "./mcp.js";
 import { registerBffApi } from "./bffApi.js";
 import { registerGitHook } from "./gitHook.js";
 import { migrate } from "./migrate.js";
+import { loadSampleModelIfEmpty } from "../core/sample.js";
 
 const PORT = Number(process.env.PORT || 8000);
 const HOST = process.env.HOST || "0.0.0.0";
 
 async function main() {
   if (process.env.CONTOUR_AUTO_MIGRATE !== "0") await migrate();
+  // First start with nothing stored: load the sample model so the Console opens on something (CONTOUR_SAMPLE_MODEL=0 turns it off).
+  try { if (await loadSampleModelIfEmpty()) console.log("Loaded the sample model (no System was stored)."); }
+  catch (e) { console.error("The sample model could not be loaded; starting empty.", e); }
 
   const app = Fastify({ logger: true });
 
