@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://mykhailo-kulish.github.io/contour/contour.schema.json",
   "title": "Contour model",
-  "description": "A Contour specification in the framework's structured-record style (Section 3) with a nested ownership hierarchy: Components nest under their System (groups), and the elements a Component owns — interfaces, functions, dataObjects, events — nest under that Component. Each Interface serves one caller (an Actor, or the reserved word `System` for this System's own Components) and exposes the Component's Functions with their operation, request and responses. Actors are top-level. Requirement and Guardrail definitions (Section 3.6) are top-level and referenced by name. A depended-on System is a top-level half-open `Neighbour` (Section 3.7). Cross-boundary edges (groups, uses, consumes, references, depends-on) and Function steps are inline by name. No IDs. Field names are camelCase, except the `depends-on` edge key, which keeps the paper's hyphenated relationship-verb spelling.",
+  "description": "A Contour specification in the framework's structured-record style (Section 3) with a nested ownership hierarchy: Components nest under their System (groups), and the elements a Component owns — interfaces, functions, dataObjects, events — nest under that Component. Each Interface serves one caller (an Actor, or the reserved word `System` for this System's own Components) and exposes the Component's Functions with their operation, request and responses. Actors are top-level. Requirement and Guardrail definitions (Section 3.6) are top-level and referenced by name; Bundles (Section 3.6) group them and are referenced by name from `bundles`. A depended-on System is a top-level half-open `Neighbour` (Section 3.7). Cross-boundary edges (groups, uses, consumes, references, depends-on) and Function steps are inline by name. No IDs. Field names are camelCase, except the `depends-on` edge key, which keeps the paper's hyphenated relationship-verb spelling.",
   "type": "object",
   "additionalProperties": false,
   "minProperties": 1,
@@ -40,6 +40,12 @@
       "items": {"$ref": "#/$defs/definition"},
       "minItems": 1,
       "description": "Record-tier Guardrail definitions (Section 3.6), referenced by name from the guardrails list of the elements they bound."
+    },
+    "Bundle": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/bundle"},
+      "minItems": 1,
+      "description": "Bundles (Section 3.6): a System's own, grouping its Requirements and Guardrails by name, or global ones whose members are written inline (the library in `bundles/`). A model refers to a global Bundle by name from `bundles`; the library is loaded alongside it, never copied in."
     },
     "Neighbour": {
       "description": "A System this model depends on, drawn half-open (Section 3.7): only the Events, Functions (name and outcomes) and Interfaces this model touches. A neighbour's Interface serves this System as its Actor, which is what lets a cross-System `uses` step resolve. The neighbour's own model holds everything else; the two meet at that Interface. Given as a single Neighbour or a list.",
@@ -86,6 +92,10 @@
     "guardrails": {
       "$ref": "#/$defs/nameList",
       "description": "Names of Guardrail definitions this element must stay inside (Section 3.6)."
+    },
+    "bundles": {
+      "$ref": "#/$defs/nameList",
+      "description": "Names of Bundles applied whole to this element (Section 3.6): every Requirement and Guardrail a Bundle holds, and in every Bundle it includes, binds as if listed here, each by its kind. A Bundle is a System Bundle of this System or a global Bundle; a name that is neither is a contradiction."
     },
     "rationale": {
       "$ref": "#/$defs/nameList",
@@ -320,7 +330,7 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["when", "effects"],
+          "required": ["when"],
           "properties": {
             "when": {
               "type": "string",
@@ -418,6 +428,7 @@
         },
         "requirements": {"$ref": "#/$defs/requirements"},
         "guardrails": {"$ref": "#/$defs/guardrails"},
+        "bundles": {"$ref": "#/$defs/bundles"},
         "rationale": {"$ref": "#/$defs/rationale"}
       },
       "description": "An Interface (Section 3): a channel on its System's boundary through which one caller reaches the Component. It declares no owning Component — it sits on whichever Component performs the Functions it exposes. A Function is external exactly when some Interface exposes it."
@@ -433,13 +444,39 @@
         "description": {"$ref": "#/$defs/description"},
         "requirements": {"$ref": "#/$defs/requirements"},
         "guardrails": {"$ref": "#/$defs/guardrails"},
-        "groups": {
+        "bundles": {"$ref": "#/$defs/bundles"},
+        "components": {
           "type": "array",
-          "items": {"$ref": "#/$defs/component"},
           "minItems": 1,
-          "description": "The Components this System groups, nested as full element objects (ownership by nesting)."
+          "items": {"$ref": "#/$defs/component"},
+          "description": "The System's Components."
+        },
+        "functions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/function"},
+          "description": "The System's Functions. Which Component performs each is the Component's `performs`."
+        },
+        "dataObjects": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/dataObject"},
+          "description": "The System's Data Objects. Which Component owns each is the Component's `owns`."
+        },
+        "events": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/event"},
+          "description": "The System's Events. Which Component produces each is the Component's `produces`."
+        },
+        "interfaces": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/interface"},
+          "description": "The System's Interfaces; each serves one caller and sits on the Component that performs what it exposes."
         }
-      }
+      },
+      "description": "The System and everything in it, as flat lists (v0.5): Components, Functions, Data Objects, Events and Interfaces are each a list here, and which Component performs, owns or produces what is stated on the Component, not by nesting. Requirements, Guardrails and Bundles listed here bind the System, and its Guardrails bind everything in it (Section 3.6)."
     },
     "actor": {
       "type": "object",
@@ -451,8 +488,14 @@
         "name": {"$ref": "#/$defs/name"},
         "description": {"$ref": "#/$defs/description"},
         "requirements": {"$ref": "#/$defs/requirements"},
-        "guardrails": {"$ref": "#/$defs/guardrails"}
-      }
+        "guardrails": {"$ref": "#/$defs/guardrails"},
+        "bundles": {"$ref": "#/$defs/bundles"},
+        "uses": {
+          "$ref": "#/$defs/nameList",
+          "description": "The Functions this Actor uses (the need). Each must be exposed by an Interface serving the Actor; the checker reports a difference either way as a gap."
+        }
+      },
+      "description": "A person, organization or other System the System serves, with distinct access. An Actor's Requirements, Guardrails and Bundles also bind every Interface that serves it, and go no further (Section 3.6)."
     },
     "component": {
       "type": "object",
@@ -465,44 +508,13 @@
         "description": {"$ref": "#/$defs/description"},
         "requirements": {"$ref": "#/$defs/requirements"},
         "guardrails": {"$ref": "#/$defs/guardrails"},
+        "bundles": {"$ref": "#/$defs/bundles"},
         "rationale": {"$ref": "#/$defs/rationale"},
-        "interfaces": {
-          "type": "array",
-          "minItems": 1,
-          "items": {"$ref": "#/$defs/interface"},
-          "description": "The Interfaces this Component provides, nested; each serves one caller."
-        },
-        "functions": {
-          "type": "array",
-          "items": {"$ref": "#/$defs/function"},
-          "minItems": 1,
-          "description": "The Functions this Component performs, nested (ownership by nesting)."
-        },
-        "dataObjects": {
-          "type": "array",
-          "items": {"$ref": "#/$defs/dataObject"},
-          "minItems": 1,
-          "description": "The Data Objects this Component owns and keeps, nested. Data that only crosses a boundary is described in a contract instead."
-        },
-        "events": {
-          "type": "array",
-          "items": {"$ref": "#/$defs/event"},
-          "minItems": 1,
-          "description": "The Events this Component produces, nested. An Event this Component only reacts to is referenced by name via `consumes`, not nested (it is owned by the producing Component)."
-        },
-        "references": {
-          "$ref": "#/$defs/nameList",
-          "description": "Names of Data Objects owned by another Component that this Component reads/references (Context-view resolution)."
-        },
-        "consumes": {
-          "$ref": "#/$defs/nameList",
-          "description": "Names of Events produced by another Component that this Component reacts to — a Context-view summary of its Functions' `consumes` first steps (Section 3.4)."
-        },
-        "depends-on": {
-          "$ref": "#/$defs/nameList",
-          "description": "Names of Components this Component depends on — a Context-view summary of its Functions' `uses` steps (Section 3.2). The relationship verb is `depends-on` (hyphenated, as in the paper), so this field key is too — the one exception to the camelCase field convention."
-        }
-      }
+        "performs": {"$ref": "#/$defs/nameList", "description": "Names of the Functions this Component performs. A Function has exactly one performer."},
+        "owns": {"$ref": "#/$defs/nameList", "description": "Names of the Data Objects this Component owns: the single home of each."},
+        "produces": {"$ref": "#/$defs/nameList", "description": "Names of the Events this Component produces. An Event has one producer."}
+      },
+      "description": "The implementation of part of a System, with one lifecycle (Section 3). Its Guardrails and Bundles' Guardrails bind what it performs, owns and produces, and the Interfaces on it (Section 3.6)."
     },
     "function": {
       "type": "object",
@@ -515,7 +527,7 @@
         "description": {"$ref": "#/$defs/description"},
         "steps": {
           "type": "array",
-          "minItems": 1,
+          "minItems": 0,
           "prefixItems": [
             {"$ref": "#/$defs/firstStep"}
           ],
@@ -539,7 +551,8 @@
           "description": "Business rules the steps and endings don't express."
         },
         "requirements": {"$ref": "#/$defs/requirements"},
-        "guardrails": {"$ref": "#/$defs/guardrails"}
+        "guardrails": {"$ref": "#/$defs/guardrails"},
+        "bundles": {"$ref": "#/$defs/bundles"}
       },
       "description": "A Function (Section 3), in business terms only. It is external when an Interface of its Component exposes it, private otherwise; it declares no inputs and carries nothing technical."
     },
@@ -554,6 +567,7 @@
         "description": {"$ref": "#/$defs/description"},
         "requirements": {"$ref": "#/$defs/requirements"},
         "guardrails": {"$ref": "#/$defs/guardrails"},
+        "bundles": {"$ref": "#/$defs/bundles"},
         "schema": {"$ref": "#/$defs/schemaField"}
       }
     },
@@ -571,8 +585,19 @@
         "description": {"$ref": "#/$defs/description"},
         "requirements": {"$ref": "#/$defs/requirements"},
         "guardrails": {"$ref": "#/$defs/guardrails"},
+        "bundles": {"$ref": "#/$defs/bundles"},
         "schema": {"$ref": "#/$defs/schemaField"}
       }
+    },
+    "category": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Optional, shared by Requirements and Guardrails (Section 3.6). Recommended: Business, Responsibility, Data, Consistency, Compatibility, Performance, Operability, Compliance. Any other word is accepted; it is never checked."
+    },
+    "status": {
+      "enum": ["active", "deprecated"],
+      "default": "active",
+      "description": "A deprecated definition or Bundle still applies; it is reported as a gap wherever it is in an effective set (Section 3.6)."
     },
     "definition": {
       "type": "object",
@@ -582,9 +607,39 @@
       "properties": {
         "x-notes": {"$ref": "#/$defs/xNotes"},
         "name": {"$ref": "#/$defs/name"},
-        "description": {"$ref": "#/$defs/description"}
+        "description": {"$ref": "#/$defs/description"},
+        "category": {"$ref": "#/$defs/category"},
+        "status": {"$ref": "#/$defs/status"}
       },
-      "description": "A record-tier Requirement or Guardrail definition (Section 3.6): a name and a description, referenced by name from the elements it applies to. Never drawn as a diagram element."
+      "description": "A record-tier Requirement or Guardrail definition (Section 3.6): a name and a description, referenced by name from the elements it applies to, or held by a Bundle. Its home is this System (a top-level Requirement or Guardrail) or a global Bundle (an inline member). Never drawn as a diagram element."
+    },
+    "bundle": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
+      "required": ["name"],
+      "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
+        "name": {"$ref": "#/$defs/name"},
+        "description": {"$ref": "#/$defs/description"},
+        "category": {"$ref": "#/$defs/category"},
+        "status": {"$ref": "#/$defs/status"},
+        "bundles": {
+          "$ref": "#/$defs/nameList",
+          "description": "Names of the Bundles this one includes: applied whole with it, so a rule shared by related Bundles lives once, in a small Bundle they include. No cycles. A global Bundle includes only global Bundles; a System Bundle may include its System's other Bundles and any global Bundle."
+        },
+        "requirements": {
+          "type": "array",
+          "items": {"oneOf": [{"$ref": "#/$defs/name"}, {"$ref": "#/$defs/definition"}]},
+          "description": "A System Bundle lists the names of this System's own Requirements. A global Bundle holds its Requirements inline, as definitions: that is their only home. A Bundle uses one form or the other, never both."
+        },
+        "guardrails": {
+          "type": "array",
+          "items": {"oneOf": [{"$ref": "#/$defs/name"}, {"$ref": "#/$defs/definition"}]},
+          "description": "A System Bundle lists the names of this System's own Guardrails. A global Bundle holds its Guardrails inline, as definitions. A Bundle uses one form or the other, never both."
+        }
+      },
+      "description": "A named set of Requirements and Guardrails, applied whole wherever an element lists it in `bundles`, together with every Bundle it includes (Section 3.6). A global Bundle (inline members) belongs to no System and applies nowhere until an element references it; a System Bundle groups its System's own definitions. Never drawn as a diagram element."
     },
     "neighbourFunction": {
       "type": "object",
@@ -609,11 +664,39 @@
       },
       "description": "A Function of a neighbouring System, half-open: name and the outcomes this model touches, not its full internal record (Section 3.7)."
     },
+    "neighbourInterface": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
+      "required": ["name", "serves", "exposes"],
+      "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
+        "name": {"$ref": "#/$defs/name"},
+        "description": {"$ref": "#/$defs/description"},
+        "serves": {"$ref": "#/$defs/callerKey"},
+        "binding": {"$ref": "#/$defs/interface/properties/binding"},
+        "exposes": {"$ref": "#/$defs/interface/properties/exposes"}
+      },
+      "description": "An Interface of a neighbouring System, half-open: who it serves (this System, as its Actor) and which Functions it exposes. Its binding and description are the neighbour's own to hold."
+    },
+    "neighbourEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
+      "required": ["name"],
+      "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
+        "name": {"$ref": "#/$defs/name"},
+        "description": {"$ref": "#/$defs/description"},
+        "schema": {"$ref": "#/$defs/schemaField"}
+      },
+      "description": "An Event of a neighbouring System, half-open: its name, and its schema only if this model reads the payload."
+    },
     "neighbour": {
       "type": "object",
       "additionalProperties": false,
       "patternProperties": {"^x-": {}},
-      "required": ["name", "description"],
+      "required": ["name"],
       "properties": {
         "x-notes": {"$ref": "#/$defs/xNotes"},
         "name": {
@@ -624,7 +707,7 @@
         "interfaces": {
           "type": "array",
           "minItems": 1,
-          "items": {"$ref": "#/$defs/interface"},
+          "items": {"$ref": "#/$defs/neighbourInterface"},
           "description": "The Interfaces this neighbour offers that this model reaches; each serves this System as its Actor (Section 3.7)."
         },
         "functions": {
@@ -636,7 +719,7 @@
         "events": {
           "type": "array",
           "minItems": 1,
-          "items": {"$ref": "#/$defs/event"},
+          "items": {"$ref": "#/$defs/neighbourEvent"},
           "description": "The neighbour's Events this model touches (produces for this model to consume, or consumes from it)."
         }
       },

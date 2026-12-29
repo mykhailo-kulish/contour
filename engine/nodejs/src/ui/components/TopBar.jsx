@@ -1,5 +1,5 @@
 // The Modeler's top bar: Contour mark, breadcrumb trail, save status, the
-// Check-model button with live contradiction/gap counts, and the view badge.
+// Check-model button (the verdict and counts live on System Home).
 // Replicates the mockup's header exactly (colors, radii, spacing).
 import { C } from "../theme.js";
 
@@ -25,9 +25,7 @@ function Crumb({ label, onPick, active, sep }) {
   );
 }
 
-export function TopBar({ crumbs, totalWrong, totalGaps, onCheck, onCopyLink, copied, saved, projectionControl }) {
-  const wrongColor = totalWrong > 0 ? C.red : C.green;
-  const wrongBg = totalWrong > 0 ? C.redBg : C.greenBg;
+export function TopBar({ crumbs, onCheck, onCopyLink, copied, saved, projectionControl, onAssistant, assistantOpen }) {
   return (
     <div
       style={{
@@ -60,6 +58,23 @@ export function TopBar({ crumbs, totalWrong, totalGaps, onCheck, onCopyLink, cop
       {projectionControl}
 
       <span style={{ fontSize: 13, color: C.textDim }}>{saved}</span>
+
+      {onAssistant && (
+        <button
+          onClick={onAssistant}
+          aria-pressed={!!assistantOpen}
+          title="Scope a change, or check a model against code, with the Contour skills"
+          style={{
+            background: assistantOpen ? C.accentBg : "transparent",
+            border: `1px solid ${assistantOpen ? C.accent : C.lineStrong}`,
+            color: assistantOpen ? C.accent : C.text,
+            borderRadius: 4, padding: "0 14px", height: 40, fontSize: 13, fontWeight: 500, cursor: "pointer",
+            textTransform: "uppercase", letterSpacing: "0.4px",
+          }}
+        >
+          Assistant
+        </button>
+      )}
 
       <button
         onClick={onCopyLink}
@@ -104,12 +119,6 @@ export function TopBar({ crumbs, totalWrong, totalGaps, onCheck, onCopyLink, cop
         }}
       >
         <span style={{ textTransform: "uppercase", letterSpacing: "0.4px", fontSize: 13 }}>Check model</span>
-        <span style={{ fontSize: 12, color: wrongColor, background: wrongBg, borderRadius: 16, padding: "2px 8px" }}>
-          {totalWrong} contradictions
-        </span>
-        <span style={{ fontSize: 12, color: C.amber, background: C.amberBg, borderRadius: 16, padding: "2px 8px" }}>
-          {totalGaps} gaps
-        </span>
       </button>
     </div>
   );

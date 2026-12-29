@@ -91,3 +91,14 @@ export class NoSuchChangeSet extends Error {
     this.name = "NoSuchChangeSet";
   }
 }
+
+// Run Assistant Skill outcomes: what a configured provider can answer with instead of an answer.
+export class ProviderRefused extends Error {
+  constructor(message = "The provider declined to answer.") { super(message); this.name = "ProviderRefused"; }
+}
+export class ProviderTooLarge extends Error {
+  constructor(message = "The context is larger than the provider accepts.") { super(message); this.name = "ProviderTooLarge"; }
+}
+export class ProviderUnavailable extends Error {
+  constructor(message = "The provider could not be reached.") { super(message); this.name = "ProviderUnavailable"; }
+}

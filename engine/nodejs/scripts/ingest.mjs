@@ -1,36 +1,29 @@
-// Ingest a Contour YAML record into a running contour-engine via its MCP server
-// (stateless streamable HTTP, JSON responses). Drives store_requirement,
-// store_guardrail, store_element, check_model_tool.
+// Ingest a Contour v0.7 YAML record into a running contour-engine via its MCP server
+// (stateless streamable HTTP, JSON responses). Safe to run again: what is already stored is updated in place.
+//
+// A file may hold a System (with its Actors, Requirements and Guardrails), global Bundles, or both:
+//   System / Actor / Requirement / Guardrail   -> store_element, store_requirement, store_guardrail (home: the System)
+//   Bundle with member objects (bundles/*.yaml) -> a global Bundle: store_bundle, then each member with bundleId
+//   Bundle listing member names, beside a System -> a System Bundle over that System's own definitions
+// Elements are stored with their records only: the engine reads the names in a record (groups, performs,
+// owns, produces, exposes, an Actor's uses, a Function's steps) and makes the relationships itself, in any order.
+// A `Neighbour` block (another System seen half-open) is not stored here; model that System in its own file.
 //
 // Usage: node scripts/ingest.mjs ../contour-engine.yaml [http://localhost:8000/mcp]
+//        node scripts/ingest.mjs ../../bundles/owasp.yaml
 import { readFileSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
 const file = process.argv[2];
 const MCP_URL = process.argv[3] || "http://localhost:8000/mcp";
+if (!file) { console.error("Usage: node scripts/ingest.mjs <file.yaml> [mcp-url]"); process.exit(1); }
 
-// Minimal YAML? No — reuse a real parser via dynamic import of 'yaml' if present,
-// else a tiny shim. We ship no yaml dep in the server, so parse with a child of
-// js-yaml if available; otherwise require the user to pass JSON. Simplest: use
-// Node's built-in? There is none. We depend on the 'yaml' importability here.
 let parseYaml;
 try {
   ({ parse: parseYaml } = await import("yaml"));
 } catch {
-  console.error("Please `npm i -D yaml` to run the ingest script, or feed JSON.");
+  console.error("Please run `npm install` first (the `yaml` package is needed).");
   process.exit(1);
-}
-
-const NS = "c0ffee00-0000-5000-a000-c0570ea50001";
-function eid(name) {
-  // deterministic uuid v5-ish from name (namespace + name), stable across runs
-  const h = createHash("sha1").update(NS + name).digest("hex");
-  return [
-    h.slice(0, 8), h.slice(8, 12),
-    "5" + h.slice(13, 16),
-    ((parseInt(h.slice(16, 18), 16) & 0x3f) | 0x80).toString(16) + h.slice(18, 20),
-    h.slice(20, 32),
-  ].join("-");
 }
 
 let rpcId = 0;
@@ -51,7 +44,8 @@ async function call(tool, args) {
     msg = JSON.parse(text);
   }
   if (msg.error) throw new Error(`${tool}: ${JSON.stringify(msg.error)}`);
-  return JSON.parse(msg.result.content[0].text);
+  const body = msg.result.content[0].text;
+  try { return JSON.parse(body); } catch { throw new Error(`${tool}: ${body}`); }
 }
 
 async function initialize() {
@@ -66,141 +60,98 @@ async function initialize() {
   });
 }
 
+
 const asList = (v) => (v == null ? [] : Array.isArray(v) ? v : [v]);
+const fail = (what, name, out) => { console.error(`${what} REJECTED: ${name}`, JSON.stringify(out)); process.exit(1); };
 
-function build(doc) {
-  const s = doc.System;
-  const sysId = eid(s.name);
-  const reqs = (doc.Requirement || []).map((r) => [r.name, r.description || ""]);
-  const guards = (doc.Guardrail || []).map((g) => [g.name, g.description || ""]);
-  const elements = [];
-
-  const sysRecord = {};
-  for (const k of ["description", "requirements", "guardrails"]) if (k in s) sysRecord[k] = s[k];
-  const sysRels = (s.components || []).map((c) => ({ verb: "groups", toElementId: eid(c.name) }));
-  elements.push([s.name, "System", sysId, null, sysRecord, sysRels]);
-
-  for (const fn of s.functions || []) {
-    const body = { ...fn }; delete body.name;
-    const rels = [];
-    for (const step of fn.steps || []) {
-      if (step && typeof step === "object") {
-        if ("calls" in step) rels.push({ verb: "calls", toElementId: eid(step.calls) });
-        if ("uses" in step) rels.push({ verb: "uses", toElementId: eid(String(step.uses).split("/").pop().trim()) });
-        if ("reads" in step) rels.push({ verb: "reads", toElementId: eid(step.reads) });
-        if ("modifies" in step) rels.push({ verb: "modifies", toElementId: eid(step.modifies) });
-        if ("produces" in step) rels.push({ verb: "produces", toElementId: eid(step.produces) });
-        if ("consumes" in step) rels.push({ verb: "consumes", toElementId: eid(step.consumes) });
-      }
-    }
-    elements.push([fn.name, "Function", eid(fn.name), sysId, body, rels]);
-  }
-  for (const d of s.dataObjects || []) { const b = { ...d }; delete b.name; elements.push([d.name, "DataObject", eid(d.name), sysId, b, []]); }
-  for (const e of s.events || []) { const b = { ...e }; delete b.name; elements.push([e.name, "Event", eid(e.name), sysId, b, []]); }
-
-  for (const a of doc.Actor || []) {
-    const b = { ...a }; delete b.name;
-    const rels = asList(a.uses).map((f) => ({ verb: "uses", toElementId: eid(f) }));
-    elements.push([a.name, "Actor", eid(a.name), sysId, b, rels]);
-  }
-  for (const comp of s.components || []) {
-    const b = { ...comp }; delete b.name;
-    const rels = [];
-    for (const f of asList(comp.performs)) rels.push({ verb: "performs", toElementId: eid(f) });
-    for (const d of asList(comp.owns)) rels.push({ verb: "owns", toElementId: eid(d) });
-    for (const e of asList(comp.produces)) rels.push({ verb: "produces", toElementId: eid(e) });
-    elements.push([comp.name, "Component", eid(comp.name), sysId, b, rels]);
-  }
-  for (const iface of s.interfaces || []) {
-    const b = { ...iface }; delete b.name;
-    const rels = [];
-    const exp = iface.exposes;
-    const names = exp && !Array.isArray(exp) && typeof exp === "object" ? Object.keys(exp) : asList(exp);
-    for (const f of names) rels.push({ verb: "exposes", toElementId: eid(f) });
-    elements.push([iface.name, "Interface", eid(iface.name), sysId, b, rels]);
-  }
-  return { sysId, reqs, guards, elements };
-}
-
-const doc = parseYaml(readFileSync(file, "utf8"));
-const { sysId, reqs, guards, elements } = build(doc);
-
+const doc = parseYaml(readFileSync(file, "utf8")) ?? {};
 await initialize();
 console.log(`connected to MCP at ${MCP_URL}`);
 
-for (const [name, description] of reqs) {
-  const out = await call("store_requirement", { id: eid(name), name, description });
-  if (out.outcome === "Name Taken") {
-    // definition exists under a different id — retrieve it, re-store with its own id
-    const existing = await call("retrieve_requirement", { name });
-    const out2 = await call("store_requirement", { id: existing.requirement.id, name, description });
-    if (out2.outcome !== "Stored") { console.error("REQ REJECTED (retry)", name, out2); process.exit(1); }
-  } else if (out.outcome !== "Stored") { console.error("REQ REJECTED", name, out); process.exit(1); }
+// ---- find what is already stored, so a second run updates instead of failing ----
+async function findElement(name, elementType, systemId) {
+  const r = await call("search_specifications", { name, elementType, ...(systemId ? { systemId } : {}), pageSize: 50 });
+  return (r.items || []).find((i) => i.name === name && i.elementType === elementType)?.id;
 }
-console.log(`stored ${reqs.length} requirements`);
-for (const [name, description] of guards) {
-  const out = await call("store_guardrail", { id: eid(name), name, description });
-  if (out.outcome === "Name Taken") {
-    const existing = await call("retrieve_guardrail", { name });
-    const out2 = await call("store_guardrail", { id: existing.guardrail.id, name, description });
-    if (out2.outcome !== "Stored") { console.error("GUARD REJECTED (retry)", name, out2); process.exit(1); }
-  } else if (out.outcome !== "Stored") { console.error("GUARD REJECTED", name, out); process.exit(1); }
+async function storeDefinition(kind, name, fields, home) {
+  const lower = kind.toLowerCase();
+  const args = { id: randomUUID(), name, ...fields, ...home }; // a new definition needs a client-made id
+  const existing = await call(`retrieve_${lower}`, { name, ...home });
+  if (existing.outcome === "Found") args.id = existing[lower].id;
+  const out = await call(`store_${lower}`, args);
+  if (out.outcome !== "Stored") fail(kind, name, out);
 }
-console.log(`stored ${guards.length} guardrails`);
+const defFields = (d) => ({
+  description: d.description || "",
+  ...(d.category ? { category: d.category } : {}),
+  ...(d.status ? { status: d.status } : {}),
+});
 
-// Resolve existing element ids by name so we upsert with correct ids.
-// Elements may already exist with random UUIDs from a prior ingestion.
-const idMap = new Map(); // name -> actual id (from engine or deterministic)
-const eidToActual = new Map(); // original deterministic eid -> actual id
+// ---- the System, bare first so its definitions have a home ----
+let systemId = null;
+const sys = doc.System;
+if (sys) {
+  const rec = {};
+  for (const k of ["description", "requirements", "guardrails", "bundles", "rationale"]) if (k in sys) rec[k] = sys[k];
+  rec.groups = (sys.components || []).map((c) => c.name);
+  const existing = await findElement(sys.name, "System", null);
+  // Stored bare: names in a record resolve as the elements they name appear, and are healed after.
+  const out = await call("store_element", { ...(existing ? { id: existing } : {}), name: sys.name, elementType: "System", record: { description: rec.description || "" } });
+  if (out.outcome !== "Stored") fail("System", sys.name, out);
+  systemId = out.element.id;
 
-async function resolveId(name, systemId) {
-  if (idMap.has(name)) return idMap.get(name);
-  // search by exact name within the system (or across all for a System element)
-  const search = await call("search_specifications", { name, ...(systemId ? { systemId } : {}), pageSize: 50 });
-  const match = (search.items || []).find((it) => it.name === name);
-  const id = match ? match.id : eid(name);
-  idMap.set(name, id);
-  eidToActual.set(eid(name), id);
-  return id;
+  for (const r of asList(doc.Requirement)) await storeDefinition("Requirement", r.name, defFields(r), { systemId });
+  for (const g of asList(doc.Guardrail)) await storeDefinition("Guardrail", g.name, defFields(g), { systemId });
+  console.log(`stored ${asList(doc.Requirement).length} requirements and ${asList(doc.Guardrail).length} guardrails`);
+
+  // ---- every other element, with its record ----
+  const items = [];
+  const push = (name, elementType, body) => { const b = { ...body }; delete b.name; items.push([name, elementType, b]); };
+  for (const f of sys.functions || []) push(f.name, "Function", f);
+  for (const d of sys.dataObjects || []) push(d.name, "DataObject", d);
+  for (const e of sys.events || []) push(e.name, "Event", e);
+  for (const a of asList(doc.Actor)) push(a.name, "Actor", a);
+  for (const c of sys.components || []) push(c.name, "Component", c);
+  for (const i of sys.interfaces || []) push(i.name, "Interface", i);
+  for (const [name, elementType, record] of items) {
+    const id = await findElement(name, elementType, systemId);
+    const out = await call("store_element", { ...(id ? { id } : {}), name, elementType, systemId, record });
+    if (out.outcome !== "Stored") fail(elementType, name, out);
+  }
+  // The System's own record last, now that what it groups exists.
+  const out2 = await call("store_element", { id: systemId, name: sys.name, elementType: "System", record: rec });
+  if (out2.outcome !== "Stored") fail("System", sys.name, out2);
+  console.log(`stored ${items.length + 1} elements`);
+  if (doc.Neighbour) console.log("skipped the Neighbour block: model that System in its own file");
 }
 
-// First pass: resolve the System element id
-const sysActualId = await resolveId(doc.System.name, null);
-
-async function storeElement(resolvedId, name, etype, systemId, record, relationships) {
-  // remap relationship target ids to actual ids
-  const mappedRels = relationships.map((r) => ({
-    ...r,
-    toElementId: eidToActual.get(r.toElementId) || r.toElementId,
-  }));
-  const args = { id: resolvedId, name, elementType: etype, record, relationships: mappedRels };
-  if (systemId != null) args.systemId = systemId;
-  return call("store_element", args);
+// ---- Bundles ----
+const bundles = asList(doc.Bundle);
+const bundleIds = new Map();
+const isGlobal = (b) => [...asList(b.requirements), ...asList(b.guardrails)].some((m) => m && typeof m === "object");
+// Pass 1 stores each Bundle without its includes (an included Bundle must exist first); pass 2 adds them.
+for (const b of bundles) {
+  const global = isGlobal(b) || !systemId;
+  const existing = await call("retrieve_bundle", { name: b.name });
+  const base = { name: b.name, ...defFields(b), ...(existing.outcome === "Found" ? { id: existing.bundle.id } : global ? {} : { systemId }) };
+  const names = (list) => asList(list).map((m) => (typeof m === "object" ? m.name : m));
+  const out = await call("store_bundle", { ...base, ...(global ? {} : { requirements: names(b.requirements), guardrails: names(b.guardrails) }) });
+  if (out.outcome !== "Stored") fail("Bundle", b.name, out);
+  const bundleId = out.bundle.id;
+  bundleIds.set(b.name, bundleId);
+  if (global) {
+    for (const m of asList(b.requirements)) if (m && typeof m === "object") await storeDefinition("Requirement", m.name, defFields(m), { bundleId });
+    for (const m of asList(b.guardrails)) if (m && typeof m === "object") await storeDefinition("Guardrail", m.name, defFields(m), { bundleId });
+  }
 }
-
-// Resolve all element ids first
-for (const el of elements) {
-  const [name, , origId, systemId] = el;
-  const actualId = await resolveId(name, systemId || sysActualId);
-  el[2] = actualId; // overwrite deterministic id with actual
-  if (el[3] != null) el[3] = sysActualId; // fix systemId to actual
+for (const b of bundles.filter((x) => asList(x.bundles).length)) {
+  const out = await call("store_bundle", { id: bundleIds.get(b.name), name: b.name, bundles: asList(b.bundles) });
+  if (out.outcome !== "Stored") fail("Bundle includes", b.name, out);
 }
-console.log(`resolved ${elements.length} element ids`);
+if (bundles.length) console.log(`stored ${bundles.length} bundle(s)`);
 
-for (const [name, etype, id, systemId, body] of elements) {
-  const out = await storeElement(id, name, etype, systemId, body, []);
-  if (out.outcome !== "Stored") { console.error("BARE REJECTED", name, out); process.exit(1); }
+if (systemId) {
+  const chk = await call("check_model_tool", { systemId });
+  console.log(`\ncheck_model: ${chk.contradictions.length} contradictions, ${chk.gaps.length} gaps`);
+  console.log(`system id: ${systemId}`);
 }
-console.log(`stored ${elements.length} elements (bare)`);
-
-let total = 0;
-for (const [name, etype, id, systemId, body, rels] of elements) {
-  const out = await storeElement(id, name, etype, systemId, body, rels);
-  if (out.outcome !== "Stored") { console.error("REL REJECTED", name, out); process.exit(1); }
-  total += rels.length;
-}
-console.log(`re-stored ${elements.length} elements with ${total} relationships`);
-
-const chk = await call("check_model_tool", { systemId: sysActualId });
-console.log(`\ncheck_model: ${chk.contradictions.length} contradictions, ${chk.gaps.length} gaps`);
-console.log(`system id: ${sysActualId}`);

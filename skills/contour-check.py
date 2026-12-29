@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Contour v0.5 model checker.
+"""Contour v0.7 model checker.
 
 A Contour model is one model at one level. It can be completed top-down —
 from the Actors the System serves and the Functions they need — or bottom-up,
@@ -13,16 +13,27 @@ two kinds of finding:
                  would be from each direction. The model is incomplete.
 
     python3 skills/contour-check.py engine/contour-engine.yaml
+    python3 skills/contour-check.py MODEL.yaml --bundles path/to/bundles
+    python3 skills/contour-check.py MODEL.yaml --no-library
+
+Since v0.7 a model may name Bundles (Section 3.6). The global Bundles it names live in a library
+of YAML files (`bundles/` beside this script's repository, or --bundles DIR); with the library the
+checker resolves them, expands what they include, and works out what binds each element. Without
+one (--no-library, or no such directory) a Bundle name the model does not define itself cannot be
+checked, and is reported as a gap rather than guessed at.
 
 Exit status 1 when there are contradictions, 0 otherwise.
 """
+import glob
+import os
 import sys
 import yaml
 
 PRINCIPLES = {"principle 4: data has a home"}
 
 
-def check(model):
+def check(model, library=None):
+    """`library`: the global Bundles by name (see load_library), or None when none is loaded."""
     contradictions, gaps = [], []
 
     def bad(rule, msg):
@@ -31,7 +42,9 @@ def check(model):
     def gap(rule, msg, top_down, bottom_up):
         gaps.append(f"[{rule}] {msg}\n      top-down:  {top_down}\n      bottom-up: {bottom_up}")
 
-    S = model["System"]
+    S = model.get("System") or {"name": "", "description": ""}
+    if isinstance(S, list):
+        S = S[0]
     funcs = {f["name"]: f for f in S.get("functions", [])}
     data = {d["name"] for d in S.get("dataObjects", [])}
     events = {e["name"] for e in S.get("events", [])}
@@ -42,8 +55,15 @@ def check(model):
     nb_funcs = {f"{n['name']}/{f['name']}": f for n in nb for f in n.get("functions", [])}
     nb_ifaces = {i["name"]: (n, i) for n in nb for i in n.get("interfaces", [])}
     nb_events = {e["name"] for n in nb for e in n.get("events", [])}
-    reqs = {r["name"] for r in model.get("Requirement", [])}
-    grds = {g["name"] for g in model.get("Guardrail", [])}
+    own_req = {r["name"]: r for r in model.get("Requirement", [])}
+    own_grd = {g["name"]: g for g in model.get("Guardrail", [])}
+    reqs, grds = set(own_req), set(own_grd)
+    for kind, listed in (("Requirement", model.get("Requirement", [])), ("Guardrail", model.get("Guardrail", []))):
+        seen = set()
+        for d in listed:
+            if d["name"] in seen:
+                bad("R5", f"{kind} {d['name']} is defined twice: a name is unique within its home")
+            seen.add(d["name"])
 
     def outcomes(f):
         return {f["result"]} | set((f.get("alternatives") or {}).keys())
@@ -238,15 +258,187 @@ def check(model):
                 "it should not exist yet — derive it from a need, Requirement or Guardrail",
                 "state the Requirement or Guardrail that explains why the code has it")
 
+    # ── Bundles (v0.7, Section 3.6): references within reach, and what binds each element ──
+    lib = library or {}
+    file_bundles = {}
+    for b in model.get("Bundle") or []:
+        if b["name"] in file_bundles:
+            bad("R11", f"Bundle {b['name']} is defined twice: Bundle names are unique")
+        file_bundles[b["name"]] = b
+        if b["name"] in lib and lib[b["name"]] != b:
+            bad("R11", f"Bundle {b['name']} is defined in the model and in the library: Bundle names are unique everywhere")
+    reach = {**lib, **file_bundles}
+
+    def members(b, field):
+        return b.get(field) or []
+
+    def is_global(b):
+        return any(isinstance(m, dict) for f in ("requirements", "guardrails") for m in members(b, f))
+
+    def unresolved(kind_of, name, holder):
+        if library is None:
+            gap("R11", f"{holder}: {kind_of} {name} is not defined in the model and no Bundle library is loaded, so it can't be checked",
+                f"define {name} in this model, or name the library with --bundles",
+                f"check {name} exists in the library the code's rules came from")
+        else:
+            bad("R11", f"{holder}: {kind_of} {name} is neither a Bundle of this System nor a global Bundle")
+
+    for b in file_bundles.values():
+        forms = {isinstance(m, dict) for f in ("requirements", "guardrails") for m in members(b, f)}
+        if len(forms) > 1:
+            bad("R11", f"Bundle {b['name']} mixes member names and inline definitions: a System Bundle names its System's own "
+                       f"Requirements and Guardrails, a global Bundle holds its own inline")
+        for field, pool, kind in (("requirements", own_req, "Requirement"), ("guardrails", own_grd, "Guardrail")):
+            seen = set()
+            for m in members(b, field):
+                n = m["name"] if isinstance(m, dict) else m
+                if n in seen:
+                    bad("R11", f"Bundle {b['name']} lists {kind} {n} twice")
+                seen.add(n)
+                if not isinstance(m, dict) and n not in pool:
+                    bad("R11", f"Bundle {b['name']} lists {kind} {n}, which is not a {kind} of this System")
+        for inc in b.get("bundles") or []:
+            if inc not in reach:
+                unresolved("included Bundle", inc, f"Bundle {b['name']}")
+            elif is_global(b) and not is_global(reach[inc]) and inc in file_bundles:
+                bad("R11", f"Bundle {b['name']} is global but includes {inc}, a System Bundle: a global Bundle includes only global Bundles")
+
+    def includes_of(name):
+        return (reach.get(name) or {}).get("bundles") or []
+
+    for name in file_bundles:
+        stack, seen = list(includes_of(name)), set()
+        while stack:
+            n = stack.pop()
+            if n == name:
+                bad("R11", f"Bundle {name} includes itself")
+                break
+            if n in seen:
+                continue
+            seen.add(n)
+            stack.extend(includes_of(n))
+
+    # Every element, keyed (type, name), with what it lists itself.
+    els = {("System", S["name"]): S} if S.get("name") else {}
+    for typ, items in (("Function", funcs.values()), ("DataObject", S.get("dataObjects", [])), ("Event", S.get("events", [])),
+                       ("Actor", actors.values()), ("Component", comps.values()), ("Interface", ifaces.values())):
+        for e in items:
+            els[(typ, e["name"])] = e
+    for (typ, name), e in els.items():
+        for b in e.get("bundles") or []:
+            if b not in reach:
+                unresolved("Bundle", b, f"{typ} {name}")
+
+    def expand(bname, path=()):
+        """Everything a Bundle applies, with the path it was reached by."""
+        b = reach.get(bname)
+        if b is None or bname in path:
+            return
+        here = path + (bname,)
+        for kind, field, pool in (("Requirement", "requirements", own_req), ("Guardrail", "guardrails", own_grd)):
+            for m in members(b, field):
+                if isinstance(m, dict):
+                    yield (kind, bname, m["name"]), f"{bname} \u203a {m['name']}", m.get("status", "active"), " \u2192 ".join(here)
+                elif m in pool:
+                    yield (kind, None, m), m, pool[m].get("status", "active"), " \u2192 ".join(here)
+        for inc in b.get("bundles") or []:
+            yield from expand(inc, here)
+
+    def own_set(e):
+        out = {}  # key -> [display, status, provenance list]
+
+        def put(key, display, status, prov):
+            ent = out.setdefault(key, [display, status, []])
+            if prov not in ent[2]:
+                ent[2].append(prov)
+        for kind, listed, pool in (("Requirement", e.get("requirements"), own_req), ("Guardrail", e.get("guardrails"), own_grd)):
+            for n in listed or []:
+                if n in pool:
+                    put((kind, None, n), n, pool[n].get("status", "active"), "direct")
+        for bn in e.get("bundles") or []:
+            for key, display, status, path in expand(bn):
+                put(key, display, status, f"via {path}")
+        return out
+
+    owns_ = {k: own_set(e) for k, e in els.items()}
+    contained = {}  # element key -> the Component key that contains it
+    for cname, c in comps.items():
+        for field, typ in (("performs", "Function"), ("owns", "DataObject"), ("produces", "Event")):
+            for n in c.get(field) or []:
+                contained.setdefault((typ, n), ("Component", cname))
+    for iname, i in ifaces.items():
+        for n in exposed(i):
+            host = contained.get(("Function", n))
+            if host:
+                contained.setdefault(("Interface", iname), host)
+                break
+    sys_key = ("System", S["name"])
+    for key in els:
+        eff = {}
+
+        def merge(src, label):
+            for k, (display, status, provs) in src.items():
+                ent = eff.setdefault(k, [display, status, []])
+                for p in provs:
+                    q = label if p == "direct" and label else (f"{label}, {p}" if label else p)
+                    if q not in ent[2]:
+                        ent[2].append(q)
+        merge(owns_[key], "")
+        guard = lambda src: {k: v for k, v in src.items() if k[0] == "Guardrail"}
+        if sys_key in owns_ and key != sys_key:
+            merge(guard(owns_[sys_key]), f"inherited from {S['name']}")
+        host = contained.get(key)
+        if host and host in owns_ and host != key:
+            merge(guard(owns_[host]), f"inherited from {host[1]}")
+        if key[0] == "Interface":
+            a = els[key].get("serves")
+            if ("Actor", a) in owns_:
+                merge(owns_[("Actor", a)], f"from Actor {a}")
+        typ, name = key
+        for (kind, home, n), (display, status, provs) in sorted(eff.items(), key=lambda kv: kv[1][0]):
+            if status == "deprecated":
+                gap("G1", f"{kind} {display} is deprecated but still binds {typ} {name} ({'; '.join(provs)})",
+                    f"replace {display} with its successor or remove the reference",
+                    f"confirm nothing in the code still relies on {display}, then stop referencing it")
+            if "direct" in provs and len(provs) > 1:
+                gap("G2", f"{typ} {name} lists {kind} {display}, which already binds it ({'; '.join(p for p in provs if p != 'direct')})",
+                    f"drop the direct reference to {display} from {name}",
+                    f"drop the direct reference to {display} from {name}; its effective set already holds it")
+
     return contradictions, gaps
 
 
+def load_library(directory):
+    """The global Bundles in every YAML file under `directory`, by name. None when there is no such directory."""
+    if not directory or not os.path.isdir(directory):
+        return None
+    library = {}
+    for path in sorted(glob.glob(os.path.join(directory, "*.yaml")) + glob.glob(os.path.join(directory, "*.yml"))):
+        with open(path) as f:
+            doc = yaml.safe_load(f) or {}
+        for b in doc.get("Bundle") or []:
+            library.setdefault(b["name"], b)
+    return library
+
+
 def main(argv):
-    if len(argv) != 2:
+    args = argv[1:]
+    directory = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bundles")
+    if "--no-library" in args:
+        args.remove("--no-library")
+        directory = None
+    if "--bundles" in args:
+        i = args.index("--bundles")
+        if i + 1 >= len(args):
+            print(__doc__)
+            return 2
+        directory = args[i + 1]
+        del args[i:i + 2]
+    if len(args) != 1:
         print(__doc__)
         return 2
-    with open(argv[1]) as f:
-        contradictions, gaps = check(yaml.safe_load(f))
+    with open(args[0]) as f:
+        contradictions, gaps = check(yaml.safe_load(f), load_library(directory))
     for c in contradictions:
         print("CONTRADICTION", c)
     for g in gaps:

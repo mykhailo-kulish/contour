@@ -31,6 +31,8 @@ import {
   NotADraft, NotFound, OutsideChangeSetSystem, StillReferenced, VersionConflict,
 } from "../core/errors.js";
 import * as bun from "../core/bundles.js";
+import * as assistant from "../core/assistant.js";
+import { systemHome } from "../core/home.js";
 import type { ElementRow, DefinitionRow, RelationshipRow, RecordRow } from "../core/service.js";
 
 type Marked<T> = T & { change?: string };
@@ -467,4 +469,35 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
   app.delete("/bff/requirements/:id", remove("Requirement"));
   app.delete("/bff/guardrails/:id", remove("Guardrail"));
   app.delete("/bff/bundles/:id", remove("Bundle"));
+
+  // --- Read Assistant Settings / Run Assistant Skill (Ask The Assistant) ---
+  // Read-only. The settings never carry a credential; a run never writes (Assistant Is Read Only).
+  app.get("/bff/assistant/settings", async () => assistant.readAssistantSettings());
+  app.post("/bff/assistant/run", async (req, reply) => {
+    try {
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const s = (v: unknown) => (typeof v === "string" && v ? v : null);
+      if (!s(b.systemId)) return reply.code(404).send({ outcome: "No Such System" });
+      const host = String(req.headers["x-forwarded-host"] ?? req.headers.host ?? "");
+      const proto = String(req.headers["x-forwarded-proto"] ?? req.protocol ?? "http").split(",")[0];
+      return await assistant.runAssistantSkill({
+        systemId: s(b.systemId)!, elementId: s(b.elementId), changeSetId: s(b.changeSetId),
+        skill: s(b.skill) ?? "contour-workshop", request: typeof b.request === "string" ? b.request.slice(0, 4000) : "",
+        ask: b.ask === true, address: host ? `${proto}://${host}/mcp` : null,
+      });
+    } catch (e) {
+      if (e instanceof assistant.AssistantOutcome) return reply.code(404).send({ outcome: e.outcome, detail: e.message });
+      return fail(reply, e);
+    }
+  });
+
+  // --- View System Home: one System at a glance (verdict, queue, Change Sets, baselines, neighbours). Read-only. ---
+  app.get("/bff/systems/:id/home", async (req, reply) => {
+    try {
+      return await systemHome((req.params as { id: string }).id, csOf(req));
+    } catch (e) {
+      if (e instanceof NotFound) return reply.code(404).send({ outcome: "No Such System" });
+      return fail(reply, e);
+    }
+  });
 }

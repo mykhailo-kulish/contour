@@ -118,6 +118,61 @@ docker compose down -v
 The composition builds `./nodejs`; see [`nodejs/`](nodejs/) for that
 implementation's own sources, Dockerfile and developer workflow.
 
+## System Home and the sample model
+
+Selecting a System opens its **Home** (the first tab; the form is under **Details**): the verdict in a
+sentence; Wrong, Gaps, Complete and Unused Bundles; three starting points (Start a Change Set,
+Model a new Function, Ask the assistant); the attention queue with the checker's top-down and
+bottom-up next steps and a Fix button that opens the element; and, beside it, the open Change Set,
+each Component's recorded code baseline (a record, not a verification), Connected Systems and recent
+Change Sets. It is read-only: `GET /bff/systems/:id/home` composes Check Model, List Change Sets,
+the Component baselines and the systems dependency view, and stores nothing. See
+[`design/home.md`](design/home.md).
+
+On the first start with no System stored, the engine loads a small **sample model** (Order Management,
+beside a Payments System it depends on, with a few deliberate gaps, one contradiction, a draft Change
+Set and a baseline) so the Console opens on something to read. It never loads into an engine that
+already holds a System. `CONTOUR_SAMPLE_MODEL=0` turns it off.
+
+## Assistant (read-only, off by default)
+
+The Console's **Assistant** panel runs the existing Contour skills (`skills/`) read-only. It
+changes nothing: the panel has no Save, and a provider is offered only read tools limited to the
+System in focus. With no provider it shows a **prompt to copy** to your own agent (which needs the
+skills installed and this engine's MCP Server connected). With a provider, the scoping phase of
+`contour-workshop` is answered in the panel; `contour-verify` and `contour-reverse` read code the
+engine does not hold, so they stay prompts to copy.
+
+Configure it per deployment (never in the model); credentials never reach the browser:
+
+| Variable | Meaning |
+|---|---|
+| `CONTOUR_ASSISTANT_PROVIDER` | `none` (default), `anthropic` or `bedrock` |
+| `CONTOUR_ASSISTANT_MODEL` | the provider's model id (required with a provider) |
+| `ANTHROPIC_API_KEY` | for `anthropic` (`CONTOUR_ANTHROPIC_BASE_URL` points it at a gateway) |
+| `AWS_REGION` and the AWS credential chain | for `bedrock` (role, profile, env keys or `AWS_BEARER_TOKEN_BEDROCK`) |
+| `CONTOUR_SKILLS_DIR`, `CONTOUR_SPEC_FILE` | where the skills (`…/skills/.claude/skills`) and `contour.md` are; default: this repository's. `docker-compose.yml` mounts them |
+
+A provider missing what it needs is treated as none, and the panel says why. Routes:
+`GET /bff/assistant/settings` and `POST /bff/assistant/run`. See
+[`design/assistant.md`](design/assistant.md) and the model's `Ask The Assistant`,
+`Run Assistant Skill` and `Read Assistant Settings`.
+
+## Loading a YAML record
+
+`nodejs/scripts/ingest.mjs` loads a Contour v0.7 YAML file into a running engine through its MCP server,
+and is safe to run again (it updates what is stored). It takes a System file (the System, its Actors,
+Requirements and Guardrails), a global Bundle file from `bundles/`, or both:
+
+```bash
+cd nodejs && npm install
+node scripts/ingest.mjs ../../bundles/owasp.yaml http://localhost:8000/mcp
+node scripts/ingest.mjs ../contour-engine.yaml http://localhost:8000/mcp
+```
+
+Load the Bundles a System names before the System. A `Neighbour` block is not stored; model that
+System in its own file. The run ends with the engine's own Check Model result.
+
 ## Using the engine
 
 The usual way to use the engine is **bottom-up**: point an agent at a real

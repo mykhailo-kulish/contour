@@ -1,8 +1,8 @@
 # Contour v0.7 — working notes: organizing Requirements and Guardrails
 
 Status: working draft. The paper (`contour.md`) is bumped to v0.7 with these
-changes in Sections 2, 3.3, 3.6, 3.7 and 6. The schema, the checker, the
-skills and the engine still follow v0.6.
+changes in Sections 2, 3.3, 3.6, 3.7 and 6. The schema, the checker and the
+engine follow v0.7; the skills' notes were updated to match.
 
 ## The problem
 

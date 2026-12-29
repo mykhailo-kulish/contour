@@ -24,8 +24,16 @@ services:
     environment:
       CONTOUR_DATABASE_URL: postgresql://contour:contour@db:5432/contour
       PORT: "8000"
+      # The assistant (off by default). Skills and contour.md are mounted below; a provider is chosen here:
+      #   CONTOUR_ASSISTANT_PROVIDER: anthropic   (+ CONTOUR_ASSISTANT_MODEL, ANTHROPIC_API_KEY)
+      #   CONTOUR_ASSISTANT_PROVIDER: bedrock     (+ CONTOUR_ASSISTANT_MODEL, AWS_REGION and AWS credentials)
+      CONTOUR_SKILLS_DIR: /skills
+      CONTOUR_SPEC_FILE: /contour.md
     ports:
       - "8000:8000"   # Web UI at /, Contour MCP Server at /mcp
+    volumes:
+      - ../skills/.claude/skills:/skills:ro
+      - ../contour.md:/contour.md:ro
     depends_on:
       db:
         condition: service_healthy

@@ -29,9 +29,8 @@ Guardrails and Bundles) and the schema's fields.
 Guardrail inheritance and `category`/`status` on definitions (`contour.md` §3.6).
 Verify grades against the v0.7 model: what binds an element is its **effective
 set** (§0), not only the names it lists. The schema, `contour-check.py` and the
-contour-engine still follow v0.6: a record may carry `bundles`, Bundle
-definitions, `category` or `status` that a validator rejects, and the checker
-does not yet run check 11 or the Bundle gaps. A rejection of those fields is
+contour-engine follow v0.7. A validator that still rejects `bundles`, Bundle
+definitions, `category` or `status` is out of date. A rejection of those fields is
 tooling lag, reported as such (§5 item 8), not a defect of the record; resolve
 Bundles and effective sets by hand.
 

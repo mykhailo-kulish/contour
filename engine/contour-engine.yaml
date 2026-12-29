@@ -78,6 +78,9 @@ System:
         - Review Bundle Application
         - View System Home
         - View Workspace
+        - Ask The Assistant
+        - Read Assistant Settings
+        - Run Assistant Skill
         - Store Bundle
         - Retrieve Bundle
         - Delete Bundle
@@ -824,6 +827,7 @@ System:
         - Review Bundle Application
         - View System Home
         - View Workspace
+        - Ask The Assistant
         - Start Change Set
         - Commit Change Set In View
         - Revert Change Set In View
@@ -833,7 +837,6 @@ System:
         - Works In A Browser
         - Readable By Business Users
         - Reaches The System As A Console
-      view: Business view
       requirements:
         - Shareable View URL
   functions:
@@ -1352,6 +1355,121 @@ System:
         - Graph Derives Only From Stored State
         - Gaps Never Block An Export
         - Draft Never Read As Current
+    - name: Ask The Assistant
+      description: "Lets the Modeler put a question or a change to the Contour skills from the Console:
+        scope a change, check a model against code, or read a repository. With a provider the scoping
+        is answered in the Console; otherwise the Console hands over a prompt to copy to the
+        Modeler's own agent."
+      steps:
+        - calls: Read Assistant Settings
+        - calls: Run Assistant Skill
+          becomes:
+            Prompt To Copy: Prompt To Copy
+            No Such System: No Such System
+            No Such Element: No Such Element
+            No Such Change Set: No Such Change Set
+            Skill Not Available: Prompt To Copy
+            Refused: Refused
+            Too Large: Too Large
+            Provider Unavailable: Provider Unavailable
+      result: Answered
+      alternatives:
+        Prompt To Copy: The Console shows the prompt and a Copy button; nothing is sent anywhere.
+        No Such System: No System has this id.
+        No Such Element: The element in focus no longer exists; the panel returns to the System.
+        No Such Change Set: The Change Set in focus no longer exists; the panel reads the current model.
+        Refused: The provider declined to answer; the Modeler is offered the prompt to copy.
+        Too Large: The context is too large; the Modeler is asked to narrow it.
+        Provider Unavailable: The provider could not be reached; the Modeler is offered the prompt to copy.
+      behavior: "Opened from the Ask the assistant card on Home or from the inspector, in the context of
+        what is in focus: the System, the selected element, the active Change Set. The panel lists
+        the skills the engine offers, marking the ones it cannot run itself as 'needs your code'.
+        Before anything is sent to a provider the panel shows what will be sent, and the provider
+        in use. Without a provider, or for a skill that needs the code, the panel shows the prompt
+        and a Copy button, and says to run it in an agent that has the skills installed and the
+        engine's MCP Server connected. With a provider, the answer appears in the panel with the
+        elements it relied on as links, and a 'Copy as prompt for my agent' action carries the same
+        request on. The panel never edits the model: it has no Save, and nothing in it stages or
+        commits."
+      requirements:
+        - Readable By Business Users
+        - Works In A Browser
+        - Assistant Is Off By Default
+        - Modeler Sees What Is Sent
+      guardrails:
+        - Assistant Is Read Only
+        - Presents The Model It Never Invents
+    - name: Read Assistant Settings
+      description: "Tells the Console whether the assistant is available and how: which provider the
+        engine is configured for, which skills it can run itself and which only as a prompt to copy."
+      steps: []
+      result: Read
+      behavior: "The engine is configured, outside the model, for one provider: none (the default), the
+        Anthropic API, or Amazon Bedrock. This Function returns that choice, the model name the
+        provider will use, and, for each skill the assistant offers, whether it can run here or only
+        as a prompt to copy. It never returns a credential. With no provider, every skill is a
+        prompt to copy. With a provider, contour-workshop runs here, in its scoping phase only;
+        contour-verify and contour-reverse stay prompts to copy, because they read the code, which
+        the engine does not hold."
+      requirements:
+        - Assistant Is Off By Default
+      guardrails:
+        - Assistant Credentials Stay Out Of The Model
+        - Read-only function
+    - name: Run Assistant Skill
+      description: "Runs one of the existing Contour skills read-only for a Modeler: with a provider, the
+        engine runs the skill's scoping phase and returns the answer; with none, it returns the prompt
+        that makes the Modeler's own agent run the skill."
+      steps:
+        - calls: Retrieve System Scope
+          becomes:
+            System Not Found: No Such System
+            No Such Change Set: No Such Change Set
+        - calls: Resolve Effective Set
+          becomes:
+            Not Found: No Such Element
+            No Such Change Set: No Such Change Set
+        - calls: Check Model
+          becomes:
+            System Not Found: No Such System
+        - uses: LLM Provider API / Complete
+          becomes:
+            Refused: Refused
+            Too Large: Too Large
+            Unreachable: Provider Unavailable
+      result: Answered
+      alternatives:
+        Prompt To Copy:
+          when: No provider is configured, or the skill needs the code; the prompt that makes the
+            Modeler's own agent run the skill is returned and nothing leaves the engine.
+        No Such System: No System has this id.
+        No Such Element: The element in focus no longer exists.
+        No Such Change Set: The Change Set in focus no longer exists.
+        Skill Not Available: The named skill is not one this engine offers.
+        Refused: The provider declined to answer; nothing is shown as an answer.
+        Too Large: The context is larger than the provider accepts; the Modeler is asked to narrow it.
+        Provider Unavailable: The provider could not be reached or answered with an error; the prompt to copy is offered instead.
+      behavior: "The instructions are the Contour skills as shipped — contour-workshop, contour-verify,
+        contour-reverse — and contour.md; the engine adds only a fixed header naming the System, the
+        element and Change Set in focus, the engine's own address and the Modeler's text, and no
+        instructions of its own. Without a provider it returns that header and the skill's name as
+        a prompt to copy. With a provider, only contour-workshop runs, and only through its
+        loading, intake and scoping phases; it stops before the workshop gate and stages nothing.
+        The provider is given only the engine's read Functions as tools (search, retrieve, resolve an
+        effective set, check a model, read a System's scope); no write Function is offered, so a
+        skill that goes on to write cannot. The answer names the elements it relied on so the
+        Console can link them, and records which context was sent. Over the draft, when a Change
+        Set is in focus, so what is read is what the draft would make."
+      requirements:
+        - Assistant Is Off By Default
+        - Modeler Sees What Is Sent
+        - A Draft Is Read Where It Is Worked On
+      guardrails:
+        - Assistant Is Read Only
+        - Assistant Instructions Come From The Skills
+        - Assistant Credentials Stay Out Of The Model
+        - Engine Calls Only The Configured Provider
+        - Presents The Model It Never Invents
     - name: View System Home
       description: "Shows the Modeler one System at a glance: how sound the model is, what to fix next,
         which Change Set is open, where the code stands, and which neighbour Systems it affects or
@@ -1384,10 +1502,15 @@ System:
         Components' recorded revision and its age; a Component with no baseline says so, and the
         screen never claims the code matches or was verified, because the engine records a
         baseline, not a verification. Export Graph with the systems view supplies the Systems
-        this one depends on or is used by, each marked half-open when only one side is modeled.
+        this one depends on or is used by, each marked half-open when nothing is modeled behind it (no Components).
         The health shown for a neighbour is the counts the Workspace already holds. Only this
         System's own Components, findings and Change Sets appear in the lists; other Systems
-        appear only as Connected Systems. With a Change Set selected the screen reads through it
+        appear only as Connected Systems. Recent Change Sets are the latest from List Change Sets:
+        title, status (draft, committed, implemented), who opened it and when; the engine keeps
+        no System-wide feed of single edits, so the screen shows none and labels nothing 'agent'
+        or 'inferred'. Three starting points sit on the screen: Start a Change Set (Start Change
+        Set), Model a new Function (adds a Function to an Actor), and Ask the assistant, which opens
+        the assistant panel (Ask The Assistant) and calls nothing itself. With a Change Set selected the screen reads through it
         and marks what the draft adds, changes or removes."
       requirements:
         - Readable By Business Users
@@ -2803,6 +2926,23 @@ System:
         name: string
         version: integer
         storedAt: date-time
+Neighbour:
+  - name: LLM Provider
+    description: The large-language-model service the engine is configured to use for the assistant, if
+      any — the Anthropic API or Amazon Bedrock. Nothing is called unless one is configured.
+    functions:
+      - name: Complete
+        result: Completed
+        alternatives:
+          Refused: The provider declined to answer.
+          Too Large: The context is larger than the provider accepts.
+    interfaces:
+      - name: LLM Provider API
+        serves: Contour
+        binding:
+          style: HTTPS API
+          provider: the one the engine is configured for — the Anthropic API or Amazon Bedrock
+        exposes: [Complete]
 Actor:
   - name: AI Agent
     description: An LLM or agent that reads and stores Contour specifications on someone's behalf.
@@ -2872,6 +3012,7 @@ Actor:
       - Review Bundle Application
       - View System Home
       - View Workspace
+      - Ask The Assistant
       - Start Change Set
       - Commit Change Set In View
       - Revert Change Set In View
@@ -2882,6 +3023,12 @@ Actor:
       - Readable By Business Users
       - Actionable By Developers
 Requirement:
+  - name: Assistant Is Off By Default
+    description: With no provider configured the assistant makes no outbound call. The Console still
+      offers each skill as a prompt to copy to the Modeler's own agent.
+  - name: Modeler Sees What Is Sent
+    description: Before a provider is called, the Modeler sees the provider in use and the context that
+      will be sent. An operator can turn the provider off for the whole engine.
   - name: A Draft Is Read Where It Is Worked On
     description: "While a Modeler works in a Change Set, every Console view shows the model with that
       draft overlaid, plainly labelled as the draft: the tree and the editor show each staged record
@@ -3183,6 +3330,19 @@ Guardrail:
       as current. Retrieving, searching, checking and exporting show committed state unless the read
       names a Change Set; a read that names one shows the model with that Change Set applied and is
       labelled as such, and only the reader who named it sees it.
+  - name: Assistant Credentials Stay Out Of The Model
+    description: A provider credential is supplied by the engine's deployment configuration. It is never
+      written into the model, sent to the browser, shown in an answer or logged.
+  - name: Assistant Instructions Come From The Skills
+    description: The assistant's instructions are the Contour skills as shipped, with contour.md. The
+      engine adds only the context in focus and the Modeler's text, and writes no instructions of its
+      own, so a prompt to copy and a provider run follow the same skill.
+  - name: Assistant Is Read Only
+    description: The assistant reads the model through read Functions only. It stores, stages, commits
+      or deletes nothing, and no write Function is offered to a provider.
+  - name: Engine Calls Only The Configured Provider
+    description: The engine makes an outbound request only to the one provider it is configured for, and
+      only for the assistant.
   - name: Engine Never Calls Git
     description: The engine learns of git only from what it is told, by a webhook delivery or a tool
       call. It holds no git credentials and makes no request to a repository host.

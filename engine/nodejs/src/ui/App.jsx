@@ -13,6 +13,7 @@ import { issues, dataTouched } from "./model.js";
 import { filterRows, normalize } from "./treeFilter.js";
 import { appliesTo, attachOptions, heldBy, includeOptions, ownOf, reachOf, resolvedContents } from "./definitions.js";
 import { buildUrl, parseUrl, writeUrl, selFromView } from "./url.js";
+import { AssistantPanel } from "./components/AssistantPanel.jsx";
 import { ProjectionSelect, ProjectionBanner, StartChangeSetDialog } from "./components/ChangeSetControls.jsx";
 import { TopBar } from "./components/TopBar.jsx";
 import { Tree } from "./components/Tree.jsx";
@@ -22,6 +23,7 @@ import { Editor } from "./components/Editor.jsx";
 export function App() {
   // The Change Set every view is projected through (null = the current baseline). An open draft is
   // also the active Change Set: Save stages into it. Part of the shareable view (?cs=<id>).
+  const [assistantOpen, setAssistantOpen] = useState(false); // the read-only assistant panel replaces the inspector
   const [openChangeSet, setOpenChangeSet] = useState(() => parseUrl()?.changeSet || null);
   const m = useModel(openChangeSet);
   const elements = m.elements;
@@ -122,7 +124,7 @@ export function App() {
     const grouping = groupBy[systemId] || "actor";
     const view = { systemId, elementId: current.id, grouping };
     // The pane only matters for an element that has a diagram — or, for any element, its History.
-    if (current.id !== systemId || pane === "history" || pane === "changes") view.pane = pane;
+    if (current.id !== systemId || pane === "history" || pane === "changes" || pane === "details") view.pane = pane;
     if (openChangeSet) view.changeSet = openChangeSet;
     return view;
   }, [current, groupBy, pane, openChangeSet]);
@@ -335,20 +337,6 @@ export function App() {
     if (current.kind === "Function") hydrateKindOf(current.systemId, ["Interface"]);
     else if (current.kind === "Interface") hydrateKindOf(current.systemId, ["Function", "DataObject", "Component"]);
   }, [current?.id, current?.systemId, current?.kind, hydrateKindOf]);
-
-  // ---- totals for the top bar (the System in view) ----
-  const { totalWrong, totalGaps } = useMemo(() => {
-    let w = 0;
-    let g = 0;
-    if (!currentSystemId) return { totalWrong: 0, totalGaps: 0 };
-    Object.values(scopeOf(currentSystemId)).forEach((el) => {
-      if (el.kind === "Actor") return;
-      const x = issues({ ...el, actorName: actorNameFor(el) }, m.world, m.defs);
-      w += x.c.length;
-      g += x.g.length;
-    });
-    return { totalWrong: w, totalGaps: g };
-  }, [currentSystemId, elements, m.world, m.defs]);
 
   // ---- breadcrumbs ----
   const crumbs = [];
@@ -704,8 +692,8 @@ export function App() {
             onChange={(id) => setOpenChangeSet(id || null)}
           />
         ) : null}
-        totalWrong={totalWrong}
-        totalGaps={totalGaps}
+        onAssistant={currentSystemId ? () => setAssistantOpen((v) => !v) : undefined}
+        assistantOpen={assistantOpen}
         onCheck={() => m.runCheck(currentSystemId)}
         onCopyLink={copyViewLink}
         copied={copied}
@@ -808,6 +796,9 @@ export function App() {
             openChangeSet={openChangeSet}
             onOpenChangeSet={setOpenChangeSet}
             onGoTo={goTo}
+            homeStamp={elements}
+            onOpenSystem={selectAndReveal}
+            onAssistant={() => setAssistantOpen(true)}
           />
         )}
 
@@ -817,7 +808,18 @@ export function App() {
           </div>
         )}
 
-        {elements && current && (
+        {elements && assistantOpen && currentSystemId && (
+          <AssistantPanel
+            key={currentSystemId}
+            systemId={currentSystemId}
+            element={current && current.id !== currentSystemId ? { id: current.id, name: current.name, elementType: current.kind } : null}
+            changeSet={m.projection && openChangeSet && m.projection.systemId === currentSystemId ? { id: openChangeSet, title: m.projection.title } : null}
+            onOpenElement={selectAndReveal}
+            onClose={() => setAssistantOpen(false)}
+          />
+        )}
+
+        {elements && current && !assistantOpen && !(current.kind === "System" && pane === "form") && (
           <Inspector wrong={inspector.wrong} gaps={inspector.gaps} refs={inspector.refs} refsTitle={inspector.refsTitle} elementId={current.id} />
         )}
       </div>
