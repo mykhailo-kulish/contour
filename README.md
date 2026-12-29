@@ -161,8 +161,9 @@ and the Console inspector), check 11 and the new gaps, Bundles in Change
 Sets, and a one-time migration that homes existing definitions and packs
 them into Bundles. Details and the migration rules are in
 [`engine/README.md`](engine/README.md). The reference checker
-(`skills/contour-check.py`) and `contour.schema.json` still follow v0.6;
-see [`contour-v0.7-notes.md`](contour-v0.7-notes.md).
+(`skills/contour-check.py`) and `contour.schema.json` follow v0.7 too; the checker
+reads the global Bundles from `bundles/` (or `--bundles DIR`). See
+[`contour-v0.7-notes.md`](contour-v0.7-notes.md).
 
 See [`engine/README.md`](engine/README.md) for how to build the engine from the
 model with an LLM agent, run it locally (`docker compose up --build` from

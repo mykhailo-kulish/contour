@@ -27,10 +27,9 @@ assumes them.
 
 **Version note (v0.7).** Contour v0.7 added Bundles, one home per definition,
 Guardrail inheritance and `category`/`status` on definitions (`contour.md` §3.6).
-Reverse attaches obligations by the v0.7 rules (§5.4). The schema,
-`contour-check.py` and the contour-engine still follow v0.6 and may reject
-`bundles`, a Bundle definition, `category` or `status`. When the target rejects
-them, keep every obligation as a Requirement or Guardrail referenced directly by
+Reverse attaches obligations by the v0.7 rules (§5.4). The schema and
+`contour-check.py` follow v0.7; the contour-engine does too. When a target still
+rejects `bundles`, a Bundle definition, `category` or `status`, keep every obligation as a Requirement or Guardrail referenced directly by
 the elements it binds, say in the report (§8) what could not be recorded, and
 recommend extending the schema/engine. Never reference a Bundle the target
 cannot hold, and never drop what the spec calls for.

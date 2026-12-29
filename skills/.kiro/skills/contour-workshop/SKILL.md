@@ -36,9 +36,8 @@ Bundles** of its own System; a **global Bundle and its members belong to no Syst
 and are never staged — change them on their own (`store_bundle`,
 `store_requirement` / `store_guardrail` with `bundleId`) after agreeing it with
 the library's owner. The schema (`contour.schema.json`) and `contour-check.py`
-still follow v0.6: on a local YAML they may reject `bundles`, Bundle
-definitions, `category` or `status`, and the checker does not run check 11 or the
-Bundle gaps. When the target cannot hold part of the delta, say so and agree with
+follow v0.7: they accept `bundles`, Bundle definitions, `category` and `status`,
+and the checker runs check 11 and the Bundle gaps. When the target cannot hold part of the delta, say so and agree with
 the user where that part is recorded; never drop it or flatten it silently.
 
 Workshop is the third skill of the set:
