@@ -338,20 +338,6 @@ export function App() {
     else if (current.kind === "Interface") hydrateKindOf(current.systemId, ["Function", "DataObject", "Component"]);
   }, [current?.id, current?.systemId, current?.kind, hydrateKindOf]);
 
-  // ---- totals for the top bar (the System in view) ----
-  const { totalWrong, totalGaps } = useMemo(() => {
-    let w = 0;
-    let g = 0;
-    if (!currentSystemId) return { totalWrong: 0, totalGaps: 0 };
-    Object.values(scopeOf(currentSystemId)).forEach((el) => {
-      if (el.kind === "Actor") return;
-      const x = issues({ ...el, actorName: actorNameFor(el) }, m.world, m.defs);
-      w += x.c.length;
-      g += x.g.length;
-    });
-    return { totalWrong: w, totalGaps: g };
-  }, [currentSystemId, elements, m.world, m.defs]);
-
   // ---- breadcrumbs ----
   const crumbs = [];
   if (currentSystemId && elements?.[currentSystemId]) {
@@ -706,8 +692,6 @@ export function App() {
             onChange={(id) => setOpenChangeSet(id || null)}
           />
         ) : null}
-        totalWrong={totalWrong}
-        totalGaps={totalGaps}
         onAssistant={currentSystemId ? () => setAssistantOpen((v) => !v) : undefined}
         assistantOpen={assistantOpen}
         onCheck={() => m.runCheck(currentSystemId)}

@@ -23,5 +23,5 @@ System Home is the first tab of a System in the Console (`nodejs/src/ui/componen
 the form is its "Details" tab (`?v=details`). It replaces the inspector while open. The Home read is
 `nodejs/src/core/home.ts`. The elements a finding "affects" are the System's own elements the checker's
 finding names; Complete is the elements none names; a half-open neighbour is one with no Components.
-The top bar's counts come from the editor's own local checks and may differ from Home's, which are the
-engine's Check Model — Check Model is the authority. Workspace (all Systems) is not built yet.
+The top bar carries no contradiction/gap counts: its Check model button opens the engine's Check Model,
+and Home shows the verdict and counts. Workspace (all Systems) is not built yet.

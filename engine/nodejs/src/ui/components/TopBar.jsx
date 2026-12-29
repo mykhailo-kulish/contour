@@ -1,5 +1,5 @@
 // The Modeler's top bar: Contour mark, breadcrumb trail, save status, the
-// Check-model button with live contradiction/gap counts, and the view badge.
+// Check-model button (the verdict and counts live on System Home).
 // Replicates the mockup's header exactly (colors, radii, spacing).
 import { C } from "../theme.js";
 
@@ -25,9 +25,7 @@ function Crumb({ label, onPick, active, sep }) {
   );
 }
 
-export function TopBar({ crumbs, totalWrong, totalGaps, onCheck, onCopyLink, copied, saved, projectionControl, onAssistant, assistantOpen }) {
-  const wrongColor = totalWrong > 0 ? C.red : C.green;
-  const wrongBg = totalWrong > 0 ? C.redBg : C.greenBg;
+export function TopBar({ crumbs, onCheck, onCopyLink, copied, saved, projectionControl, onAssistant, assistantOpen }) {
   return (
     <div
       style={{
@@ -121,12 +119,6 @@ export function TopBar({ crumbs, totalWrong, totalGaps, onCheck, onCopyLink, cop
         }}
       >
         <span style={{ textTransform: "uppercase", letterSpacing: "0.4px", fontSize: 13 }}>Check model</span>
-        <span style={{ fontSize: 12, color: wrongColor, background: wrongBg, borderRadius: 16, padding: "2px 8px" }}>
-          {totalWrong} contradictions
-        </span>
-        <span style={{ fontSize: 12, color: C.amber, background: C.amberBg, borderRadius: 16, padding: "2px 8px" }}>
-          {totalGaps} gaps
-        </span>
       </button>
     </div>
   );
