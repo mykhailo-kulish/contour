@@ -20,8 +20,10 @@ One provider, chosen when the engine is started. Default: none.
 | Amazon Bedrock | The engine calls Bedrock with the platform's AWS credentials. Needs a region and a model id. |
 
 Credentials come from the engine's environment or platform role and are never put in the
-model, sent to the browser, shown in an answer or logged. The exact option names belong to
-the implementation (`nodejs/`) and are documented in `engine/README.md`.
+model, sent to the browser, shown in an answer or logged. The option names are in `engine/README.md`; the implementation is
+`nodejs/src/core/assistant.ts` and `assistantProvider.ts`, with the panel in
+`nodejs/src/ui/components/AssistantPanel.jsx` (opened from the top bar's Assistant button; the Home card
+will open it once Home is built).
 
 ## What each mode does
 

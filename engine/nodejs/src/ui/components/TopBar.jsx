@@ -25,7 +25,7 @@ function Crumb({ label, onPick, active, sep }) {
   );
 }
 
-export function TopBar({ crumbs, totalWrong, totalGaps, onCheck, onCopyLink, copied, saved, projectionControl }) {
+export function TopBar({ crumbs, totalWrong, totalGaps, onCheck, onCopyLink, copied, saved, projectionControl, onAssistant, assistantOpen }) {
   const wrongColor = totalWrong > 0 ? C.red : C.green;
   const wrongBg = totalWrong > 0 ? C.redBg : C.greenBg;
   return (
@@ -60,6 +60,23 @@ export function TopBar({ crumbs, totalWrong, totalGaps, onCheck, onCopyLink, cop
       {projectionControl}
 
       <span style={{ fontSize: 13, color: C.textDim }}>{saved}</span>
+
+      {onAssistant && (
+        <button
+          onClick={onAssistant}
+          aria-pressed={!!assistantOpen}
+          title="Scope a change, or check a model against code, with the Contour skills"
+          style={{
+            background: assistantOpen ? C.accentBg : "transparent",
+            border: `1px solid ${assistantOpen ? C.accent : C.lineStrong}`,
+            color: assistantOpen ? C.accent : C.text,
+            borderRadius: 4, padding: "0 14px", height: 40, fontSize: 13, fontWeight: 500, cursor: "pointer",
+            textTransform: "uppercase", letterSpacing: "0.4px",
+          }}
+        >
+          Assistant
+        </button>
+      )}
 
       <button
         onClick={onCopyLink}

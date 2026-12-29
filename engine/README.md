@@ -118,15 +118,29 @@ docker compose down -v
 The composition builds `./nodejs`; see [`nodejs/`](nodejs/) for that
 implementation's own sources, Dockerfile and developer workflow.
 
-## Assistant (planned, read-only)
+## Assistant (read-only, off by default)
 
-The Console can offer an assistant that runs the existing Contour skills (`skills/`) read-only.
-It is configured per deployment, never in the model, and is **off by default**: with no provider
-the Console shows a prompt to copy to your own agent. Planned providers: the Anthropic API and
-Amazon Bedrock. Credentials stay in the engine's environment or platform role and never reach the
-browser. See [`design/assistant.md`](design/assistant.md) for behavior and the model's
-`Ask The Assistant`, `Run Assistant Skill` and `Read Assistant Settings` for the specification.
-Not implemented yet in `nodejs/`.
+The Console's **Assistant** panel runs the existing Contour skills (`skills/`) read-only. It
+changes nothing: the panel has no Save, and a provider is offered only read tools limited to the
+System in focus. With no provider it shows a **prompt to copy** to your own agent (which needs the
+skills installed and this engine's MCP Server connected). With a provider, the scoping phase of
+`contour-workshop` is answered in the panel; `contour-verify` and `contour-reverse` read code the
+engine does not hold, so they stay prompts to copy.
+
+Configure it per deployment (never in the model); credentials never reach the browser:
+
+| Variable | Meaning |
+|---|---|
+| `CONTOUR_ASSISTANT_PROVIDER` | `none` (default), `anthropic` or `bedrock` |
+| `CONTOUR_ASSISTANT_MODEL` | the provider's model id (required with a provider) |
+| `ANTHROPIC_API_KEY` | for `anthropic` (`CONTOUR_ANTHROPIC_BASE_URL` points it at a gateway) |
+| `AWS_REGION` and the AWS credential chain | for `bedrock` (role, profile, env keys or `AWS_BEARER_TOKEN_BEDROCK`) |
+| `CONTOUR_SKILLS_DIR`, `CONTOUR_SPEC_FILE` | where the skills (`…/skills/.claude/skills`) and `contour.md` are; default: this repository's. `docker-compose.yml` mounts them |
+
+A provider missing what it needs is treated as none, and the panel says why. Routes:
+`GET /bff/assistant/settings` and `POST /bff/assistant/run`. See
+[`design/assistant.md`](design/assistant.md) and the model's `Ask The Assistant`,
+`Run Assistant Skill` and `Read Assistant Settings`.
 
 ## Using the engine
 

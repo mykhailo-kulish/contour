@@ -13,6 +13,7 @@ import { issues, dataTouched } from "./model.js";
 import { filterRows, normalize } from "./treeFilter.js";
 import { appliesTo, attachOptions, heldBy, includeOptions, ownOf, reachOf, resolvedContents } from "./definitions.js";
 import { buildUrl, parseUrl, writeUrl, selFromView } from "./url.js";
+import { AssistantPanel } from "./components/AssistantPanel.jsx";
 import { ProjectionSelect, ProjectionBanner, StartChangeSetDialog } from "./components/ChangeSetControls.jsx";
 import { TopBar } from "./components/TopBar.jsx";
 import { Tree } from "./components/Tree.jsx";
@@ -22,6 +23,7 @@ import { Editor } from "./components/Editor.jsx";
 export function App() {
   // The Change Set every view is projected through (null = the current baseline). An open draft is
   // also the active Change Set: Save stages into it. Part of the shareable view (?cs=<id>).
+  const [assistantOpen, setAssistantOpen] = useState(false); // the read-only assistant panel replaces the inspector
   const [openChangeSet, setOpenChangeSet] = useState(() => parseUrl()?.changeSet || null);
   const m = useModel(openChangeSet);
   const elements = m.elements;
@@ -706,6 +708,8 @@ export function App() {
         ) : null}
         totalWrong={totalWrong}
         totalGaps={totalGaps}
+        onAssistant={currentSystemId ? () => setAssistantOpen((v) => !v) : undefined}
+        assistantOpen={assistantOpen}
         onCheck={() => m.runCheck(currentSystemId)}
         onCopyLink={copyViewLink}
         copied={copied}
@@ -817,7 +821,18 @@ export function App() {
           </div>
         )}
 
-        {elements && current && (
+        {elements && assistantOpen && currentSystemId && (
+          <AssistantPanel
+            key={currentSystemId}
+            systemId={currentSystemId}
+            element={current && current.id !== currentSystemId ? { id: current.id, name: current.name, elementType: current.kind } : null}
+            changeSet={m.projection && openChangeSet && m.projection.systemId === currentSystemId ? { id: openChangeSet, title: m.projection.title } : null}
+            onOpenElement={selectAndReveal}
+            onClose={() => setAssistantOpen(false)}
+          />
+        )}
+
+        {elements && current && !assistantOpen && (
           <Inspector wrong={inspector.wrong} gaps={inspector.gaps} refs={inspector.refs} refsTitle={inspector.refsTitle} elementId={current.id} />
         )}
       </div>
