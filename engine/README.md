@@ -118,6 +118,16 @@ docker compose down -v
 The composition builds `./nodejs`; see [`nodejs/`](nodejs/) for that
 implementation's own sources, Dockerfile and developer workflow.
 
+## Assistant (planned, read-only)
+
+The Console can offer an assistant that runs the existing Contour skills (`skills/`) read-only.
+It is configured per deployment, never in the model, and is **off by default**: with no provider
+the Console shows a prompt to copy to your own agent. Planned providers: the Anthropic API and
+Amazon Bedrock. Credentials stay in the engine's environment or platform role and never reach the
+browser. See [`design/assistant.md`](design/assistant.md) for behavior and the model's
+`Ask The Assistant`, `Run Assistant Skill` and `Read Assistant Settings` for the specification.
+Not implemented yet in `nodejs/`.
+
 ## Using the engine
 
 The usual way to use the engine is **bottom-up**: point an agent at a real
