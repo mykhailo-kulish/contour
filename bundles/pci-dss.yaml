@@ -1,0 +1,101 @@
+# Contour v0.7 global Bundles: PCI DSS (draft).
+# Two Bundles, because their rules bind in two places (Section 3.6, How they apply):
+#   PCI Cardholder Data — attach to every Data Object and Event that holds or carries cardholder data
+#     (the primary account number, cardholder name, expiry, service code) or sensitive authentication
+#     data. Attached to a Component instead, its Guardrails reach everything the Component holds, but
+#     its Requirements bind only the Component as a whole and name no data.
+#   PCI System Obligations — attach to the System that stores, processes or transmits cardholder data.
+# Requirement numbers cite PCI DSS v4.0; rule names and wording are Contour's own, a modeling aid,
+# not a compliance assessment. Scope reduction (tokenisation, hosted payment pages) is the strongest
+# control: a System that never touches card data needs neither Bundle.
+
+Bundle:
+- name: PCI Cardholder Data
+  category: Compliance
+  description: What card data must allow, and where it must not go.
+  bundles: [Encryption]                      # Req. 3.5, 4.2 and 8.3.2: protect stored and transmitted data
+  requirements:
+  - name: Card Data Retention Is Defined
+    category: Data
+    description: >-
+      How long cardholder data is kept is stated and limited to what the business needs; data past that
+      period is deleted. (Req. 3.2)
+  - name: Card Number Is Masked When Shown
+    category: Compliance
+    description: >-
+      The primary account number is displayed masked, at most the first six and last four digits, to
+      anyone without a stated need for the full number. (Req. 3.4)
+  guardrails:
+  - name: No Sensitive Authentication Data After Authorisation
+    category: Compliance
+    description: >-
+      The full magnetic-stripe data, the card verification code and the PIN are never stored once the
+      payment is authorised, even encrypted. (Req. 3.3)
+  - name: Card Number Is Unreadable At Rest
+    category: Data
+    description: >-
+      A stored primary account number is rendered unreadable — tokenised, truncated, or strongly
+      encrypted — wherever it is kept, including backups. (Req. 3.5)
+  - name: Card Data Stays Out Of Logs And Telemetry
+    category: Operability
+    description: >-
+      Logs, traces, error reports and analytics never hold a primary account number or sensitive
+      authentication data. (Req. 3.3, 10.3)
+  - name: Card Data Crosses Only Strong Transport
+    category: Compliance
+    description: >-
+      Cardholder data travels over public or untrusted networks only under strong cryptography.
+      (Req. 4.2)
+  - name: Card Data Is Not Sent Through End-User Channels
+    category: Compliance
+    description: >-
+      A primary account number is never sent through email, chat or messaging in the clear. (Req. 4.2.2)
+
+- name: PCI System Obligations
+  category: Compliance
+  description: What a System that handles card data must be able to show and keep up.
+  requirements:
+  - name: Card Data Environment Is Defined
+    category: Compliance
+    description: >-
+      The Components, Data Objects and Interfaces that store, process or transmit cardholder data are
+      identified, and the data flows between them are documented. (Req. 1.2.4, 12.5.2)
+  - name: Access To Card Data Follows Need To Know
+    category: Compliance
+    description: >-
+      Access to cardholder data is limited to the roles that need it, each with a unique identity,
+      and is reviewed periodically. (Req. 7, 8)
+  - name: Card Data Access Is Logged
+    category: Operability
+    description: >-
+      Every access to cardholder data and every administrative action is recorded with who, what and
+      when, and the records are kept and reviewed. (Req. 10.2)
+  - name: Vulnerabilities Are Found And Fixed
+    category: Operability
+    description: >-
+      The System is scanned and tested for vulnerabilities on a defined schedule, and findings are
+      fixed within a defined time. (Req. 6.3, 11.3, 11.4)
+  - name: Card Data Environment Changes Are Controlled
+    category: Operability
+    description: >-
+      A change to the card data environment is reviewed, approved and tested before release. (Req. 6.5)
+  guardrails:
+  - name: Card Data Environment Is Segmented
+    category: Responsibility
+    description: >-
+      Components that handle card data are separated from the rest by network controls that allow only
+      the traffic each needs. (Req. 1.3, 1.4)
+  - name: Card Data Is Not Used In Test Environments
+    category: Data
+    description: >-
+      Live card numbers are never used in development or test environments. (Req. 6.5.5)
+  - name: Application Follows Secure Coding
+    category: Responsibility
+    description: >-
+      Code that handles card data is written and reviewed against a secure-coding standard that covers
+      the common injection, authentication and access-control flaws. (Req. 6.2)
+  - name: Payment Page Scripts Are Controlled
+    category: Compliance
+    description: >-
+      Scripts that run on a page collecting card data are inventoried, authorised and checked for
+      change. (Req. 6.4.3, 11.6.1)
