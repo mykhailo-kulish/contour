@@ -1,6 +1,7 @@
 # Contour v0.7 global Bundle: Encryption.
-# Shared by OWASP Application Baseline (A02:2021) and GDPR Personal Data
-# (Art. 32), written once and included by both (Section 3.6, Bundles).
+# Shared by OWASP Application Baseline (A04:2025), GDPR Personal Data (Art. 32)
+# and PCI Cardholder Data (Req. 3.6, 3.7), written once and included by all
+# three (Section 3.6, Bundles).
 
 Bundle:
 - name: Encryption
@@ -12,9 +13,24 @@ Bundle:
     description: >-
       Personal and secret data is encrypted in transit and at rest, with current algorithms and keys
       managed outside the application.
+  - name: Keys Have A Lifecycle
+    category: Data
+    description: >-
+      Each encryption key is generated from strong randomness, held in as few places and by as few
+      people as possible, replaced on a stated schedule, and retired at once when it may be exposed.
   guardrails:
   - name: Secrets Stay Out Of Code And Logs
     category: Data
     description: >-
       No key, password or token is written in source code, configuration committed with it, logs or
       error messages.
+  - name: No Weak Or Home-Made Cryptography
+    category: Data
+    description: >-
+      No deprecated algorithm, unauthenticated encryption, predictable randomness or self-written
+      cryptography protects data; only maintained implementations of current standards do.
+  - name: Passwords Are Never Recoverable
+    category: Data
+    description: >-
+      A password a caller signs in with is stored only as a salted, deliberately slow hash; nothing,
+      including the System itself, can read it back.

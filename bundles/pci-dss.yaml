@@ -1,101 +1,228 @@
-# Contour v0.7 global Bundles: PCI DSS (draft).
-# Two Bundles, because their rules bind in two places (Section 3.6, How they apply):
-#   PCI Cardholder Data — attach to every Data Object and Event that holds or carries cardholder data
-#     (the primary account number, cardholder name, expiry, service code) or sensitive authentication
-#     data. Attached to a Component instead, its Guardrails reach everything the Component holds, but
-#     its Requirements bind only the Component as a whole and name no data.
-#   PCI System Obligations — attach to the System that stores, processes or transmits cardholder data.
-# Requirement numbers cite PCI DSS v4.0; rule names and wording are Contour's own, a modeling aid,
-# not a compliance assessment. Scope reduction (tokenisation, hosted payment pages) is the strongest
-# control: a System that never touches card data needs neither Bundle.
+# Contour v0.7 global Bundles: PCI DSS.
+# Four Bundles, because their rules bind in four places (Section 3.6, How they apply):
+#   PCI Cardholder Data — attach to every Data Object and Event that holds card
+#     data: the card number (PAN), alone or with cardholder name, expiry or
+#     service code, or sensitive authentication data (full track, card
+#     verification code, PIN). Attached to a Component instead, its Guardrails
+#     reach everything the Component holds, but its Requirements bind only the
+#     Component as a whole and name no data.
+#   PCI Cardholder Access — attach to every Actor who reaches card data or
+#     administers what holds it: staff, administrators, other Systems. Not to
+#     cardholders using their own account; give those OWASP API Security.
+#   PCI Payment Page — attach to each Interface that serves a page where card
+#     data is entered.
+#   PCI System Obligations — attach to the System that stores, processes or
+#     transmits card data.
+# Numbers cite PCI DSS v4.0.1; rule names and wording are Contour's own, a
+# modeling aid and not a compliance assessment. coverage.md maps each of the
+# standard's twelve requirements to these rules and says what is left out.
+# Holding no card data (tokenisation, a provider's payment page) shrinks the
+# scope but does not remove it: the payment page and provider rules still apply.
 
 Bundle:
 - name: PCI Cardholder Data
   category: Compliance
   description: What card data must allow, and where it must not go.
-  bundles: [Encryption]                      # Req. 3.5, 4.2 and 8.3.2: protect stored and transmitted data
+  bundles: [Encryption]                      # Req. 3.6, 3.7 Keys that protect stored card data
   requirements:
   - name: Card Data Retention Is Defined
     category: Data
     description: >-
-      How long cardholder data is kept is stated and limited to what the business needs; data past that
-      period is deleted. (Req. 3.2)
+      How long card data is kept is stated and limited to what law or the business needs; data past
+      that period is securely deleted, and this is verified every three months. (Req. 3.2.1)
   - name: Card Number Is Masked When Shown
     category: Compliance
     description: >-
-      The primary account number is displayed masked, at most the first six and last four digits, to
-      anyone without a stated need for the full number. (Req. 3.4)
+      A displayed card number shows at most its bank identifier (BIN) and last four digits, except to
+      roles with a stated business need to see more. (Req. 3.4.1)
   guardrails:
-  - name: No Sensitive Authentication Data After Authorisation
+  - name: No Authentication Data After Authorisation
     category: Compliance
     description: >-
-      The full magnetic-stripe data, the card verification code and the PIN are never stored once the
-      payment is authorised, even encrypted. (Req. 3.3)
+      The full track, card verification code and PIN are never kept once the payment is authorised,
+      even encrypted. (Req. 3.3.1)
+  - name: Authentication Data Is Encrypted Until Authorisation
+    category: Compliance
+    description: >-
+      The full track, card verification code and PIN are never written unencrypted anywhere while a
+      payment waits to be authorised. (Req. 3.3.2)
   - name: Card Number Is Unreadable At Rest
     category: Data
     description: >-
-      A stored primary account number is rendered unreadable — tokenised, truncated, or strongly
-      encrypted — wherever it is kept, including backups. (Req. 3.5)
+      A card number is never stored readable, backups included: it is truncated, tokenised, hashed with
+      a key, or strongly encrypted. Encrypting only the disk it sits on is not enough.
+      (Req. 3.5.1, 3.5.1.1, 3.5.1.2)
   - name: Card Data Stays Out Of Logs And Telemetry
     category: Operability
     description: >-
-      Logs, traces, error reports and analytics never hold a primary account number or sensitive
-      authentication data. (Req. 3.3, 10.3)
-  - name: Card Data Crosses Only Strong Transport
+      Logs, traces, error reports and analytics never hold a full card number or sensitive
+      authentication data. (Req. 3.3.1, 3.5.1)
+  - name: Card Number Crosses Only Strong Transport
     category: Compliance
     description: >-
-      Cardholder data travels over public or untrusted networks only under strong cryptography.
-      (Req. 4.2)
-  - name: Card Data Is Not Sent Through End-User Channels
+      A card number never crosses an open or public network without strong cryptography and a valid,
+      trusted certificate. (Req. 4.2.1)
+  - name: Card Number Is Not Sent In Messages
     category: Compliance
     description: >-
-      A primary account number is never sent through email, chat or messaging in the clear. (Req. 4.2.2)
+      A card number never travels unprotected by email, chat, SMS or other end-user messaging.
+      (Req. 4.2.2)
+  - name: Card Number Is Not Copied Out
+    category: Compliance
+    description: >-
+      Remote access never lets a card number be copied or moved elsewhere, except by people explicitly
+      authorised for a stated business need. (Req. 3.4.2)
+
+- name: PCI Cardholder Access
+  category: Compliance
+  description: How anyone who reaches card data is identified, limited and signed out.
+  bundles: [OWASP API Security]              # Req. 6.2.4 Access control and request attacks
+  requirements:
+  - name: Access Follows Need To Know
+    category: Compliance
+    description: >-
+      Each role that reaches card data is defined with the least access its work needs, granted on
+      approval and reviewed at least every six months. (Req. 7.2.1, 7.2.2, 7.2.4)
+  - name: Every User Has Their Own Identity
+    category: Compliance
+    description: >-
+      Each person and System acts under an identity of its own; it is removed at once when they leave
+      and disabled after 90 days unused. (Req. 8.2.1, 8.2.5, 8.2.6)
+  - name: Card Data Access Needs Two Factors
+    category: Compliance
+    description: >-
+      Every person reaching the card data environment over a network signs in with multi-factor
+      authentication that cannot be replayed or bypassed; phishing-resistant sign-in is enough for
+      those without administrative access. (Req. 8.4.1, 8.4.2, 8.4.3, 8.5.1)
+  - name: Sign-In Limits Are Met
+    category: Compliance
+    description: >-
+      After at most ten failed attempts an account locks for 30 minutes or until its owner's identity is
+      confirmed; a session idle for 15 minutes asks again; a password has at least 12 characters, with
+      letters and digits.
+      (Req. 8.2.8, 8.3.4, 8.3.6)
+  guardrails:
+  - name: No Shared Accounts
+    category: Compliance
+    description: >-
+      No group, shared or generic account reaches card data, except for a stated, approved, time-limited
+      reason that still identifies the person. (Req. 8.2.2)
+  - name: No Direct Queries Of Stored Card Data
+    category: Responsibility
+    description: >-
+      Nobody but responsible administrators queries stored card data directly; everyone else reaches it
+      only through the Interfaces' Functions. (Req. 7.2.6)
+  - name: System Accounts Are Not Used By People
+    category: Compliance
+    description: >-
+      An account made for a Component is never signed into interactively, except for a stated, approved,
+      time-limited reason. (Req. 8.6.1)
+
+- name: PCI Payment Page
+  category: Compliance
+  description: What runs in the buyer's browser where card data is entered.
+  requirements:
+  - name: Payment Page Scripts Are Inventoried
+    category: Compliance
+    description: >-
+      Every script the payment page loads, third parties' included, is listed with the reason it is
+      needed, and its integrity is assured. (Req. 6.4.3)
+  - name: Payment Page Tampering Is Detected
+    category: Operability
+    description: >-
+      Unauthorised change to the page's scripts and security headers, as the buyer's browser receives
+      them, raises an alert; the check runs at least weekly or as a risk analysis sets. (Req. 11.6.1)
+  - name: Public Page Attacks Are Blocked
+    category: Operability
+    description: >-
+      An automated control in front of the public page detects and prevents web attacks, and logs them.
+      (Req. 6.4.2)
+  guardrails:
+  - name: Only Authorised Scripts Run
+    category: Compliance
+    description: >-
+      No script runs on the payment page that was not explicitly authorised. (Req. 6.4.3)
 
 - name: PCI System Obligations
   category: Compliance
   description: What a System that handles card data must be able to show and keep up.
+  bundles: [OWASP Application Baseline]      # Req. 2.2, 6.2.4, 6.3.2 Secure configuration and software
   requirements:
   - name: Card Data Environment Is Defined
     category: Compliance
     description: >-
-      The Components, Data Objects and Interfaces that store, process or transmit cardholder data are
-      identified, and the data flows between them are documented. (Req. 1.2.4, 12.5.2)
-  - name: Access To Card Data Follows Need To Know
-    category: Compliance
-    description: >-
-      Access to cardholder data is limited to the roles that need it, each with a unique identity,
-      and is reviewed periodically. (Req. 7, 8)
+      The Components, Data Objects, Interfaces and neighbour Systems that card data passes through, and
+      the flows between them, are recorded, and confirmed every 12 months and on significant change.
+      (Req. 1.2.4, 12.5.2)
   - name: Card Data Access Is Logged
     category: Operability
     description: >-
-      Every access to cardholder data and every administrative action is recorded with who, what and
-      when, and the records are kept and reviewed. (Req. 10.2)
+      Every access to card data, administrative action and change of account is recorded with who, what,
+      when, where and whether it succeeded, on synchronised clocks. (Req. 10.2.1, 10.2.2, 10.6)
+  - name: Audit Logs Are Kept And Reviewed
+    category: Operability
+    description: >-
+      Audit logs are reviewed daily by automated means and kept for 12 months, the last three at hand.
+      (Req. 10.4.1, 10.4.1.1, 10.5.1)
+  - name: Failed Security Controls Are Noticed
+    category: Operability
+    description: >-
+      When a security control stops working — logging, segmentation, malware protection, access control
+      — it is detected, reported and put right promptly. (Req. 10.7.2, 10.7.3)
   - name: Vulnerabilities Are Found And Fixed
     category: Operability
     description: >-
-      The System is scanned and tested for vulnerabilities on a defined schedule, and findings are
-      fixed within a defined time. (Req. 6.3, 11.3, 11.4)
-  - name: Card Data Environment Changes Are Controlled
+      The System is scanned at least every three months and penetration tested at least yearly and after
+      significant change; critical security patches are installed within a month.
+      (Req. 6.3.1, 6.3.3, 11.3, 11.4)
+  - name: Custom Code Is Reviewed Before Release
     category: Operability
     description: >-
-      A change to the card data environment is reviewed, approved and tested before release. (Req. 6.5)
+      The System's own code is reviewed for vulnerabilities before release, by someone other than its
+      author when the review is manual, and findings are fixed first. (Req. 6.2.3)
+  - name: Changes Are Controlled
+    category: Operability
+    description: >-
+      Each production change records its reason, security impact, approval, testing and how to back it
+      out. (Req. 6.5.1, 6.5.2)
+  - name: Malware And Tampering Are Detected
+    category: Operability
+    description: >-
+      Components at risk run maintained malware protection, and intrusions and unexpected changes to
+      critical files and logs raise an alert. (Req. 5.2, 5.3, 10.3.4, 11.5)
+  - name: Card Data Providers Are Vetted
+    category: Compliance
+    description: >-
+      Each neighbour System that receives card data or can affect its security is listed, bound by a
+      written agreement, and has its PCI DSS status checked every 12 months. (Req. 12.8)
+  - name: Card Data Incidents Have A Plan
+    category: Operability
+    description: >-
+      A response plan for a suspected card data breach names who acts, whom to notify and how to
+      recover, and is tested every 12 months. (Req. 12.10)
   guardrails:
   - name: Card Data Environment Is Segmented
     category: Responsibility
     description: >-
-      Components that handle card data are separated from the rest by network controls that allow only
-      the traffic each needs. (Req. 1.3, 1.4)
-  - name: Card Data Is Not Used In Test Environments
-    category: Data
-    description: >-
-      Live card numbers are never used in development or test environments. (Req. 6.5.5)
-  - name: Application Follows Secure Coding
+      No traffic enters or leaves the Components that handle card data beyond what each is recorded as
+      needing; everything else is denied. (Req. 1.2.5, 1.3.1, 1.3.2, 1.4)
+  - name: Stored Card Data Is Not Reachable From Outside
     category: Responsibility
     description: >-
-      Code that handles card data is written and reviewed against a secure-coding standard that covers
-      the common injection, authentication and access-control flaws. (Req. 6.2)
-  - name: Payment Page Scripts Are Controlled
-    category: Compliance
+      A Component that stores card data is never directly reachable from an untrusted network.
+      (Req. 1.4.4)
+  - name: Production Is Kept Apart
+    category: Responsibility
     description: >-
-      Scripts that run on a page collecting card data are inventoried, authorised and checked for
-      change. (Req. 6.4.3, 11.6.1)
+      Pre-production environments are separated from production by access controls, and no test data or
+      test account goes live. (Req. 6.5.3, 6.5.4, 6.5.6)
+  - name: Live Card Numbers Stay Out Of Testing
+    category: Data
+    description: >-
+      Live card numbers are never used in a pre-production environment, unless it is inside the card
+      data environment and protected as such. (Req. 6.5.5)
+  - name: Card Data Goes Only To Vetted Providers
+    category: Responsibility
+    description: >-
+      No Function sends card data to a neighbour System that is not on the vetted provider list.
+      (Req. 12.8)

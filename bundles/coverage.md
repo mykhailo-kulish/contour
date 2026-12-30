@@ -1,0 +1,81 @@
+# Coverage: OWASP and PCI DSS
+
+What each part of the source becomes in the Bundles, and what is left out. A
+rule in a Bundle says what must hold; it does not say how, and attaching it is
+not evidence that it does.
+
+## OWASP Top 10 (2025)
+
+*Base* is OWASP Application Baseline, *API* is OWASP API Security, *Enc* is Encryption.
+
+| Category | Rules |
+| --- | --- |
+| A01 Broken Access Control (SSRF included) | API: Access Is Denied By Default, Objects Are Checked Against The Caller, Only Exposed Functions Are Reachable, Sessions End, Callers Are Rate Limited; Base: No Caller-Supplied Destinations |
+| A02 Security Misconfiguration | Base: Environments Are Built The Same Way, No Default Configuration In Production, Tenants Stay Apart; API: Browsers Are Told What To Trust |
+| A03 Software Supply Chain Failures | Base: Dependencies Are Inventoried, No Known-Vulnerable Dependencies, Release Artifacts Are Verified |
+| A04 Cryptographic Failures | Enc: Sensitive Data Is Encrypted, Keys Have A Lifecycle, Secrets Stay Out Of Code And Logs, No Weak Or Home-Made Cryptography, Passwords Are Never Recoverable; Base: All Traffic Is Encrypted; API: Sensitive Responses Are Not Cached |
+| A05 Injection | Base: Input Never Becomes Code; API: Requests Are Validated |
+| A06 Insecure Design | Base: Critical Flows Are Threat Modeled, Tenants Stay Apart; API: Abusable Flows Resist Automation |
+| A07 Authentication Failures | API: Every Caller Is Authenticated, Sign-In Resists Guessing, Sensitive Operations Ask Again, Sessions End, Sign-In Reveals No Accounts; Base: No Default Configuration In Production |
+| A08 Software or Data Integrity Failures | Base: Release Artifacts Are Verified, State Held By Callers Is Not Trusted |
+| A09 Security Logging and Alerting Failures | Base: Security Events Are Logged, Security Alerts Are Acted On, Security Records Cannot Be Altered, Input Never Becomes Code, Failures Close, Not Open |
+| A10 Mishandling of Exceptional Conditions | Base: Failures Close, Not Open, Unexpected Errors Are Handled In One Place, Resource Use Is Bounded |
+
+Left out: how a team works (secure development training, developer workstations,
+staged rollouts), optional techniques (honeytokens, behaviour analysis) and the
+preparation for post-quantum cryptography.
+
+## OWASP API Security Top 10 (2023)
+
+| Risk | Rules |
+| --- | --- |
+| API1 Object Level Authorization | API: Objects Are Checked Against The Caller |
+| API2 Authentication | API: Every Caller Is Authenticated, Sign-In Resists Guessing, Sensitive Operations Ask Again |
+| API3 Object Property Level Authorization | API: Only Declared Fields Cross |
+| API4 Resource Consumption | API: Callers Are Rate Limited, Requests Are Validated; Base: Resource Use Is Bounded |
+| API5 Function Level Authorization | API: Access Is Denied By Default, Only Exposed Functions Are Reachable |
+| API6 Sensitive Business Flows | API: Abusable Flows Resist Automation |
+| API7 Server Side Request Forgery | Base: No Caller-Supplied Destinations |
+| API8 Security Misconfiguration | Base: Environments Are Built The Same Way, No Default Configuration In Production, All Traffic Is Encrypted; API: Requests Are Validated, Only Declared Fields Cross, Only Exposed Functions Are Reachable, Browsers Are Told What To Trust |
+| API9 Inventory Management | Base: Every Reachable Operation Is Modeled, Production Data Stays In Production |
+| API10 Unsafe Consumption of APIs | Base: Other Systems' Data Is Not Trusted, All Traffic Is Encrypted, No Caller-Supplied Destinations |
+
+Left out: unguessable object identifiers (a defence behind API1's check, not a
+replacement), and uniform request parsing across a chain of proxies.
+
+## PCI DSS (v4.0.1)
+
+*Data*, *Access*, *Page* and *System* are the four PCI Bundles.
+
+| Requirement | Rules | Left out |
+| --- | --- | --- |
+| 1 Network security controls | System: Card Data Environment Is Defined, Card Data Environment Is Segmented, Stored Card Data Is Not Reachable From Outside | Rule-set reviews (1.2.7), wireless, employees' devices (1.5) |
+| 2 Secure configurations | through OWASP Application Baseline: No Default Configuration In Production, Environments Are Built The Same Way, All Traffic Is Encrypted | Wireless defaults (2.3) |
+| 3 Protect stored account data | Data: Card Data Retention Is Defined, Card Number Is Masked When Shown, No Authentication Data After Authorisation, Authentication Data Is Encrypted Until Authorisation, Card Number Is Unreadable At Rest, Card Data Stays Out Of Logs And Telemetry, Card Number Is Not Copied Out; through Encryption: Keys Have A Lifecycle | Issuers' exception (3.3.3); split knowledge of manual keys (3.7.6) |
+| 4 Cryptography in transmission | Data: Card Number Crosses Only Strong Transport, Card Number Is Not Sent In Messages | Inventory of trusted keys and certificates (4.2.1.1) |
+| 5 Malicious software | System: Malware And Tampering Are Detected | Anti-phishing (5.4) |
+| 6 Secure systems and software | System: Custom Code Is Reviewed Before Release, Vulnerabilities Are Found And Fixed, Changes Are Controlled, Production Is Kept Apart, Live Card Numbers Stay Out Of Testing; Page: Payment Page Scripts Are Inventoried, Only Authorised Scripts Run, Public Page Attacks Are Blocked; through both OWASP Bundles: common attacks (6.2.4), component inventory (6.3.2) | Developer training (6.2.2) |
+| 7 Need to know | Access: Access Follows Need To Know, No Direct Queries Of Stored Card Data; through OWASP API Security: Access Is Denied By Default | Review of application accounts (7.2.5.1) |
+| 8 Identify and authenticate | Access: Every User Has Their Own Identity, No Shared Accounts, Card Data Access Needs Two Factors, Sign-In Limits Are Met, System Accounts Are Not Used By People; through Encryption: Secrets Stay Out Of Code And Logs (8.6.2), Passwords Are Never Recoverable (8.3.2) | Password history and rotation (8.3.7, 8.3.9), rotation of system account passwords (8.6.3) |
+| 9 Physical access | — | All of it: nothing in a model has a physical place |
+| 10 Log and monitor | System: Card Data Access Is Logged, Audit Logs Are Kept And Reviewed, Failed Security Controls Are Noticed; through OWASP Application Baseline: Security Records Cannot Be Altered | |
+| 11 Test security | System: Vulnerabilities Are Found And Fixed, Malware And Tampering Are Detected; Page: Payment Page Tampering Is Detected | Rogue wireless access points (11.2) |
+| 12 Policies and programs | System: Card Data Environment Is Defined, Card Data Providers Are Vetted, Card Data Goes Only To Vetted Providers, Card Data Incidents Have A Plan | Policies, risk analyses, awareness training, staff screening, service providers' own duties (12.9) |
+
+Each requirement's first section (documented policies, assigned roles) and the
+appendices for multi-tenant providers and designated entities are left out too.
+
+### How this was checked
+
+The OWASP tables were made from OWASP's own published text. The PCI DSS standard
+itself could not be opened when this was written: requirement numbers and
+subjects were checked against a compliance catalogue, PCI SSC FAQs and secondary
+sources. These details were not confirmed by any of them; check them against the
+standard first:
+
+- the three-monthly check of retention (3.2.1);
+- daily log review (10.4.1), and what a log entry holds (10.2.2);
+- what a change record holds (6.5.1, 6.5.2), and that a manual code review is not
+  the author's own (6.2.3);
+- the yearly penetration test (11.4) and yearly test of the incident plan (12.10);
+- that Requirement 8 does not cover cardholders' own accounts.
