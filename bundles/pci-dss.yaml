@@ -1,23 +1,28 @@
 # Contour v0.7 global Bundles: PCI DSS.
 # Four Bundles, because their rules bind in four places (Section 3.6, How they apply):
 #   PCI Cardholder Data — attach to every Data Object and Event that holds card
-#     data: the card number (PAN), alone or with cardholder name, expiry or
-#     service code, or sensitive authentication data (full track, card
-#     verification code, PIN). Attached to a Component instead, its Guardrails
+#     data, the standard's "account data": the card number (PAN) and any
+#     cardholder name, expiry or service code kept with it, or sensitive
+#     authentication data (full track, card verification code, PIN). Attached to a Component instead, its Guardrails
 #     reach everything the Component holds, but its Requirements bind only the
 #     Component as a whole and name no data.
 #   PCI Cardholder Access — attach to every Actor who reaches card data or
 #     administers what holds it: staff, administrators, other Systems. Not to
-#     cardholders using their own account; give those OWASP API Security.
+#     cardholders: Requirements 7, 8 and 10 exclude them; give those Actors
+#     OWASP API Security.
 #   PCI Payment Page — attach to each Interface that serves a page where card
-#     data is entered.
+#     data is entered, or that embeds a provider's payment form (an iframe). The
+#     scripts inside the provider's own form are the provider's to manage.
 #   PCI System Obligations — attach to the System that stores, processes or
-#     transmits card data.
+#     transmits card data, or can affect its security.
 # Numbers cite PCI DSS v4.0.1; rule names and wording are Contour's own, a
 # modeling aid and not a compliance assessment. coverage.md maps each of the
 # standard's twelve requirements to these rules and says what is left out.
 # Holding no card data (tokenisation, a provider's payment page) shrinks the
-# scope but does not remove it: the payment page and provider rules still apply.
+# scope but does not remove it: the rules on providers, on incidents and on any
+# page that leads to or embeds the payment form still apply.
+# The rules leave out exceptions made for card issuers and for point-of-sale
+# terminals that see one card number at a time.
 
 Bundle:
 - name: PCI Cardholder Data
@@ -28,13 +33,14 @@ Bundle:
   - name: Card Data Retention Is Defined
     category: Data
     description: >-
-      How long card data is kept is stated and limited to what law or the business needs; data past
-      that period is securely deleted, and this is verified every three months. (Req. 3.2.1)
+      How long card data is kept is stated and limited to what law or the business needs,
+      authentication data awaiting authorisation included; data past that period is securely
+      deleted, and this is verified at least every three months. (Req. 3.2.1)
   - name: Card Number Is Masked When Shown
     category: Compliance
     description: >-
-      A displayed card number shows at most its bank identifier (BIN) and last four digits, except to
-      roles with a stated business need to see more. (Req. 3.4.1)
+      A displayed or printed card number shows at most its bank identifier (BIN) and last four
+      digits, except to people with a legitimate business need to see more. (Req. 3.4.1)
   guardrails:
   - name: No Authentication Data After Authorisation
     category: Compliance
@@ -49,19 +55,26 @@ Bundle:
   - name: Card Number Is Unreadable At Rest
     category: Data
     description: >-
-      A card number is never stored readable, backups included: it is truncated, tokenised, hashed with
-      a key, or strongly encrypted. Encrypting only the disk it sits on is not enough.
-      (Req. 3.5.1, 3.5.1.1, 3.5.1.2)
+      A card number is never stored readable, backups included: it is truncated, tokenised, hashed
+      with a key, or strongly encrypted, and no two stored forms can be combined to rebuild it.
+      Disk encryption alone counts only on removable media. (Req. 3.5.1, 3.5.1.1, 3.5.1.2)
+  - name: Card Data Keys Are Never In The Clear
+    category: Data
+    description: >-
+      A key that protects card data is never stored in the clear: it sits in a secure cryptographic
+      device, is split into full-length shares, or is encrypted by a separately kept key at least
+      as strong; none is replaced without authorisation. (Req. 3.6.1, 3.6.1.2, 3.7.7)
   - name: Card Data Stays Out Of Logs And Telemetry
     category: Operability
     description: >-
-      Logs, traces, error reports and analytics never hold a full card number or sensitive
+      Logs, traces, error reports and analytics never hold a readable card number or sensitive
       authentication data. (Req. 3.3.1, 3.5.1)
   - name: Card Number Crosses Only Strong Transport
     category: Compliance
     description: >-
-      A card number never crosses an open or public network without strong cryptography and a valid,
-      trusted certificate. (Req. 4.2.1)
+      A card number never crosses an open or public network without strong cryptography, a valid
+      and trusted certificate, and a protocol that cannot fall back to an insecure version. (Req.
+      4.2.1)
   - name: Card Number Is Not Sent In Messages
     category: Compliance
     description: >-
@@ -70,8 +83,8 @@ Bundle:
   - name: Card Number Is Not Copied Out
     category: Compliance
     description: >-
-      Remote access never lets a card number be copied or moved elsewhere, except by people explicitly
-      authorised for a stated business need. (Req. 3.4.2)
+      Remote access never lets a card number be copied or moved elsewhere, except by people with
+      documented, explicit authorisation and a defined business need. (Req. 3.4.2)
 
 - name: PCI Cardholder Access
   category: Compliance
@@ -82,25 +95,45 @@ Bundle:
     category: Compliance
     description: >-
       Each role that reaches card data is defined with the least access its work needs, granted on
-      approval and reviewed at least every six months. (Req. 7.2.1, 7.2.2, 7.2.4)
+      approval, and every account is reviewed at least every six months. (Req. 7.2.1, 7.2.2, 7.2.3,
+      7.2.4)
   - name: Every User Has Their Own Identity
     category: Compliance
     description: >-
-      Each person and System acts under an identity of its own; it is removed at once when they leave
-      and disabled after 90 days unused. (Req. 8.2.1, 8.2.5, 8.2.6)
+      Each user acts under an identity of their own, created or changed only with approval; it is
+      revoked at once when they leave and removed or disabled within 90 days of inactivity.
+      (Req. 8.2.1, 8.2.4, 8.2.5, 8.2.6)
   - name: Card Data Access Needs Two Factors
     category: Compliance
     description: >-
-      Every person reaching the card data environment over a network signs in with multi-factor
-      authentication that cannot be replayed or bypassed; phishing-resistant sign-in is enough for
-      those without administrative access. (Req. 8.4.1, 8.4.2, 8.4.3, 8.5.1)
+      Every person reaching the card data environment over a network, or the network itself from
+      outside, signs in with multi-factor authentication that resists replay and has no unapproved
+      bypass. A phishing-resistant factor alone is enough only for non-administrators already
+      inside the network. (Req. 8.4.1, 8.4.2, 8.4.3, 8.5.1)
   - name: Sign-In Limits Are Met
     category: Compliance
     description: >-
-      After at most ten failed attempts an account locks for 30 minutes or until its owner's identity is
-      confirmed; a session idle for 15 minutes asks again; a password has at least 12 characters, with
-      letters and digits.
-      (Req. 8.2.8, 8.3.4, 8.3.6)
+      After at most ten failed attempts an account locks for at least 30 minutes or until its
+      owner's identity is confirmed, and a session idle for more than 15 minutes asks again. (Req.
+      8.2.8, 8.3.4)
+  - name: Passwords Meet The Standard
+    category: Compliance
+    description: >-
+      A password has at least 12 characters, with letters and digits (eight only where the
+      technology allows no more), differs from the last four, and is unique and changed at once
+      when issued. Where it is the only factor it is changed every 90 days, or access is judged by
+      live risk. (Req. 8.3.5, 8.3.6, 8.3.7, 8.3.9)
+  - name: System Accounts Are Managed
+    category: Compliance
+    description: >-
+      An account made for a Component has the least access it needs, reviewed on a schedule set by
+      risk; its password is changed on such a schedule too, and at once when it may be exposed.
+      (Req. 7.2.5, 7.2.5.1, 8.6.3)
+  - name: Third-Party Access Opens Only When Needed
+    category: Compliance
+    description: >-
+      Remote access for a third party that supports the System is enabled only for the time needed,
+      and watched while it is in use. (Req. 8.2.7)
   guardrails:
   - name: No Shared Accounts
     category: Compliance
@@ -125,18 +158,14 @@ Bundle:
   - name: Payment Page Scripts Are Inventoried
     category: Compliance
     description: >-
-      Every script the payment page loads, third parties' included, is listed with the reason it is
-      needed, and its integrity is assured. (Req. 6.4.3)
+      Every script the page loads and runs in the buyer's browser, third parties' included, is
+      listed with the reason it is needed, and its integrity is assured. (Req. 6.4.3)
   - name: Payment Page Tampering Is Detected
     category: Operability
     description: >-
-      Unauthorised change to the page's scripts and security headers, as the buyer's browser receives
-      them, raises an alert; the check runs at least weekly or as a risk analysis sets. (Req. 11.6.1)
-  - name: Public Page Attacks Are Blocked
-    category: Operability
-    description: >-
-      An automated control in front of the public page detects and prevents web attacks, and logs them.
-      (Req. 6.4.2)
+      Unauthorised change to the page's scripts and security-impacting headers, as the buyer's
+      browser receives them, raises an alert; the check runs at least weekly, or as often as a risk
+      analysis sets. (Req. 11.6.1)
   guardrails:
   - name: Only Authorised Scripts Run
     category: Compliance
@@ -151,19 +180,27 @@ Bundle:
   - name: Card Data Environment Is Defined
     category: Compliance
     description: >-
-      The Components, Data Objects, Interfaces and neighbour Systems that card data passes through, and
-      the flows between them, are recorded, and confirmed every 12 months and on significant change.
-      (Req. 1.2.4, 12.5.2)
+      The Components, Data Objects, Interfaces and neighbour Systems that card data passes through
+      or that can affect its security, and the flows between them, are recorded, and confirmed
+      every 12 months and on significant change. (Req. 1.2.3, 1.2.4, 12.5.1, 12.5.2)
   - name: Card Data Access Is Logged
     category: Operability
     description: >-
-      Every access to card data, administrative action and change of account is recorded with who, what,
-      when, where and whether it succeeded, on synchronised clocks. (Req. 10.2.1, 10.2.2, 10.6)
+      Every access to card data and to the logs, administrative action, refused attempt, change of
+      account and stop or start of logging is recorded with who, what, when, from where, on what
+      and whether it succeeded, on synchronised clocks. (Req. 10.2.1, 10.2.2, 10.6)
   - name: Audit Logs Are Kept And Reviewed
     category: Operability
     description: >-
-      Audit logs are reviewed daily by automated means and kept for 12 months, the last three at hand.
-      (Req. 10.4.1, 10.4.1.1, 10.5.1)
+      Logs of security events and of Components that handle card data are reviewed at least daily
+      by automated means, and anomalies followed up; logs are kept for at least 12 months, the last
+      three at hand. (Req. 10.4.1, 10.4.1.1, 10.4.3, 10.5.1)
+  - name: Audit Logs Are Protected
+    category: Operability
+    description: >-
+      Audit logs are readable only by those whose job needs them, copied promptly to a separate
+      central store, and watched so that any change to them raises an alert. (Req. 10.3.1, 10.3.2,
+      10.3.3, 10.3.4)
   - name: Failed Security Controls Are Noticed
     category: Operability
     description: >-
@@ -172,40 +209,58 @@ Bundle:
   - name: Vulnerabilities Are Found And Fixed
     category: Operability
     description: >-
-      The System is scanned at least every three months and penetration tested at least yearly and after
-      significant change; critical security patches are installed within a month.
-      (Req. 6.3.1, 6.3.3, 11.3, 11.4)
+      New vulnerabilities are followed and ranked, and critical patches installed within a month of
+      release. The System is scanned inside and out at least every three months, from outside by an
+      approved vendor, and penetration tested every 12 months, both again after significant change;
+      what matters is fixed and retested. (Req. 6.3.1, 6.3.3, 11.3.1, 11.3.2, 11.4)
+  - name: Public Web Applications Are Shielded
+    category: Operability
+    description: >-
+      An automated control in front of every public-facing web application detects web attacks and
+      blocks them or raises an alert that is investigated at once. (Req. 6.4.2)
+  - name: Cryptography Is Inventoried
+    category: Operability
+    description: >-
+      The keys and certificates that protect card numbers in transit, and the cipher suites and
+      protocols in use, are listed with their purpose; the ciphers and protocols are reviewed every
+      12 months, with a plan for replacing weak ones. (Req. 4.2.1.1, 12.3.3)
   - name: Custom Code Is Reviewed Before Release
     category: Operability
     description: >-
-      The System's own code is reviewed for vulnerabilities before release, by someone other than its
-      author when the review is manual, and findings are fixed first. (Req. 6.2.3)
+      The System's own code is reviewed for vulnerabilities before release and findings are fixed
+      first; a manual review is done by someone other than the author and approved by management.
+      (Req. 6.2.3, 6.2.3.1)
   - name: Changes Are Controlled
     category: Operability
     description: >-
-      Each production change records its reason, security impact, approval, testing and how to back it
-      out. (Req. 6.5.1, 6.5.2)
+      Each production change records its reason, security impact, approval, testing and how to
+      return to a secure state; after a significant change these rules are confirmed again. (Req.
+      6.5.1, 6.5.2)
   - name: Malware And Tampering Are Detected
     category: Operability
     description: >-
-      Components at risk run maintained malware protection, and intrusions and unexpected changes to
-      critical files and logs raise an alert. (Req. 5.2, 5.3, 10.3.4, 11.5)
+      Every Component not shown to be free of the risk runs current malware protection that users
+      cannot switch off; intrusions at the edge of the card data environment, and unauthorised
+      changes to critical files, checked at least weekly, raise an alert. (Req. 5.2, 5.3, 11.5.1,
+      11.5.2)
   - name: Card Data Providers Are Vetted
     category: Compliance
     description: >-
-      Each neighbour System that receives card data or can affect its security is listed, bound by a
-      written agreement, and has its PCI DSS status checked every 12 months. (Req. 12.8)
+      Each neighbour System that receives card data or can affect its security is checked before
+      use, listed, bound by a written agreement that says who is responsible for what, and has its
+      PCI DSS status checked every 12 months. (Req. 12.8.1, 12.8.2, 12.8.3, 12.8.4, 12.8.5)
   - name: Card Data Incidents Have A Plan
     category: Operability
     description: >-
-      A response plan for a suspected card data breach names who acts, whom to notify and how to
-      recover, and is tested every 12 months. (Req. 12.10)
+      A response plan, reviewed and tested every 12 months, names who acts at any hour, whom to
+      notify, how to contain and recover, and what to do when a card number is found where it
+      should not be. (Req. 12.10.1, 12.10.2, 12.10.3, 12.10.7)
   guardrails:
-  - name: Card Data Environment Is Segmented
+  - name: Only Needed Traffic Reaches Card Data
     category: Responsibility
     description: >-
-      No traffic enters or leaves the Components that handle card data beyond what each is recorded as
-      needing; everything else is denied. (Req. 1.2.5, 1.3.1, 1.3.2, 1.4)
+      No traffic enters or leaves the Components that handle card data beyond what each is recorded
+      as needing; everything else is denied. (Req. 1.2.5, 1.3.1, 1.3.2, 1.4.1, 1.4.2)
   - name: Stored Card Data Is Not Reachable From Outside
     category: Responsibility
     description: >-
@@ -214,8 +269,9 @@ Bundle:
   - name: Production Is Kept Apart
     category: Responsibility
     description: >-
-      Pre-production environments are separated from production by access controls, and no test data or
-      test account goes live. (Req. 6.5.3, 6.5.4, 6.5.6)
+      Pre-production environments are separated from production by access controls and by role, so
+      that only reviewed and approved changes are deployed, and no test data or test account goes
+      live. (Req. 6.5.3, 6.5.4, 6.5.6)
   - name: Live Card Numbers Stay Out Of Testing
     category: Data
     description: >-
@@ -225,4 +281,4 @@ Bundle:
     category: Responsibility
     description: >-
       No Function sends card data to a neighbour System that is not on the vetted provider list.
-      (Req. 12.8)
+      (Req. 12.8.1, 12.8.3)

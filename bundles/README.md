@@ -9,8 +9,8 @@ whole, together with the Bundles it includes.
 | OWASP Application Baseline | `owasp.yaml` | Encryption | The System |
 | OWASP API Security | `owasp.yaml` | — | Each Actor (binds the Interfaces that serve it) |
 | PCI Cardholder Data | `pci-dss.yaml` | Encryption | Each Data Object and Event holding card data |
-| PCI Cardholder Access | `pci-dss.yaml` | OWASP API Security | Each Actor who reaches card data or administers what holds it (not cardholders using their own account) |
-| PCI Payment Page | `pci-dss.yaml` | — | Each Interface serving a page where card data is entered |
+| PCI Cardholder Access | `pci-dss.yaml` | OWASP API Security | Each Actor who reaches card data or administers what holds it (not cardholders) |
+| PCI Payment Page | `pci-dss.yaml` | — | Each Interface serving a page where card data is entered, or embedding a provider's payment form |
 | PCI System Obligations | `pci-dss.yaml` | OWASP Application Baseline | The System that handles card data |
 | GDPR Personal Data | `gdpr.yaml` | Encryption | Each Data Object and Event holding personal data |
 | GDPR System Obligations | `gdpr.yaml` | — | The System |

@@ -49,33 +49,27 @@ replacement), and uniform request parsing across a chain of proxies.
 
 | Requirement | Rules | Left out |
 | --- | --- | --- |
-| 1 Network security controls | System: Card Data Environment Is Defined, Card Data Environment Is Segmented, Stored Card Data Is Not Reachable From Outside | Rule-set reviews (1.2.7), wireless, employees' devices (1.5) |
-| 2 Secure configurations | through OWASP Application Baseline: No Default Configuration In Production, Environments Are Built The Same Way, All Traffic Is Encrypted | Wireless defaults (2.3) |
-| 3 Protect stored account data | Data: Card Data Retention Is Defined, Card Number Is Masked When Shown, No Authentication Data After Authorisation, Authentication Data Is Encrypted Until Authorisation, Card Number Is Unreadable At Rest, Card Data Stays Out Of Logs And Telemetry, Card Number Is Not Copied Out; through Encryption: Keys Have A Lifecycle | Issuers' exception (3.3.3); split knowledge of manual keys (3.7.6) |
-| 4 Cryptography in transmission | Data: Card Number Crosses Only Strong Transport, Card Number Is Not Sent In Messages | Inventory of trusted keys and certificates (4.2.1.1) |
+| 1 Network security controls | System: Card Data Environment Is Defined, Only Needed Traffic Reaches Card Data, Stored Card Data Is Not Reachable From Outside | Upkeep of the network rule sets (1.2.1, 1.2.2, 1.2.6-1.2.8), wireless (1.3.3), anti-spoofing and address disclosure (1.4.3, 1.4.5), people's devices (1.5) |
+| 2 Secure configurations | through OWASP Application Baseline: No Default Configuration In Production, Environments Are Built The Same Way, All Traffic Is Encrypted | Separating functions of different security levels on one host (2.2.3), justifying insecure services (2.2.5), wireless (2.3) |
+| 3 Protect stored account data | Data: Card Data Retention Is Defined, Card Number Is Masked When Shown, No Authentication Data After Authorisation, Authentication Data Is Encrypted Until Authorisation, Card Number Is Unreadable At Rest, Card Data Keys Are Never In The Clear, Card Data Stays Out Of Logs And Telemetry, Card Number Is Not Copied Out; through Encryption: Keys Have A Lifecycle | Issuers (3.3.3), manual key handling and custodians' acknowledgement (3.7.6, 3.7.8) |
+| 4 Cryptography in transmission | Data: Card Number Crosses Only Strong Transport, Card Number Is Not Sent In Messages; System: Cryptography Is Inventoried | Wireless (4.2.1.2) |
 | 5 Malicious software | System: Malware And Tampering Are Detected | Anti-phishing (5.4) |
-| 6 Secure systems and software | System: Custom Code Is Reviewed Before Release, Vulnerabilities Are Found And Fixed, Changes Are Controlled, Production Is Kept Apart, Live Card Numbers Stay Out Of Testing; Page: Payment Page Scripts Are Inventoried, Only Authorised Scripts Run, Public Page Attacks Are Blocked; through both OWASP Bundles: common attacks (6.2.4), component inventory (6.3.2) | Developer training (6.2.2) |
-| 7 Need to know | Access: Access Follows Need To Know, No Direct Queries Of Stored Card Data; through OWASP API Security: Access Is Denied By Default | Review of application accounts (7.2.5.1) |
-| 8 Identify and authenticate | Access: Every User Has Their Own Identity, No Shared Accounts, Card Data Access Needs Two Factors, Sign-In Limits Are Met, System Accounts Are Not Used By People; through Encryption: Secrets Stay Out Of Code And Logs (8.6.2), Passwords Are Never Recoverable (8.3.2) | Password history and rotation (8.3.7, 8.3.9), rotation of system account passwords (8.6.3) |
-| 9 Physical access | — | All of it: nothing in a model has a physical place |
-| 10 Log and monitor | System: Card Data Access Is Logged, Audit Logs Are Kept And Reviewed, Failed Security Controls Are Noticed; through OWASP Application Baseline: Security Records Cannot Be Altered | |
+| 6 Secure systems and software | System: Custom Code Is Reviewed Before Release, Vulnerabilities Are Found And Fixed, Public Web Applications Are Shielded, Changes Are Controlled, Production Is Kept Apart, Live Card Numbers Stay Out Of Testing; Page: Payment Page Scripts Are Inventoried, Only Authorised Scripts Run; through both OWASP Bundles: common attacks (6.2.4), secure development (6.2.1, in part), component inventory (6.3.2) | Developer training (6.2.2) |
+| 7 Need to know | Access: Access Follows Need To Know, System Accounts Are Managed, No Direct Queries Of Stored Card Data; through OWASP API Security: Access Is Denied By Default | |
+| 8 Identify and authenticate | Access: Every User Has Their Own Identity, No Shared Accounts, Third-Party Access Opens Only When Needed, Card Data Access Needs Two Factors, Sign-In Limits Are Met, Passwords Meet The Standard, System Accounts Are Managed, System Accounts Are Not Used By People; through Encryption: Passwords Are Never Recoverable, Secrets Stay Out Of Code And Logs (8.3.2, 8.6.2); through OWASP API Security: Sensitive Operations Ask Again (8.3.3) | Guidance to users (8.3.8), physical tokens (8.3.11) |
+| 9 Physical access | — | All of it: buildings, paper and removable media, and card terminals have no place in the model |
+| 10 Log and monitor | System: Card Data Access Is Logged, Audit Logs Are Kept And Reviewed, Audit Logs Are Protected, Failed Security Controls Are Noticed | Reviews of the logs of other components (10.4.2), how clocks are run (10.6.2, 10.6.3) |
 | 11 Test security | System: Vulnerabilities Are Found And Fixed, Malware And Tampering Are Detected; Page: Payment Page Tampering Is Detected | Rogue wireless access points (11.2) |
-| 12 Policies and programs | System: Card Data Environment Is Defined, Card Data Providers Are Vetted, Card Data Goes Only To Vetted Providers, Card Data Incidents Have A Plan | Policies, risk analyses, awareness training, staff screening, service providers' own duties (12.9) |
+| 12 Policies and programs | System: Card Data Environment Is Defined, Cryptography Is Inventoried, Card Data Providers Are Vetted, Card Data Goes Only To Vetted Providers, Card Data Incidents Have A Plan; through OWASP Application Baseline: Security Alerts Are Acted On (12.10.5) | Security policy, acceptable use, risk analyses, technology review, awareness and incident training, staff screening (12.1, 12.2, 12.3.1, 12.3.2, 12.3.4, 12.6, 12.7, 12.10.4) |
 
-Each requirement's first section (documented policies, assigned roles) and the
-appendices for multi-tenant providers and designated entities are left out too.
+Each requirement's first section (documented policies, assigned roles),
+requirements marked "for service providers only", and the appendices for
+multi-tenant providers and designated entities are left out too.
 
 ### How this was checked
 
-The OWASP tables were made from OWASP's own published text. The PCI DSS standard
-itself could not be opened when this was written: requirement numbers and
-subjects were checked against a compliance catalogue, PCI SSC FAQs and secondary
-sources. These details were not confirmed by any of them; check them against the
-standard first:
-
-- the three-monthly check of retention (3.2.1);
-- daily log review (10.4.1), and what a log entry holds (10.2.2);
-- what a change record holds (6.5.1, 6.5.2), and that a manual code review is not
-  the author's own (6.2.3);
-- the yearly penetration test (11.4) and yearly test of the incident plan (12.10);
-- that Requirement 8 does not cover cardholders' own accounts.
+The OWASP tables were made from OWASP's own published text, and the PCI DSS
+rules and citations from the standard, *Requirements and Testing Procedures*,
+v4.0.1, June 2024. The rules shorten what they cite: where a rule and the
+standard differ, the standard is right. Requirements it dates 31 March 2025 are
+treated as in force.
