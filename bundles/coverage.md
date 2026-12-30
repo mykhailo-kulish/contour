@@ -1,4 +1,4 @@
-# Coverage: OWASP and PCI DSS
+# Coverage: OWASP, PCI DSS and GDPR
 
 What each part of the source becomes in the Bundles, and what is left out. A
 rule in a Bundle says what must hold; it does not say how, and attaching it is
@@ -66,10 +66,46 @@ Each requirement's first section (documented policies, assigned roles),
 requirements marked "for service providers only", and the appendices for
 multi-tenant providers and designated entities are left out too.
 
+## GDPR (Regulation (EU) 2016/679)
+
+*Data* is GDPR Personal Data, *Special* is GDPR Special Category Data, *Collection*
+is GDPR Collection, *System* is GDPR System Obligations.
+
+| Articles | Rules | Left out |
+| --- | --- | --- |
+| 5 Principles | Data: Purpose And Basis Are Recorded, Collect Only What The Purpose Needs, No Use Beyond The Recorded Purpose, Personal Data Can Be Corrected, Retention Period Is Defined, Personal Data Stays Out Of Logs And Test Data | |
+| 6-8 Lawful basis and consent | Data: Purpose And Basis Are Recorded, No Use Beyond The Recorded Purpose; Collection: Consent Is Asked Separately And Plainly, Consent Can Be Shown And Withdrawn, Children's Consent Comes From A Parent | Weighing legitimate interests (6(1)(f)) |
+| 9-10 Special categories, convictions | Special: Special Category Condition Is Recorded, No Special Category Use Without A Condition | Which condition applies; professional secrecy (9(3)) |
+| 12-14 Informing people | Collection: People Are Told When Data Is Collected; System: Data Subject Requests Are Answered Within A Month, People Are Told Of Data From Elsewhere | Data that no longer identifies anyone to the controller (11) |
+| 15-21 Rights | Data: Personal Data Can Be Given To Its Subject, Personal Data Can Be Corrected, Personal Data Is Erasable, Use Of Personal Data Can Be Restricted, Personal Data Can Be Exported, Use Of Personal Data Can Be Objected To; Collection: The Right To Object Is Pointed Out; System: Recipients Learn Of Changes | |
+| 22 Automated decisions | System: No Significant Decision By Automation Alone; Special: No Automated Decision On Special Category Data | |
+| 25 By design and by default | Data: Collect Only What The Purpose Needs, Personal Data Is Reached Only By Those Who Need It, Personal Data Stays Out Of Logs And Test Data; Collection: Privacy Is The Default | |
+| 28-30 Processors and records | System: Processors Are Bound By Contract, Personal Data Goes Only To Recorded Recipients, Processing Is Recorded; Data: Personal Data Is Reached Only By Those Who Need It | Joint controllers (26), representatives in the Union (27), a processor's own records (30(2)) |
+| 32 Security | through Encryption: Sensitive Data Is Encrypted, Keys Have A Lifecycle, Secrets Stay Out Of Code And Logs, No Weak Or Home-Made Cryptography, Passwords Are Never Recoverable; System: Security Is Restorable And Tested; Data: Personal Data Is Reached Only By Those Who Need It | Article 32 names no further controls: attach the OWASP Bundles for them |
+| 33-34 Breaches | System: Breaches Can Be Reported Within 72 Hours, People Are Told Of Serious Breaches | A processor telling its controller (33(2)) |
+| 35-36 Impact assessment | System: High-Risk Processing Is Assessed First | |
+| 44-49 Transfers | Data: No Transfer Without Safeguards | Binding corporate rules (47), orders from foreign courts (48) |
+
+Left out altogether: data protection officers (37-39), codes of conduct and
+certification (40-43), the authorities, remedies and fines (51-84), and the
+matters left to national law, employment and research among them (23, 85-91).
+
+Two GDPR rules are Contour's reading, not the Regulation's words, and say "from"
+in their citation: Personal Data Stays Out Of Logs And Test Data, and Personal
+Data Goes Only To Recorded Recipients.
+
+The rules follow the Regulation as first published. As of December 2026, press
+reports say an amendment (Omnibus IV) was adopted that frees most organisations
+under 1,000 people from the records of Article 30, and that it was not yet
+published in the Official Journal; and that a proposal to lengthen the 72 hours
+of Article 33 was not yet law. Check both before relying on these two rules.
+
 ### How this was checked
 
 The OWASP tables were made from OWASP's own published text, and the PCI DSS
 rules and citations from the standard, *Requirements and Testing Procedures*,
-v4.0.1, June 2024. The rules shorten what they cite: where a rule and the
-standard differ, the standard is right. Requirements it dates 31 March 2025 are
-treated as in force.
+v4.0.1, June 2024. Requirements it dates 31 March 2025 are treated as in force.
+The GDPR rules were checked against the full text of the Regulation in a
+third-party copy of the EUR-Lex edition; EUR-Lex itself was not reachable. The
+rules shorten what they cite: where a rule and its source differ, the source is
+right.
