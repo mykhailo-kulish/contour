@@ -136,8 +136,8 @@ Bundle:
     category: Compliance
     description: >-
       Where consent is the basis, it is asked for each purpose apart from other matters, given by a
-      clear action, and not made a condition of a service that does not need the data. (Art. 4(11),
-      Art. 6(1)(a), Art. 7(2), Art. 7(4))
+      clear action, and freely given: making a service depend on consent to use data it does not
+      need counts against that. (Art. 4(11), Art. 6(1)(a), Art. 7(2), Art. 7(4))
   - name: Consent Can Be Shown And Withdrawn
     category: Compliance
     description: >-
@@ -175,9 +175,9 @@ Bundle:
     category: Compliance
     description: >-
       A request to access, export, correct, erase, restrict or object is easy to make, checked for
-      identity where in doubt, free, and answered within one month of receipt; a delay of up to two
-      more months, or a refusal, is explained within that month. (Art. 12(2), Art. 12(3),
-      Art. 12(4), Art. 12(5), Art. 12(6))
+      identity where in doubt, free unless plainly unfounded or excessive, and answered within one
+      month of receipt; a delay of up to two more months, or a refusal, is explained within that
+      month. (Art. 12(2), Art. 12(3), Art. 12(4), Art. 12(5), Art. 12(6))
   - name: Recipients Learn Of Changes
     category: Compliance
     description: >-
@@ -200,7 +200,9 @@ Bundle:
     category: Operability
     description: >-
       When a breach is likely to put people at high risk, those affected can be identified and told
-      without undue delay, in plain language, what happened and what to do. (Art. 34)
+      without undue delay, in plain language, what happened and what to do, unless encryption or
+      later action has removed the risk; where telling each would take disproportionate effort, a
+      public notice does. (Art. 34)
   - name: Processors Are Bound By Contract
     category: Compliance
     description: >-

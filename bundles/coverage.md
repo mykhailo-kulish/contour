@@ -105,7 +105,6 @@ of Article 33 was not yet law. Check both before relying on these two rules.
 The OWASP tables were made from OWASP's own published text, and the PCI DSS
 rules and citations from the standard, *Requirements and Testing Procedures*,
 v4.0.1, June 2024. Requirements it dates 31 March 2025 are treated as in force.
-The GDPR rules were checked against the full text of the Regulation in a
-third-party copy of the EUR-Lex edition; EUR-Lex itself was not reachable. The
-rules shorten what they cite: where a rule and its source differ, the source is
-right.
+The GDPR rules were checked against the full text of the Regulation, in two
+separate copies whose articles agree word for word. The rules shorten what they
+cite: where a rule and its source differ, the source is right.
