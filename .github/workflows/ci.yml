@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check-models:
+    name: Check models
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyyaml
+      - name: Run the reference checker on every model
+        run: |
+          for model in engine/contour-engine.yaml example/order-management.yaml example/billing.yaml; do
+            echo "== $model"
+            python3 skills/contour-check.py "$model"
+          done
+
+  engine:
+    name: Engine build and tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: contour
+          POSTGRES_PASSWORD: contour
+          POSTGRES_DB: contour_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U contour"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: engine/nodejs
+    env:
+      CONTOUR_TEST_DATABASE_URL: postgresql://contour:contour@localhost:5432/contour_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: engine/nodejs/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
