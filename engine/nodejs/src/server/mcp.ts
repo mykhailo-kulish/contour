@@ -59,7 +59,7 @@ const writeArgs = {
 };
 
 export function buildMcpServer(): McpServer {
-  const mcp = new McpServer({ name: "contour-engine", version: "0.5.0" });
+  const mcp = new McpServer({ name: "contour-engine", version: "0.7.0" });
 
   mcp.tool("store_element",
     "Store one Contour element — its record and the relationships where it is the 'from' side. Every element but a System names its System (systemId); names are unique within a System. Record references (groups, performs, owns, produces, exposes, an Actor's uses, a Function's steps) and outgoing edges are reconciled both ways. Validates, persists, announces.",

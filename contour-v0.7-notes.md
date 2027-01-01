@@ -119,5 +119,6 @@ would blur that placement.
    when recovering and verifying.
 4. `example/`: one model using a global and a System Bundle.
 5. Engine: homes, Bundle tables, effective set, delta on re-allocation — done in
-   `engine/nodejs` (see `engine/README.md`). Still open: a Bundle editor and picker in
-   the Console, and id-based links (elements still reference definitions by name).
+   `engine/nodejs` (see `engine/README.md`). The Console's Bundle
+   editor and pickers are done too. Still open: id-based links (elements still reference
+   definitions by name).
