@@ -1,6 +1,7 @@
 {
   "name": "contour-engine",
-  "version": "0.5.0",
+  "version": "0.7.0",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "description": "The single Contour System deployable: stores, validates, searches and exports Contour specifications, and serves the Modeler's Console and the AI Agent's MCP tools from one runtime.",

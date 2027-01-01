@@ -175,6 +175,23 @@ Before building, the model itself should check clean:
 `python3 skills/contour-check.py engine/contour-engine.yaml` reports
 0 contradictions and 0 gaps.
 
+## Licence
+
+- **Code** — the engine, the checker, the schema, the skills and the
+  Bundles — is licensed under the [Apache License 2.0](LICENSE).
+- **Documents** — `contour.md`, the working notes, `experiments/`,
+  `example/contour-example.md` and `engine/design/` — are licensed under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (see
+  [`LICENSE-docs`](LICENSE-docs)).
+
+You may share and adapt the documents for any purpose, including
+commercially, as long as you give appropriate credit, link to the
+licence, and indicate if changes were made. Suggested attribution:
+
+> "Contour: a lightweight framework for modeling software system
+> architecture" by Mykhailo Kulish, licensed under CC BY 4.0.
+> Source: https://github.com/mykhailo-kulish/contour
+
 ## Status
 
 This is a personal working paper (current version: **v0.7**, noted in
