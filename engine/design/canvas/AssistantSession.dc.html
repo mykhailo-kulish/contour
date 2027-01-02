@@ -10,6 +10,9 @@
 <helmet>
 <style>
 body{margin:0}
+.contour-working path.line{stroke-dasharray:100 100;animation:contour-draw 1.6s ease-in-out infinite}
+@keyframes contour-draw{from{stroke-dashoffset:100}to{stroke-dashoffset:-100}}
+@media (prefers-reduced-motion:reduce){.contour-working path.line{animation:none}}
 :root{--c-bg: #121212; --c-panel: #1e1e1e; --c-topbar: #272727; --c-text: #fff; --c-dim: rgba(255,255,255,.7); --c-faint: rgba(255,255,255,.54); --c-line: rgba(255,255,255,.12); --c-line-strong: rgba(255,255,255,.23); --c-line-input: rgba(255,255,255,.42); --c-accent: #90caf9; --c-accent-bg: rgba(144,202,249,.16); --c-accent-line: rgba(144,202,249,.5); --c-green: #66bb6a; --c-green-bg: rgba(102,187,106,.16); --c-amber: #ffa726; --c-amber-bg: rgba(255,167,38,.16); --c-red: #e57373; --c-red-bg: rgba(244,67,54,.16); --c-purple: #ce93d8; --c-purple-bg: rgba(206,147,216,.16); --c-teal: #80cbc4; --c-teal-bg: rgba(128,203,196,.16); --c-code: rgba(255,255,255,.05); --r: 4px; --r-chip: 16px; --r-chip-lg: 18px; --h-control: 40px; --h-dense: 36px; --font: Roboto,system-ui,sans-serif; --mono: ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; --shadow-top: 0 2px 4px -1px rgba(0,0,0,.2),0 4px 5px 0 rgba(0,0,0,.14),0 1px 10px 0 rgba(0,0,0,.12); --w-tree: 280px; --w-inspector: 320px;}
 </style>
 </helmet>
@@ -40,7 +43,7 @@ body{margin:0}
 <pre style="margin:0;border:1px solid var(--c-line);border-radius:4px;background:var(--c-code);padding:10px 12px;font:12.5px/1.6 var(--mono)">steps:
 - modifies: Order
 - produces: Refund Requested</pre>
-<div style="font-size:13px;color:var(--c-dim)"><span style="color:var(--c-amber);margin-right:8px">✻</span>Working… 7s</div>
+<div style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--c-dim)"><svg class="contour-working" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--c-accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 15c3-8 6-8 9-3s6 5 9-3" opacity=".25"/><path class="line" pathLength="100" d="M3 15c3-8 6-8 9-3s6 5 9-3"/></svg>Working… 7s</div>
 </div>
 
 </div>
