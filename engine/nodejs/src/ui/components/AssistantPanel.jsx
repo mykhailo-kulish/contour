@@ -1,6 +1,7 @@
 // The assistant (Ask The Assistant): a read-only chat about the model and what is in scope. While open
-// it lies over everything right of the tree, so the tree stays usable and what is in scope follows what
-// is opened there, until the Modeler edits it. With a provider the questions are answered here; without
+// it lies over everything right of the tree, so the tree stays usable. What is in scope is what is
+// opened there and what the Modeler adds, from any System, each filled in by the engine with what it
+// uses and what depends on it. With a provider the questions are answered here; without
 // one it shows the prompt to copy to the Modeler's own agent. The session lives in the browser only.
 // Nothing here edits the model — the engine offers a provider only read Functions (design/assistant.md).
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -8,7 +9,7 @@ import { C } from "../theme.js";
 import { api } from "../api.js";
 import { AssistantMarkdown } from "./AssistantMarkdown.jsx";
 
-export const NEW_SESSION = { turns: [], picked: null, draft: "" };
+export const NEW_SESSION = { turns: [], added: [], removed: [], draft: "" };
 
 const lab = { fontSize: 12, fontWeight: 500, letterSpacing: "0.8px", color: C.textDim, textTransform: "uppercase" };
 const chip = (color, bg) => ({ display: "inline-flex", alignItems: "center", gap: 6, minHeight: 24, padding: "0 10px", borderRadius: 16, fontSize: 12, color, background: bg, border: `1px solid ${color}` });
@@ -96,7 +97,7 @@ function Turn({ turn, onOpenElement }) {
   );
 }
 
-export function AssistantPanel({ systemId, opened, rule, changeSet, elements, session, onSession, onOpenElement, onClose }) {
+export function AssistantPanel({ systemId, opened, rule, changeSet, elements, systems, session, onSession, onOpenElement, onClose }) {
   const [settings, setSettings] = useState(null);
   const [suggested, setSuggested] = useState([]);
   const [preview, setPreview] = useState(null); // { prompt, sent, rules }
@@ -107,28 +108,36 @@ export function AssistantPanel({ systemId, opened, rule, changeSet, elements, se
   const stacked = !!box && box.width < 860; // no room for the context column beside the conversation
   // Opening an element from the chat closes it, so the element is seen; the session is kept.
   const openElement = (id) => { onOpenElement(id); onClose(); };
-  const { turns, picked, draft } = session;
+  const { turns, added, removed, draft } = session;
   const set = (patch) => onSession((s) => ({ ...s, ...(typeof patch === "function" ? patch(s) : patch) }));
 
   useEffect(() => { api.assistantSettings().then(setSettings).catch(() => setSettings({ provider: "none" })); }, []);
 
-  // What the open element brings into scope. A rule brings the elements it binds.
+  // What is in scope: the opened element (or what a rule in focus binds) and what was added, each filled
+  // in by the engine. What the Modeler took out stays out.
+  // A System can be in scope too, whole.
+  const byId = new Map([...systems.map((x) => [x.id, { ...x, kind: "System", systemId: x.id }]), ...elements.map((e) => [e.id, e])]);
+  const addedHere = added.filter((id) => byId.has(id));
   const ruleKey = rule ? `${rule.kind}:${rule.name}:${rule.ids.join(",")}` : "";
+  const openedId = !rule && opened ? opened.id : null;
+  const item = (id, group) => ({ id, name: byId.get(id)?.name ?? opened?.name, group, elementType: byId.get(id)?.kind, systemId: byId.get(id)?.systemId });
+  const bound = rule ? [...new Set(rule.ids)].filter((id) => byId.has(id)).slice(0, 50).map((id) => item(id, "binds")) : [];
   useEffect(() => {
     let live = true;
-    if (rule) {
-      const byId = new Map(elements.map((e) => [e.id, e]));
-      setSuggested([...new Set(rule.ids)].filter((id) => byId.has(id)).slice(0, 50).map((id) => ({ id, name: byId.get(id).name, group: "binds" })));
-    } else if (opened) {
-      setSuggested([{ id: opened.id, name: opened.name, group: "opened" }]);
-      api.assistantScope(systemId, opened.id, changeSet?.id)
+    setSuggested([...(openedId ? [item(openedId, "opened")] : []), ...addedHere.map((id) => item(id, "added"))]);
+    if (openedId || addedHere.length) {
+      api.assistantScope(systemId, openedId, addedHere, changeSet?.id)
         .then((r) => { if (live) setSuggested(r.elements); })
         .catch(() => {});
-    } else setSuggested([]);
+    }
     return () => { live = false; };
-  }, [systemId, opened?.id, ruleKey, changeSet?.id, elements]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [systemId, openedId, addedHere.join(","), changeSet?.id, elements]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Opening an element brings it back, even if it was taken out before.
+  useEffect(() => {
+    if (openedId && removed.includes(openedId)) set((s) => ({ removed: s.removed.filter((id) => id !== openedId) }));
+  }, [openedId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const scope = picked ?? suggested;
+  const scope = [...bound, ...suggested.filter((e) => !bound.some((b) => b.id === e.id))].filter((e) => !removed.includes(e.id));
   const answeredTurns = turns.filter((t) => t.result?.outcome === "Answered");
   const payload = (request) => ({
     systemId, changeSetId: changeSet?.id || null, request,
@@ -167,8 +176,16 @@ export function AssistantPanel({ systemId, opened, rule, changeSet, elements, se
     catch { update({ error: "No answer: something in scope may be gone, or the engine could not be reached." }); set((s) => ({ draft: s.draft || body.request })); }
   };
 
-  const edit = (next) => set({ picked: next });
-  const addable = elements.filter((e) => !scope.some((s) => s.id === e.id)).sort((a, b) => a.name.localeCompare(b.name));
+  const add = (id) => set((s) => ({ added: [...new Set([...s.added, id])], removed: s.removed.filter((x) => x !== id) }));
+  const takeOut = (id) => set((s) => ({ added: s.added.filter((x) => x !== id), removed: [...new Set([...s.removed, id])] }));
+  const edited = added.length > 0 || removed.length > 0;
+  const systemName = (id) => systems.find((x) => x.id === id)?.name;
+  // Every System, the one in focus first; another System can also be added whole.
+  const choices = [...systems].sort((a, b) => (a.id === systemId ? -1 : b.id === systemId ? 1 : a.name.localeCompare(b.name))).map((sys) => ({
+    ...sys,
+    whole: sys.id !== systemId && !scope.some((s) => s.id === sys.id),
+    items: elements.filter((e) => e.systemId === sys.id && e.id !== sys.id && !scope.some((s) => s.id === e.id)).sort((a, b) => a.name.localeCompare(b.name)),
+  })).filter((g) => g.whole || g.items.length);
 
   const mode = !settings ? null : settings.provider === "none"
     ? <span style={chip(C.amber, C.amberBg)}>No provider · copy mode</span>
@@ -187,7 +204,7 @@ export function AssistantPanel({ systemId, opened, rule, changeSet, elements, se
           {mode}
           {changeSet && <span style={chip(C.green, C.greenBg)}>Draft: {changeSet.title}</span>}
           <span style={{ flex: 1 }} />
-          <button onClick={() => set({ turns: [], picked: null, draft: "" })} disabled={!turns.length && !picked && !draft} style={btn(false, !turns.length && !picked && !draft)}>New session</button>
+          <button onClick={() => set({ turns: [], added: [], removed: [], draft: "" })} disabled={!turns.length && !edited && !draft} style={btn(false, !turns.length && !edited && !draft)}>New session</button>
           <button onClick={onClose} aria-label="Close the assistant" title="Close" style={btn(false, false)}>✕</button>
         </div>
 
@@ -232,8 +249,8 @@ export function AssistantPanel({ systemId, opened, rule, changeSet, elements, se
             <div role="group" aria-label="In scope" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <span style={lab}>In scope</span>
               <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap", fontSize: 12, color: C.textDim }}>
-                <span>{picked ? "Edited by you" : scope.length ? "Added from what you opened" : "The whole System"}</span>
-                {picked && <button onClick={() => edit(null)} style={{ ...plain, color: C.accent }}>Follow what I open</button>}
+                <span>{scope.length ? "Filled in from what you opened and added" : `The whole of ${systemName(systemId) ?? "this System"}`}</span>
+                {edited && <button onClick={() => set({ added: [], removed: [] })} style={{ ...plain, color: C.accent }}>Reset</button>}
               </div>
               {GROUPS.map(([group, title]) => {
                 const items = scope.filter((e) => e.group === group);
@@ -243,11 +260,12 @@ export function AssistantPanel({ systemId, opened, rule, changeSet, elements, se
                     <span style={{ fontSize: 12, color: C.textDim }}>{title}</span>
                     <span style={{ display: "flex", flexWrap: "wrap", gap: 6, minWidth: 0 }}>
                       {items.map((e) => {
-                        const how = e.via && opened ? e.via.replace(` ${opened.name}`, "") : null;
+                        const how = e.via ? (opened ? e.via.replace(` ${opened.name}`, "") : e.via) : null;
+                        const other = e.elementType === "System" ? "whole System" : e.systemId && e.systemId !== systemId ? systemName(e.systemId) : null;
                         return (
-                          <span key={e.id} title={e.via || e.elementType} style={chip(C.accent, C.accentBg)}>
-                            <button onClick={() => openElement(e.id)} title={`Open ${e.name}`} style={{ ...plain, color: C.accent }}>{e.name}{how ? ` · ${how}` : ""}</button>
-                            <button onClick={() => edit(scope.filter((x) => x.id !== e.id))} aria-label={`Take ${e.name} out of scope`} style={{ ...plain, color: C.accent }}>✕</button>
+                          <span key={e.id} title={e.group === "uses" ? `${e.of} ${e.via} it` : e.via || e.elementType} style={chip(other ? C.teal : C.accent, other ? C.tealBg : C.accentBg)}>
+                            <button onClick={() => openElement(e.id)} title={`Open ${e.name}`} style={{ ...plain, color: "inherit" }}>{e.name}{how ? ` · ${how}` : ""}{other ? ` · ${other}` : ""}</button>
+                            <button onClick={() => takeOut(e.id)} aria-label={`Take ${e.name} out of scope`} style={{ ...plain, color: "inherit" }}>✕</button>
                           </span>
                         );
                       })}
@@ -255,10 +273,15 @@ export function AssistantPanel({ systemId, opened, rule, changeSet, elements, se
                   </div>
                 );
               })}
-              <select aria-label="Add an element to the scope" value="" onChange={(e) => { const el = addable.find((x) => x.id === e.target.value); if (el) edit([...scope, { id: el.id, name: el.name, group: "added" }]); }}
+              <select aria-label="Add an element to the scope" value="" onChange={(e) => { if (e.target.value) add(e.target.value); }}
                 style={{ height: 32, width: "100%", background: C.panel, color: C.accent, border: `1px solid ${C.accentLine}`, borderRadius: 4, padding: "0 6px", fontSize: 12 }}>
-                <option value="">+ Add element</option>
-                {addable.map((e) => <option key={e.id} value={e.id}>{e.name} ({e.kind})</option>)}
+                <option value="">+ Add element or System</option>
+                {choices.map((g) => (
+                  <optgroup key={g.id} label={g.name}>
+                    {g.whole && <option value={g.id}>All of {g.name}</option>}
+                    {g.items.map((e) => <option key={e.id} value={e.id}>{e.name} ({e.kind})</option>)}
+                  </optgroup>
+                ))}
               </select>
             </div>
 

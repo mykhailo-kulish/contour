@@ -481,7 +481,8 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
   app.get("/bff/assistant/scope", async (req, reply) => {
     try {
       const q = req.query as Record<string, string | undefined>;
-      return { elements: await assistant.suggestScope(q.systemId ?? "", q.elementId ?? "", q.changeSetId || null) };
+      const added = (q.added ?? "").split(",").filter(Boolean);
+      return { elements: await assistant.suggestScope(q.systemId ?? "", q.elementId || null, added, q.changeSetId || null) };
     } catch (e) {
       if (e instanceof assistant.AssistantOutcome) return reply.code(404).send({ outcome: e.outcome, detail: e.message });
       return fail(reply, e);

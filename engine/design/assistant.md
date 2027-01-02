@@ -47,17 +47,21 @@ read, and **What was sent**.
 
 ## Scope
 
-What is in scope follows what is open (`Suggest Assistant Scope`):
+What is in scope is what is open plus what the Modeler adds, each filled in by the engine
+(`Suggest Assistant Scope`):
 
-| Open | In scope |
+| Open or added | In scope |
 |---|---|
-| An element | it, what it uses, and what depends on it one step away |
-| A Requirement, Guardrail or Bundle | the elements it binds |
-| The System | nothing extra: the System is the whole scope |
+| An element, of any System | it, what it uses, and what depends on it one step away, in any System |
+| A whole System (other than the one in focus) | that System |
+| A Requirement, Guardrail or Bundle that is open | the elements it binds |
+| Nothing | the whole System in focus |
 
-Only elements of this System. A chip opens its element; chips can be removed and **+ Add element** adds one; an edited
-scope stays until **New session** or **Follow what I open**. The names in scope and of the
-rules binding them are sent, and "What will be sent" lists them.
+**+ Add element or System** lists every System's elements. A chip opens its element; chips of other
+Systems are marked with their System. What the Modeler takes out stays out until **Reset** or
+**New session** (opening it brings it back). The assistant may read the System in focus and the
+Systems something in scope comes from, and "What will be sent" names them, what is in scope and the
+rules binding it. Filling in can bring in another System, so check that list before asking.
 
 ## Layout
 

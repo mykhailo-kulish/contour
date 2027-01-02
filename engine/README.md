@@ -154,12 +154,13 @@ data, drop the volume first (`docker compose down -v`, which deletes everything 
 
 The Console's **Assistant** is a chat about the model and what is in scope, over everything but
 the tree. It runs the existing `contour` skill (`skills/`) and changes nothing: a provider is
-offered only read tools limited to the System in focus. With no provider it shows a **prompt to
+offered only read tools limited to the System in focus and the Systems you have something in scope from. With no provider it shows a **prompt to
 copy** to your own agent (which needs the skills installed and this engine's MCP Server
 connected).
 
 The chat is a session: follow-ups send the earlier turns, and it is kept in the browser tab
-only. Opening an element puts it in scope with what it uses and what depends on it.
+only. Opening an element, or adding one from any System, puts it in scope with what it uses and what
+depends on it; a whole other System can be added too.
 
 Configure it per deployment (never in the model); credentials never reach the browser:
 

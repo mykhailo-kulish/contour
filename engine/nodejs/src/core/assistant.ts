@@ -7,7 +7,8 @@
 // Instructions Come From The Skills).
 //
 // Read-only (Assistant Is Read Only): the provider is offered five read tools, each limited to the
-// System in focus; no write Function exists in this module's reach.
+// System in focus and the Systems the Modeler has something in scope from; no write Function exists in
+// this module's reach.
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -45,15 +46,16 @@ export class AssistantOutcome extends Error {
 }
 
 export interface Focus { systemId: string; elementIds?: string[] | null; changeSetId?: string | null }
-export interface FocusElement { id: string; name: string; elementType: string }
+export interface FocusElement { id: string; name: string; elementType: string; systemId?: string; systemName?: string }
 export interface Resolved {
   system: { id: string; name: string };
-  elements: FocusElement[]; // in scope, besides the System itself
+  elements: FocusElement[]; // in scope, besides the System in focus; a System here is in scope whole
   changeSet: { id: string; title: string; status: string } | null;
   rule?: { kind: string; name: string } | null; // a Requirement, Guardrail or Bundle in focus
   rules?: string[]; // what binds the elements in scope, as "Kind Name"
 }
 const MAX_SCOPE = 50;
+const homeOf = (id: string, e: { elementType: string; systemId: string | null }) => (e.elementType === "System" ? id : e.systemId!);
 
 export async function resolveFocus(f: Focus): Promise<Resolved> {
   const wanted = [...new Set(f.elementIds ?? [])].filter((id) => id !== f.systemId);
@@ -74,57 +76,72 @@ export async function resolveFocus(f: Focus): Promise<Resolved> {
   // Names are read after the Change Set is known: an element may exist only in its draft.
   const read = async () => {
     const found = wanted.length ? await svc.summarize(wanted) : new Map<string, never>();
+    const homes = await svc.summarize([...found].map(([id, e]) => homeOf(id, e)));
     return wanted.map((id) => {
       const e = found.get(id);
-      if (!e || e.systemId !== f.systemId) throw new AssistantOutcome("No Such Element");
-      return { id, name: e.name, elementType: e.elementType };
+      if (!e) throw new AssistantOutcome("No Such Element");
+      const systemId = homeOf(id, e);
+      return { id, name: e.name, elementType: e.elementType, systemId, systemName: homes.get(systemId)?.name ?? "" };
     });
   };
   const elements = changeSet?.status === "draft" ? await cs.withDraftApplied(changeSet.id, read) : await read();
   return { system: { id: f.systemId, name: sys.name }, elements, changeSet };
 }
 
+// The Systems in reach: the one in focus and each one something in scope comes from.
+export function systemsInScope(r: Resolved): Array<{ id: string; name: string }> {
+  const out = new Map([[r.system.id, r.system.name]]);
+  for (const e of r.elements) if (e.systemId && !out.has(e.systemId)) out.set(e.systemId, e.systemName ?? "");
+  return [...out].map(([id, name]) => ({ id, name }));
+}
+const elsewhere = (r: Resolved, e: FocusElement) => !!e.systemId && e.systemId !== r.system.id;
+// A Change Set is read only for its own System.
+const draftFor = (r: Resolved, systemId?: string) => (!systemId || systemId === r.system.id ? r.changeSet?.id ?? undefined : undefined);
+
 // What binds the elements in scope, by name.
 async function rulesFor(r: Resolved): Promise<string[]> {
   const out = new Set<string>();
   for (const e of r.elements) {
-    const set = await cs.resolveEffectiveSet(e.id, r.changeSet?.id ?? undefined);
+    const set = await cs.resolveEffectiveSet(e.id, draftFor(r, e.systemId));
     for (const x of [...set.requirements, ...set.guardrails]) out.add(`${x.kind} ${x.name}`);
   }
   return [...out].sort();
 }
 
-// Assistant Scope: what comes into scope when an element is opened — the element, what it uses, and
-// what depends on it (Scope Change). Only this System's elements: the assistant reads no other.
-export interface ScopeItem extends FocusElement { group: "opened" | "uses" | "dependsOn"; via: string | null }
+// Assistant Scope: the element that is open and each one the Modeler added, filled in with what it
+// uses and what depends on it (Scope Change), one step away, in whatever System that is.
+export interface ScopeItem extends FocusElement { group: "opened" | "added" | "uses" | "dependsOn"; via: string | null; of: string | null }
 const USES = new Set(["calls", "uses", "reads", "modifies", "produces", "consumes", "exposes", "performs", "owns", "references", "depends-on"]);
 
-export async function suggestScope(systemId: string, elementId: string, changeSetId?: string | null): Promise<ScopeItem[]> {
-  const r = await resolveFocus({ systemId, elementIds: [elementId], changeSetId });
-  const opened = r.elements[0];
-  if (!opened) return []; // the System itself is already the whole scope
-  const csId = r.changeSet?.id;
-  const { relationships } = csId ? await proj.retrieveElementThrough(opened.id, csId) : await svc.retrieveElement(opened.id);
-  const out = new Map<string, ScopeItem>([[opened.id, { ...opened, group: "opened", via: null }]]);
-  const uses = relationships.filter((x) => x.from_element_id === opened.id && USES.has(x.verb));
-  const readUses = async () => svc.summarize(uses.map((x) => x.to_element_id));
-  const targets = r.changeSet?.status === "draft" ? await cs.withDraftApplied(csId!, readUses) : await readUses();
-  for (const x of uses) {
-    const t = targets.get(x.to_element_id);
-    if (t && t.systemId === systemId && !out.has(x.to_element_id)) {
-      out.set(x.to_element_id, { id: x.to_element_id, name: t.name, elementType: t.elementType, group: "uses", via: x.verb });
+export async function suggestScope(systemId: string, openedId: string | null, addedIds: string[] = [], changeSetId?: string | null): Promise<ScopeItem[]> {
+  const seedIds = [...new Set([...(openedId ? [openedId] : []), ...addedIds])].filter((id) => id !== systemId);
+  const r = await resolveFocus({ systemId, elementIds: seedIds.slice(0, MAX_SCOPE), changeSetId });
+  const out = new Map<string, ScopeItem>(r.elements.map((e) => [e.id, { ...e, group: e.id === openedId ? "opened" : "added", via: null, of: null }]));
+  const draft = r.changeSet?.status === "draft" ? r.changeSet.id : null;
+  const put = async (found: Array<{ id: string; group: "uses" | "dependsOn"; via: string | null; of: string }>) => {
+    const fresh = found.filter((x) => !out.has(x.id));
+    if (!fresh.length) return;
+    const read = async () => {
+      const names = await svc.summarize(fresh.map((x) => x.id));
+      return { names, homes: await svc.summarize([...names].map(([id, e]) => homeOf(id, e))) };
+    };
+    const { names, homes } = draft ? await cs.withDraftApplied(draft, read) : await read();
+    for (const x of fresh) {
+      const e = names.get(x.id);
+      if (!e || e.elementType === "System" || out.has(x.id)) continue;
+      out.set(x.id, { id: x.id, name: e.name, elementType: e.elementType, systemId: e.systemId!, systemName: homes.get(e.systemId!)?.name ?? "", group: x.group, via: x.via, of: x.of });
     }
-  }
-  for (const x of relationships) { // the Actors that use it
-    if (x.to_element_id === opened.id && x.verb === "uses" && x.from_system_id === systemId && !out.has(x.from_element_id)) {
-      out.set(x.from_element_id, { id: x.from_element_id, name: x.from_name, elementType: x.from_type, group: "dependsOn", via: `uses ${opened.name}` });
-    }
-  }
-  const { affected } = await scopeChange(systemId, [opened.name], csId);
-  for (const a of affected) {
-    if (a.systemId === systemId && !out.has(a.id)) {
-      out.set(a.id, { id: a.id, name: a.name, elementType: a.elementType, group: "dependsOn", via: a.because[0] ?? null });
-    }
+  };
+  for (const seed of r.elements) {
+    if (seed.elementType === "System") continue; // in scope whole: there is nothing to fill in
+    const csId = draftFor(r, seed.systemId);
+    const { relationships } = csId ? await proj.retrieveElementThrough(seed.id, csId) : await svc.retrieveElement(seed.id);
+    await put(relationships.filter((x) => x.from_element_id === seed.id && USES.has(x.verb))
+      .map((x) => ({ id: x.to_element_id, group: "uses" as const, via: x.verb, of: seed.name })));
+    await put(relationships.filter((x) => x.to_element_id === seed.id && x.verb === "uses") // the Actors that use it
+      .map((x) => ({ id: x.from_element_id, group: "dependsOn" as const, via: `uses ${seed.name}`, of: seed.name })));
+    const { affected } = await scopeChange(seed.systemId!, [seed.name], csId);
+    await put(affected.map((a) => ({ id: a.id, group: "dependsOn" as const, via: a.because[0] ?? null, of: seed.name })));
   }
   return [...out.values()].slice(0, MAX_SCOPE);
 }
@@ -135,7 +152,8 @@ export function header(r: Resolved, request: string, address: string | null): st
     `Use the ${SKILL} skill.`,
     `System: ${r.system.name} (${r.system.id})`,
     ...(r.rule ? [`${r.rule.kind} in focus: ${r.rule.name}`] : []),
-    ...r.elements.map((e) => `Element: ${e.name} (${e.elementType}, ${e.id})`),
+    ...r.elements.map((e) => (e.elementType === "System" ? `System also in scope: ${e.name} (${e.id})`
+      : `Element: ${e.name} (${e.elementType}, ${e.id})${elsewhere(r, e) ? ` in ${e.systemName} (${e.systemId})` : ""}`)),
     ...(r.rules?.length ? [`Rules binding them: ${r.rules.join("; ")}`] : []),
     ...(r.changeSet ? [`Change Set: ${r.changeSet.title} (${r.changeSet.status}, ${r.changeSet.id})`] : []),
     ...(address ? [`Contour engine MCP: ${address}`] : []),
@@ -145,17 +163,18 @@ export function header(r: Resolved, request: string, address: string | null): st
 
 // What a provider would be sent, in the words the Console shows before it is called.
 export function whatIsSent(s: Settings, r: Resolved, earlier = 0): string[] {
+  const systems = systemsInScope(r).map((x) => x.name).join(", ");
   return [
     `Provider: ${s.provider === "anthropic" ? "Anthropic API" : s.provider === "bedrock" ? "Amazon Bedrock" : "none"}${s.model ? ` (${s.model})` : ""}`,
     `The ${SKILL} skill and contour.md, as shipped with the engine`,
-    `${r.system.name}: elements, records and findings it reads, one request at a time, only as the assistant asks for them`,
+    `${systems}: elements, records and findings it reads, one request at a time, only as the assistant asks for them`,
     ...(r.changeSet ? [`The draft ${r.changeSet.title}, read as it would land`] : []),
     "Your request, and the System and Change Set in focus",
-    ...(r.elements.length ? [`In scope: ${r.elements.map((e) => e.name).join(", ")}`] : []),
+    ...(r.elements.length ? [`In scope: ${r.elements.map((e) => (e.elementType === "System" ? `all of ${e.name}` : `${e.name}${elsewhere(r, e) ? ` (${e.systemName})` : ""}`)).join(", ")}`] : []),
     ...(r.rule ? [`The ${r.rule.kind} in focus: ${r.rule.name}`] : []),
     ...(r.rules?.length ? [`The names of the rules binding them: ${r.rules.join("; ")}`] : []),
     ...(earlier ? [`The ${earlier} earlier question${earlier === 1 ? "" : "s"} and answer${earlier === 1 ? "" : "s"} of this session`] : []),
-    "Not sent: other Systems, credentials, anything outside this System.",
+    "Not sent: any other System, credentials.",
   ];
 }
 
@@ -173,67 +192,84 @@ async function systemPrompt(env = process.env): Promise<string | null> {
   return spec ? `${skillText}\n\n---\n\n# contour.md — the framework\n\n${spec}` : skillText;
 }
 
-// ---- the five read tools, each limited to the System in focus ----
+// ---- the five read tools, each limited to the Systems in scope ----
 const MAX_RESULT = 40_000;
 interface Read { tool: string; target: string }
 export interface Tools { defs: ToolDef[]; call(name: string, input: Record<string, unknown>): Promise<unknown>; reads: Read[]; elements: Map<string, string> }
 
 export function readTools(r: Resolved): Tools {
-  const sys = r.system.id, csId = r.changeSet?.id ?? undefined;
+  const systems = systemsInScope(r);
+  const allowed = new Map(systems.map((x) => [x.id, x.name]));
   const reads: Read[] = [];
   const elements = new Map<string, string>();
-  const inSystem = async (id: string) => {
+  const inScope = async (id: string) => {
     const e = (await svc.summarize([id])).get(id);
-    if (!e || (id !== sys && e.systemId !== sys)) throw new NotFound(`No element ${id} in ${r.system.name}`);
+    if (!e || !allowed.has(homeOf(id, e))) throw new NotFound(`No element ${id} in ${systems.map((x) => x.name).join(" or ")}`);
     elements.set(id, e.name);
-    return e;
+    return { ...e, home: homeOf(id, e) };
+  };
+  // A tool that reads one System takes the focus one unless another in scope is named.
+  const systemOf = (v: unknown) => {
+    const id = str1(v) ?? r.system.id;
+    if (!allowed.has(id)) throw new NotFound(`System ${id} is not in scope`);
+    return id;
   };
   const str = { type: "string" } as const;
+  const which = systems.length > 1 ? ` Systems in scope: ${systems.map((x) => `${x.name} (${x.id})`).join(", ")}; systemId defaults to ${r.system.name}.` : "";
+  const pick = systems.length > 1 ? { systemId: str } : {};
   const defs: ToolDef[] = [
-    { name: "search_specifications", description: `Find elements of ${r.system.name} by free text and structural filters, one page at a time.`,
-      schema: { type: "object", properties: { query: str, elementType: str, name: str, page: { type: "number" }, pageSize: { type: "number" } } } },
+    { name: "search_specifications", description: `Find elements of a System by free text and structural filters, one page at a time.${which}`,
+      schema: { type: "object", properties: { query: str, elementType: str, name: str, page: { type: "number" }, pageSize: { type: "number" }, ...pick } } },
     { name: "retrieve_element", description: "Return one element by id: its record plus immediate relationships.",
       schema: { type: "object", properties: { id: str }, required: ["id"] } },
-    { name: "retrieve_system_scope", description: `Return a light index of ${r.system.name}: the System and every element in it.`,
-      schema: { type: "object", properties: {} } },
+    { name: "retrieve_system_scope", description: `Return a light index of a System: the System and every element in it.${which}`,
+      schema: { type: "object", properties: { ...pick } } },
     { name: "resolve_effective_set", description: "What binds one element: its effective set with every path it arrived by.",
       schema: { type: "object", properties: { id: str }, required: ["id"] } },
-    { name: "check_model_tool", description: `Check ${r.system.name}: contradictions and gaps, separately.`,
-      schema: { type: "object", properties: {} } },
+    { name: "check_model_tool", description: `Check a System: contradictions and gaps, separately.${which}`,
+      schema: { type: "object", properties: { ...pick } } },
   ];
   async function call(name: string, input: Record<string, unknown>): Promise<unknown> {
     switch (name) {
       case "search_specifications": {
+        const systemId = systemOf(input.systemId);
         reads.push({ tool: name, target: String(input.query ?? input.name ?? input.elementType ?? "all") });
         return svc.searchSpecifications({
-          query: str1(input.query), elementType: str1(input.elementType), name: str1(input.name), systemId: sys,
+          query: str1(input.query), elementType: str1(input.elementType), name: str1(input.name), systemId,
           page: num(input.page), pageSize: Math.min(num(input.pageSize) ?? 20, 50),
         } as never);
       }
       case "retrieve_element": {
         const id = String(input.id ?? "");
-        const e = await inSystem(id);
+        const e = await inScope(id);
         reads.push({ tool: name, target: e.name });
+        const csId = draftFor(r, e.home);
         const { element, record, relationships } = csId ? await proj.retrieveElementThrough(id, csId) : await svc.retrieveElement(id);
         return { element, record: record?.body ?? null, relationships };
       }
-      case "retrieve_system_scope":
-        reads.push({ tool: name, target: r.system.name });
-        return csId ? proj.retrieveSystemScopeThrough(sys, csId) : svc.retrieveSystemScope(sys);
+      case "retrieve_system_scope": {
+        const systemId = systemOf(input.systemId);
+        reads.push({ tool: name, target: allowed.get(systemId)! });
+        const csId = draftFor(r, systemId);
+        return csId ? proj.retrieveSystemScopeThrough(systemId, csId) : svc.retrieveSystemScope(systemId);
+      }
       case "resolve_effective_set": {
         const id = String(input.id ?? "");
-        const e = await inSystem(id);
+        const e = await inScope(id);
         reads.push({ tool: name, target: e.name });
         // With each rule's text, so a question about what a rule says can be answered.
+        const csId = draftFor(r, e.home);
         const set = await cs.resolveEffectiveSet(id, csId);
-        const load = () => loadEffectiveModel(sys);
-        const { defs: all } = r.changeSet?.status === "draft" ? await cs.withDraftApplied(r.changeSet.id, load) : await load();
+        const load = () => loadEffectiveModel(e.home);
+        const { defs: all } = csId && r.changeSet?.status === "draft" ? await cs.withDraftApplied(csId, load) : await load();
         const worded = <T extends { id: string }>(x: T) => ({ ...x, description: all.get(x.id)?.description ?? "" });
         return { ...set, requirements: set.requirements.map(worded), guardrails: set.guardrails.map(worded) };
       }
-      case "check_model_tool":
-        reads.push({ tool: name, target: r.system.name });
-        return checkModel(sys);
+      case "check_model_tool": {
+        const systemId = systemOf(input.systemId);
+        reads.push({ tool: name, target: allowed.get(systemId)! });
+        return checkModel(systemId);
+      }
       default:
         throw new Error(`No such tool: ${name}`);
     }

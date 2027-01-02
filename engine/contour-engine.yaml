@@ -1432,8 +1432,8 @@ System:
         follow-up carries the earlier ones. The session is held by the Console only and is gone on
         reload. Opening an element puts it in scope with what it uses and what depends on it;
         opening a Requirement, Guardrail or Bundle puts in scope the elements it binds. The Modeler
-        can take elements out or add them, and an edited scope stays until a new session or until
-        the Modeler asks it to follow again. Beside the conversation the chat shows what is in
+        can add elements of any System, or a whole System, and each added element is filled in the
+        same way; what is taken out stays out until a new session or a reset. Beside the conversation the chat shows what is in
         scope, the rules that bind it and, before anything is sent to a provider, what will be
         sent. Without a provider it shows the prompt and a Copy button, and says to run it in an
         agent that has the skills installed and the engine's MCP Server connected. With a provider,
@@ -1499,7 +1499,8 @@ System:
         instructions of its own. The Console sends the session's earlier questions and answers with
         a follow-up; the engine keeps none, and a prompt to copy carries them. The provider is
         given only the engine's read Functions as tools (search, retrieve, resolve an effective
-        set, check a model, read a System's scope); no write Function is offered. The answer names
+        set, check a model, read a System's scope), limited to the System in focus and the Systems
+        something in scope comes from; no write Function is offered. The answer names
         the elements it relied on so the Console can link them, and records which context was sent.
         Over the draft, when a Change Set is in focus, so what is read is what the draft would make."
       requirements:
@@ -1513,8 +1514,8 @@ System:
         - Engine Calls Only The Configured Provider
         - Presents The Model It Never Invents
     - name: Suggest Assistant Scope
-      description: "Says what comes into the assistant's scope when an element is opened: the element,
-        what it uses and what depends on it."
+      description: "Fills in the assistant's scope: the element that is open and each element or System
+        the Modeler added, from any System, with what they use and what depends on them."
       steps:
         - calls: Retrieve Element
           becomes:
@@ -1528,11 +1529,12 @@ System:
       result: Suggested
       alternatives:
         No Such System: No System has this id.
-        No Such Element: The element is not in this System.
+        No Such Element: No element has this id.
         No Such Change Set: The Change Set in focus no longer exists.
-      behavior: "What the element uses is read from its own relationships; what depends on it is Scope
-        Change's answer, one step away. Only elements of the System in focus are returned, because the
-        assistant reads no other. The System itself is already the whole scope, so nothing is added
+      behavior: "Each element that is open or added is filled in one step: what it uses is read from its
+        own relationships, and what depends on it is Scope Change's answer, in whatever System those
+        elements are. A System added whole is in scope as it is. An element the Modeler took out is
+        left out by the Console. The System in focus is already the whole scope, so nothing is added
         for it. Over the draft when a draft Change Set is in focus."
       requirements:
         - A Draft Is Read Where It Is Worked On
@@ -3468,7 +3470,8 @@ Guardrail:
       own, so a prompt to copy and a provider run follow the same skill.
   - name: Assistant Is Read Only
     description: The assistant reads the model through read Functions only. It stores, stages, commits
-      or deletes nothing, and no write Function is offered to a provider.
+      or deletes nothing, and no write Function is offered to a provider. It reads the System in focus
+      and the Systems the Modeler has something in scope from, and no other.
   - name: Engine Calls Only The Configured Provider
     description: The engine makes an outbound request only to the one provider it is configured for, and
       only for the assistant.

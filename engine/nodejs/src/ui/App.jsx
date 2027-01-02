@@ -682,10 +682,10 @@ export function App() {
     `${filtered.matches} match${filtered.matches === 1 ? "" : "es"}` +
     (unopenedSystems ? ` · ${unopenedSystems} System${unopenedSystems === 1 ? "" : "s"} not opened, matched by name only` : "");
 
-  // The assistant's view of this System: its elements, and what a rule in focus binds.
+  // What the assistant's scope can be picked from: the elements of every System.
   const assistantElements = useMemo(
-    () => Object.values(elements || {}).filter((el) => el.systemId === currentSystemId && el.id !== currentSystemId && el.change !== "removed"),
-    [elements, currentSystemId],
+    () => Object.values(elements || {}).filter((el) => el.systemId && el.kind !== "System" && el.change !== "removed"),
+    [elements],
   );
   const assistantRule = current && isDefKind(current.kind) ? {
     kind: current.kind, name: current.name,
@@ -835,6 +835,7 @@ export function App() {
               rule={assistantRule}
               changeSet={m.projection && openChangeSet && m.projection.systemId === currentSystemId ? { id: openChangeSet, title: m.projection.title } : null}
               elements={assistantElements}
+              systems={systems}
               session={assistantSessions[currentSystemId] || NEW_SESSION}
               onSession={(next) => setAssistantSessions((all) => ({ ...all, [currentSystemId]: next(all[currentSystemId] || NEW_SESSION) }))}
               onOpenElement={selectAndReveal}

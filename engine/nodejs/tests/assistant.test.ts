@@ -129,15 +129,15 @@ test("no provider: the run returns the prompt to copy and calls nothing", { skip
 
 test("focus outcomes: no such System, Element, Change Set", { skip }, async () => {
   const s = await sys(), other = await sys(), foreign = await el(other, "Actor", "Elsewhere");
+  assert.deepEqual((await A.resolveFocus({ systemId: s.id, elementIds: [foreign.id] })).elements.map((e) => e.systemId), [other.id]);
   const run = (p: object) => A.runAssistantSkill({ systemId: s.id, request: "x", ...p } as never, { env: {}, provider: null });
   await assert.rejects(run({ systemId: randomUUID() }), { outcome: "No Such System" });
   await assert.rejects(run({ systemId: foreign.id }), { outcome: "No Such System" }); // not a System
   await assert.rejects(run({ elementIds: [randomUUID()] }), { outcome: "No Such Element" });
-  await assert.rejects(run({ elementIds: [foreign.id] }), { outcome: "No Such Element" }); // another System's
   await assert.rejects(run({ changeSetId: randomUUID() }), { outcome: "No Such Change Set" });
 });
 
-test("a provider answers, reading only this System, and the answer names what it read", { skip }, async () => {
+test("a provider answers, reading only the Systems in scope, and the answer names what it read", { skip }, async () => {
   const s = await sys(), other = await sys();
   const mine = await el(s, "Actor", "Customer"), theirs = await el(other, "Actor", "Stranger");
   const turns = [
@@ -240,4 +240,41 @@ test("a follow-up sends the earlier turns, and the scope reaches the header", { 
   assert.match(last, /Element: Customer[\s\S]*Element: Clerk/);
   assert.match(r.prompt, /Earlier in this session:\nAsked: First\?\nAnswered: No\./);
   assert.ok(r.sent.some((x) => /1 earlier question and answer/.test(x)));
+});
+
+test("added elements are filled in like the opened one, across Systems, and only Systems in scope are read", { skip }, async () => {
+  const home = await sys(), other = await sys(), third = await sys();
+  const make = async (s: { id: string }, type: string, name: string, record: Record<string, unknown> = {}) =>
+    svc.storeElement({ element: { name: `${name} ${u()}`, elementType: T(type), systemId: s.id }, record: { description: "d", ...record } });
+  const homeName = (await svc.retrieveElement(home.id)).element.name;
+  await svc.storeElement({ element: { name: homeName, elementType: T("Actor"), systemId: other.id }, record: { description: "the caller" } });
+  const charge = await make(other, "Function", "Charge", { result: "Charged" });
+  const api = await make(other, "Interface", "Pay API", { serves: homeName, exposes: [charge.name] });
+  const note = await make(home, "DataObject", "Note");
+  const write = await make(home, "Function", "Write", { result: "Written", steps: [{ modifies: note.name }] });
+  const place = await make(home, "Function", "Place", { result: "Placed", steps: [{ uses: `${api.name} / ${charge.name}`, becomes: {} }] });
+
+  const scope = await A.suggestScope(home.id, place.id, [note.id]);
+  const by = new Map(scope.map((x) => [x.id, x]));
+  assert.equal(by.get(place.id)!.group, "opened");
+  assert.equal(by.get(note.id)!.group, "added");
+  assert.equal(by.get(write.id)!.group, "dependsOn"); // brought in by the added Data Object
+  assert.equal(by.get(charge.id)!.group, "uses"); // in the other System
+  assert.equal(by.get(charge.id)!.systemId, other.id);
+  // Added from another System, with nothing open.
+  assert.ok((await A.suggestScope(home.id, null, [charge.id])).some((x) => x.id === place.id && x.group === "dependsOn"));
+
+  const r = await A.resolveFocus({ systemId: home.id, elementIds: [charge.id, third.id] });
+  assert.deepEqual(A.systemsInScope(r).map((x) => x.id), [home.id, other.id, third.id]);
+  const h = A.header(r, "Why?", null);
+  assert.match(h, new RegExp(`Element: ${charge.name} \\(Function, ${charge.id}\\) in `));
+  assert.match(h, /System also in scope: /);
+
+  const narrow = A.readTools(await A.resolveFocus({ systemId: home.id, elementIds: [place.id] }));
+  await assert.rejects(() => narrow.call("retrieve_element", { id: charge.id }));
+  await assert.rejects(() => narrow.call("retrieve_system_scope", { systemId: other.id }));
+  const wide = A.readTools(r);
+  await wide.call("retrieve_element", { id: charge.id });
+  await wide.call("retrieve_system_scope", { systemId: third.id });
+  await wide.call("resolve_effective_set", { id: charge.id });
 });
