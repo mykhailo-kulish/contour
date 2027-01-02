@@ -20,7 +20,7 @@ jobs:
       - run: pip install pyyaml
       - name: Run the reference checker on every model
         run: |
-          for model in engine/contour-engine.yaml example/order-management.yaml example/billing.yaml; do
+          for model in engine/contour-engine.yaml example/order-management.yaml example/billing.yaml example/inventory.yaml; do
             echo "== $model"
             python3 skills/contour-check.py "$model"
           done

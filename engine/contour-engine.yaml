@@ -3470,10 +3470,11 @@ Requirement:
   - name: Works In A Browser
     description: The Modeler works with the System in a web browser, with nothing to install.
   - name: New Engine Opens On An Example
-    description: "An engine that holds no System loads a complete example once, when it starts: a
-      System, the System it depends on and a shared Bundle, with no contradictions or gaps, Change
-      Sets at each stage and code baselines. An operator can turn this off, and a store that holds
-      any System is never added to."
+    description: "An engine that holds no System loads a complete example once, when it starts: the
+      worked example of the Contour paper, under the names the paper uses, with its neighbouring
+      Systems and shared Bundles, no contradictions or gaps, Change Sets at each stage and code
+      baselines. An operator can turn this off, and a store that holds any System is never added
+      to."
 Guardrail:
   - name: Draft Never Read As Current
     description: Staged changes are held apart from the model's current state and no read presents them

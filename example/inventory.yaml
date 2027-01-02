@@ -1,0 +1,78 @@
+# Contour v0.5 model: Inventory System.
+# The other side of Order Management's dependency on stock: Inventory answers
+# Order Management (a System, hence an Actor) through Inventory gRPC, and
+# reserves stock when an order is placed (contour.md, Section 3.4).
+# The Neighbour block is the half-open view of Order Management: only what
+# Inventory touches.
+
+System:
+  name: Inventory
+  description: Knows what is in stock, answers whether an order can be supplied and reserves stock for placed orders.
+  functions:
+  - name: Check Stock
+    description: Says whether every requested item is in stock, and reports which are short.
+    steps:
+    - reads: Stock
+    result: Available
+    alternatives:
+      Short: Some items have less stock than requested.
+  - name: Reserve Stock
+    description: Reserves stock for every item of a newly placed order.
+    steps:
+    - consumes: Order Placed
+    - modifies: Stock
+    - produces: Stock Reserved
+    result: Reserved
+    alternatives:
+      Shortage:
+        when: Some items have less stock than ordered.
+        effects:
+        - produces: Stock Shortage Detected
+  dataObjects:
+  - name: Stock
+    description: How much of one product is on hand and how much of it is already promised.
+    schema: {productId: string, onHand: integer, reserved: integer}
+  events:
+  - name: Stock Reserved
+    description: Stock was set aside for an order.
+    schema: {orderId: uuid}
+  - name: Stock Shortage Detected
+    description: An order was placed for more than is in stock.
+    schema: {orderId: uuid, shortItems: "{ productId: string, missing: integer }[1..]"}
+  components:
+  - name: inventory-service
+    description: Keeps the stock figures, and checks and reserves against them.
+    performs: [Check Stock, Reserve Stock]
+    owns: [Stock]
+    produces: [Stock Reserved, Stock Shortage Detected]
+    rationale: ["principle 4: data has a home"]
+  interfaces:
+  - name: Inventory gRPC
+    description: Order Management asking whether an order can be supplied.
+    serves: Order Management
+    binding: {style: gRPC, service: inventory.v1.StockService, auth: mTLS service identity}
+    rationale: [Order Management needs, Service To Service]
+    exposes:
+      Check Stock:
+        operation: CheckStock
+        request:
+          items: "{ productId: string, quantity: integer }[1..]"
+        responses:
+          Available: {code: OK}
+          Short: {code: OK, body: {shortItems: "{ productId: string, missing: integer }[1..]"}}
+
+Actor:
+- name: Order Management
+  description: The Order Management System; checks stock before it accepts an order.
+  uses: [Check Stock]
+  requirements: [Service To Service]
+
+Requirement:
+- name: Service To Service
+  description: Other Systems call with their own service identity.
+
+# Half-open: Order Management as Inventory sees it.
+Neighbour:
+- name: Order Management
+  events:
+  - name: Order Placed

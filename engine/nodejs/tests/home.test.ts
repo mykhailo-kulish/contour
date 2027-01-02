@@ -23,7 +23,7 @@ before(async () => {
   for (const i of found.items as Array<{ id: string; name: string; elementType: string }>) {
     if (i.elementType !== "System") continue;
     const r = await svc.retrieveElement(i.id);
-    if (String((r.record?.body as { description?: string })?.description ?? "").startsWith("Lets customers place, cancel and follow orders")) { systemId = i.id; break; }
+    if (String((r.record?.body as { description?: string })?.description ?? "").startsWith("Takes customers' orders and carries them")) { systemId = i.id; break; }
   }
   systemId ??= (await sample.loadSampleModel()).systemId;
 });
@@ -34,11 +34,11 @@ test("the sample model loads only into an empty engine, and can be turned off", 
   assert.equal(await sample.loadSampleModelIfEmpty({} as never), false); // a System is stored already
 });
 
-test("the sample model is complete: both Systems check clean and every Component says what it needs to", { skip }, async () => {
+test("the sample model is complete: every System checks clean and every Component says what it needs to", { skip }, async () => {
   const { checkModel } = await import("../src/core/checkModel.js");
   const h = await home.systemHome(systemId);
   assert.deepEqual(await checkModel(systemId), { contradictions: [], gaps: [] });
-  assert.deepEqual(await checkModel(h.connected[0].id), { contradictions: [], gaps: [] });
+  for (const c of h.connected) assert.deepEqual(await checkModel(c.id), { contradictions: [], gaps: [] }, c.name);
   assert.equal(h.counts.complete, h.counts.total);
   assert.equal(h.counts.unusedBundles, 0);
   const types = new Set((await svc.retrieveSystemScope(systemId) as { elements: Array<{ elementType: string }> }).elements.map((e) => e.elementType));
@@ -47,21 +47,21 @@ test("the sample model is complete: both Systems check clean and every Component
 
 test("System Home: Change Sets, baselines that are recorded, and Connected Systems", { skip }, async () => {
   const h = await home.systemHome(systemId);
-  assert.deepEqual(h.changeSets.active.map((c) => c.title), ["Add refund window"]);
+  assert.deepEqual(h.changeSets.active.map((c) => c.title), ["Add cancellation window"]);
   const status = Object.fromEntries(h.changeSets.recent.map((c) => [c.title, c.status]));
   assert.equal(status["Retry a shipment message once"], "committed");
-  assert.equal(status["Show when each state was reached"], "implemented");
+  assert.equal(status["Say when an order was placed"], "implemented");
   const by = Object.fromEntries(h.baselines.map((b) => [b.component, b]));
-  assert.equal(by["Order Service"].revision, "9f3c2ab"); // the merge that implemented a Change Set
-  assert.equal(by["Notifier"].revision, null); // no baseline is said, never assumed
-  assert.deepEqual(h.connected.map((c) => [c.name, c.relation, c.halfOpen]), [["Payments", "depends on", false]]);
+  assert.equal(by["order-service"].revision, "9f3c2ab"); // the merge that implemented a Change Set
+  assert.equal(by["notification-service"].revision, null); // no baseline is said, never assumed
+  assert.deepEqual(h.connected.map((c) => [c.name, c.relation, c.halfOpen]).sort(), [["Billing", "used by", false], ["Inventory", "depends on", false]]);
 });
 
 test("System Home reads through a draft: the verdict is what committing it would make", { skip }, async () => {
   const h = await home.systemHome(systemId);
   const draftId = h.changeSets.active[0].id;
   const through = await home.systemHome(systemId, draftId);
-  assert.deepEqual(through.draft, { id: draftId, title: "Add refund window" });
+  assert.deepEqual(through.draft, { id: draftId, title: "Add cancellation window" });
   assert.equal(through.counts.wrong, 0);
 });
 

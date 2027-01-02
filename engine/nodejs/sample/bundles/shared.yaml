@@ -1,0 +1,21 @@
+# The example's shared library (contour.md, Section 3.6): global Bundles, applied from any System and
+# read-only there.
+Bundle:
+- name: Service Baseline
+  description: The minimum every deployable Component must meet.
+  category: Operability
+  requirements:
+  - name: Every Failure Is Traceable
+    description: Every failed request can be followed across Components by one trace id.
+    category: Operability
+  guardrails:
+  - name: No New Message Brokers
+    description: Use the platform event bus; introduce no other broker.
+    category: Operability
+- name: GDPR
+  description: Obligations for any element that keeps personal data.
+  category: Compliance
+  requirements:
+  - name: Personal Data Is Erasable
+    description: Personal data the element keeps is erasable on a verified request.
+    category: Compliance

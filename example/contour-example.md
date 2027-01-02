@@ -12,6 +12,7 @@ examples without a new release of the paper.
 |---|---|---|
 | [`order-management.yaml`](order-management.yaml) | Order Management | Three Actors, one per Interface — one of them another System; a neighbour System this one depends on |
 | [`billing.yaml`](billing.yaml) | Billing | The same dependency seen from the other side; an Event-triggered Function |
+| [`inventory.yaml`](inventory.yaml) | Inventory | The System Order Management depends on: `Check Stock`, and `Reserve Stock`, started by `Order Placed` |
 | [`contour-engine.yaml`](../engine/contour-engine.yaml) | Contour | One Component serving two Actors through two channels; what splitting it would cost |
 
 Every finding quoted below is the output of
