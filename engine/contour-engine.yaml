@@ -1415,6 +1415,7 @@ System:
             Refused: Refused
             Too Large: Too Large
             Provider Unavailable: Provider Unavailable
+            Stopped: Stopped
       result: Answered
       alternatives:
         Prompt To Copy: The Console shows the prompt and a Copy button; nothing is sent anywhere.
@@ -1424,6 +1425,7 @@ System:
         Refused: The provider declined to answer; the Modeler is offered the prompt to copy.
         Too Large: The context is too large; the Modeler is asked to narrow it.
         Provider Unavailable: The provider could not be reached; the Modeler is offered the prompt to copy.
+        Stopped: The Modeler stopped the answer; what was written stays and is part of the session.
       behavior: "Opened from the top bar, the Ask the assistant card on Home or the inspector, in the
         context of what is in focus: the System, the selected element, the active Change Set. It
         lies over everything right of the tree, which stays usable: opening an element there keeps
@@ -1431,8 +1433,9 @@ System:
         held in sessions, shown as tabs along the top: questions and answers follow one another, and
         a follow-up carries the earlier ones of its session. An answer is shown formatted and as it
         is written, with each read of the model named as it happens, and the Modeler can stop it. A
-        run goes on while another session is in view or the chat is closed. Sessions are held by
-        the Console only and are gone on reload. Opening an element puts it in scope with what it uses and what depends on it;
+        run goes on while another session is in view or the chat is closed. Each session has its own added
+        scope and unsent text, and its tabs belong to one System. Sessions are held by the Console
+        only and are gone on reload. Opening an element puts it in scope with what it uses and what depends on it;
         opening a Requirement, Guardrail or Bundle puts in scope the elements it binds. The Modeler
         can add elements of any System, or a whole System, and each added element is filled in the
         same way; what is taken out stays out until a new session or a reset. Beside the conversation the chat shows what is in
@@ -1495,18 +1498,21 @@ System:
         Refused: The provider declined to answer; nothing is shown as an answer.
         Too Large: The context is larger than the provider accepts; the Modeler is asked to narrow it.
         Provider Unavailable: The provider could not be reached or answered with an error; the prompt to copy is offered instead.
+        Stopped: The Modeler closed the request while the answer was being written; the provider is
+          told to stop and no result is returned.
       behavior: "The instructions are the contour skill as shipped, and contour.md; the engine adds
         only a fixed header naming the System, every element in scope and the rules binding them,
         the Change Set in focus, the engine's own address and the Modeler's text, and no
         instructions of its own. The Console sends the session's earlier questions and answers with
-        a follow-up; the engine keeps none, and a prompt to copy carries them. The provider is
+        a follow-up, of which the last ten are used; the engine keeps none, and a prompt to copy carries them. The provider is
         given only the engine's read Functions as tools (search, retrieve, resolve an effective
         set, check a model, read a System's scope), limited to the System in focus and the Systems
         something in scope comes from; no write Function is offered. The answer names
         the elements it relied on so the Console can link them, and records which context was sent.
         The text and each read can be sent on as they happen; a Modeler who stops the run stops the
         provider's answer, and what it declined to answer is not kept.
-        Over the draft, when a Change Set is in focus, so what is read is what the draft would make."
+        Over the draft, when a Change Set is in focus, so what is read is what the draft would make;
+        a draft applies to its own System only, and other Systems in scope are read as they are."
       requirements:
         - Assistant Is Off By Default
         - Modeler Sees What Is Sent
@@ -1539,7 +1545,8 @@ System:
         own relationships, and what depends on it is Scope Change's answer, in whatever System those
         elements are. A System added whole is in scope as it is. An element the Modeler took out is
         left out by the Console. The System in focus is already the whole scope, so nothing is added
-        for it. Over the draft when a draft Change Set is in focus."
+        for it. At most fifty elements are in scope. Over the draft when a draft Change Set is in
+        focus, for the System that Change Set belongs to."
       requirements:
         - A Draft Is Read Where It Is Worked On
       guardrails:
@@ -1621,6 +1628,7 @@ System:
         - Readable By Business Users
         - Works In A Browser
         - Tree Loads Without Per-Element Fetches
+        - New Engine Opens On An Example
       guardrails:
         - Presents The Model It Never Invents
         - Read-only function
@@ -3065,6 +3073,8 @@ Neighbour:
       any — the Anthropic API or Amazon Bedrock. Nothing is called unless one is configured.
     functions:
       - name: Complete
+        description: One turn of a conversation with read tools. The answer is sent back as it is
+          written when the engine asks for that, and stops when the engine drops the request.
         result: Completed
         alternatives:
           Refused: The provider declined to answer.
@@ -3459,6 +3469,11 @@ Requirement:
       body alone."
   - name: Works In A Browser
     description: The Modeler works with the System in a web browser, with nothing to install.
+  - name: New Engine Opens On An Example
+    description: "An engine that holds no System loads a complete example once, when it starts: a
+      System, the System it depends on and a shared Bundle, with no contradictions or gaps, Change
+      Sets at each stage and code baselines. An operator can turn this off, and a store that holds
+      any System is never added to."
 Guardrail:
   - name: Draft Never Read As Current
     description: Staged changes are held apart from the model's current state and no read presents them
