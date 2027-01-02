@@ -92,7 +92,7 @@ test("the loop gives up with a size outcome rather than reading forever", async 
 });
 
 test("the header names only the focus, the address and the request", () => {
-  const h = A.header("contour-workshop", { system: { id: "s1", name: "Orders" }, element: { id: "e1", name: "Cancel Order", elementType: "Function" }, changeSet: { id: "c1", title: "Refund window", status: "draft" } }, " Cancel within a day ", "http://x/mcp");
+  const h = A.header("contour-workshop", { system: { id: "s1", name: "Orders" }, elements: [{ id: "e1", name: "Cancel Order", elementType: "Function" }], changeSet: { id: "c1", title: "Refund window", status: "draft" } }, " Cancel within a day ", "http://x/mcp");
   assert.match(h, /^Use the contour-workshop skill, scoping only/);
   assert.match(h, /System: Orders \(s1\)\nElement: Cancel Order \(Function, e1\)\nChange Set: Refund window \(draft, c1\)\nContour engine MCP: http:\/\/x\/mcp\nRequest: Cancel within a day$/);
 });
@@ -119,7 +119,7 @@ test("no provider: the run returns the prompt to copy and calls nothing", { skip
   const s = await sys(), f = await el(s, "Actor", "Customer");
   let called = false;
   const r = await A.runAssistantSkill(
-    { systemId: s.id, elementId: f.id, skill: "contour-workshop", request: "Allow refunds", ask: true, address: "http://e/mcp" },
+    { systemId: s.id, elementIds: [f.id], skill: "contour-workshop", request: "Allow refunds", ask: true, address: "http://e/mcp" },
     { env: {}, provider: null, fetchImpl: (async () => { called = true; throw new Error("no"); }) as never },
   );
   assert.equal(called, false);
@@ -134,8 +134,8 @@ test("focus outcomes: no such System, Element, Change Set, skill", { skip }, asy
   const run = (p: object) => A.runAssistantSkill({ systemId: s.id, skill: "contour-workshop", request: "x", ...p } as never, { env: {}, provider: null });
   await assert.rejects(run({ systemId: randomUUID() }), { outcome: "No Such System" });
   await assert.rejects(run({ systemId: foreign.id }), { outcome: "No Such System" }); // not a System
-  await assert.rejects(run({ elementId: randomUUID() }), { outcome: "No Such Element" });
-  await assert.rejects(run({ elementId: foreign.id }), { outcome: "No Such Element" }); // another System's
+  await assert.rejects(run({ elementIds: [randomUUID()] }), { outcome: "No Such Element" });
+  await assert.rejects(run({ elementIds: [foreign.id] }), { outcome: "No Such Element" }); // another System's
   await assert.rejects(run({ changeSetId: randomUUID() }), { outcome: "No Such Change Set" });
   await assert.rejects(run({ skill: "contour-nothing" }), { outcome: "Skill Not Available" });
 });
@@ -189,4 +189,40 @@ test("when the provider refuses, is too small or is down, the run says so and of
     assert.equal(r.outcome, outcome);
     assert.match((r as any).prompt, /^Use the contour-workshop skill/);
   }
+});
+
+test("opening an element brings what it uses and what depends on it into scope", { skip }, async () => {
+  const s = await sys();
+  const order = await el(s, "DataObject", `Order ${u()}`);
+  const cancel = await svc.storeElement({
+    element: { name: `Cancel ${u()}`, elementType: T("Function"), systemId: s.id },
+    record: { description: "cancels", steps: [{ modifies: order.name }], result: "Cancelled" },
+    relationships: [{ verb: "modifies" as never, toElementId: order.id }],
+  });
+  const store = await svc.storeElement({
+    element: { name: `Store ${u()}`, elementType: T("Component"), systemId: s.id },
+    record: { description: "holds orders", performs: [cancel.name] },
+    relationships: [{ verb: "performs" as never, toElementId: cancel.id }],
+  });
+  const ofCancel = await A.suggestScope(s.id, cancel.id);
+  assert.deepEqual(ofCancel.map((x) => [x.name, x.group]), [[cancel.name, "opened"], [order.name, "uses"]]);
+  const ofOrder = await A.suggestScope(s.id, order.id);
+  assert.deepEqual(ofOrder.map((x) => [x.name, x.group]), [[order.name, "opened"], [cancel.name, "dependsOn"]]);
+  assert.ok((await A.suggestScope(s.id, store.id)).some((x) => x.id === cancel.id && x.group === "uses"));
+  assert.deepEqual(await A.suggestScope(s.id, s.id), []); // the System is already the whole scope
+});
+
+test("a follow-up sends the earlier turns, and the scope reaches the header", { skip }, async () => {
+  const s = await sys(), a = await el(s, "Actor", "Customer"), b = await el(s, "Actor", "Clerk");
+  const seen: Msg[][] = [];
+  const provider: Provider = { kind: "anthropic", model: "m", complete: async (_s, m) => { seen.push(JSON.parse(JSON.stringify(m))); return { done: true, content: [{ type: "text", text: "Yes." }] }; } };
+  const r = await A.runAssistantSkill(
+    { systemId: s.id, elementIds: [a.id, b.id], skill: "contour-workshop", request: "And then?", ask: true, history: [{ request: "First?", answer: "No." }] },
+    { env: { CONTOUR_SKILLS_DIR: new URL("../../../skills/.agents/skills", import.meta.url).pathname }, provider });
+  assert.equal(r.outcome, "Answered");
+  assert.deepEqual(seen[0].map((m) => m.role), ["user", "assistant", "user"]);
+  const last = (seen[0][2].content[0] as { text: string }).text;
+  assert.match(last, /Element: Customer[\s\S]*Element: Clerk/);
+  assert.match(r.prompt, /Earlier in this session:\nAsked: First\?\nAnswered: No\./);
+  assert.ok(r.sent.some((x) => /1 earlier question and answer/.test(x)));
 });

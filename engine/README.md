@@ -148,6 +148,9 @@ skills installed and this engine's MCP Server connected). With a provider, the s
 `contour-workshop` is answered in the panel; `contour-verify` and `contour-reverse` read code the
 engine does not hold, so they stay prompts to copy.
 
+The panel is a session: follow-ups send the earlier turns, and it is kept in the browser tab
+only. Opening an element puts it in scope with what it uses and what depends on it.
+
 Configure it per deployment (never in the model); credentials never reach the browser:
 
 | Variable | Meaning |
@@ -159,9 +162,9 @@ Configure it per deployment (never in the model); credentials never reach the br
 | `CONTOUR_SKILLS_DIR`, `CONTOUR_SPEC_FILE` | where the skills (`…/skills/.agents/skills`) and `contour.md` are; default: this repository's. `docker-compose.yml` mounts them |
 
 A provider missing what it needs is treated as none, and the panel says why. Routes:
-`GET /bff/assistant/settings` and `POST /bff/assistant/run`. See
+`GET /bff/assistant/settings`, `GET /bff/assistant/scope` and `POST /bff/assistant/run`. See
 [`design/assistant.md`](design/assistant.md) and the model's `Ask The Assistant`,
-`Run Assistant Skill` and `Read Assistant Settings`.
+`Suggest Assistant Scope`, `Run Assistant Skill` and `Read Assistant Settings`.
 
 ## Loading a YAML record
 

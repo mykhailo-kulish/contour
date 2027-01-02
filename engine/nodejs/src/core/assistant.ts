@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import * as svc from "./service.js";
 import * as cs from "./changeSets.js";
 import * as proj from "./projection.js";
+import { scopeChange } from "./plan.js";
 import { checkModel } from "./checkModel.js";
 import { NotFound, ProviderRefused, ProviderTooLarge, ProviderUnavailable } from "./errors.js";
 import { buildProvider, readConfig, type Block, type Msg, type Provider, type ToolDef } from "./assistantProvider.js";
@@ -53,25 +54,25 @@ export class AssistantOutcome extends Error {
   }
 }
 
-export interface Focus { systemId: string; elementId?: string | null; changeSetId?: string | null }
+export interface Focus { systemId: string; elementIds?: string[] | null; changeSetId?: string | null }
+export interface FocusElement { id: string; name: string; elementType: string }
 export interface Resolved {
   system: { id: string; name: string };
-  element: { id: string; name: string; elementType: string } | null;
+  elements: FocusElement[]; // in scope, besides the System itself
   changeSet: { id: string; title: string; status: string } | null;
+  rule?: { kind: string; name: string } | null; // a Requirement, Guardrail or Bundle in focus
+  rules?: string[]; // what binds the elements in scope, as "Kind Name"
 }
+const MAX_SCOPE = 50;
 
 export async function resolveFocus(f: Focus): Promise<Resolved> {
-  const ids = [f.systemId, ...(f.elementId ? [f.elementId] : [])];
+  const wanted = [...new Set(f.elementIds ?? [])].filter((id) => id !== f.systemId);
+  if (wanted.length > MAX_SCOPE) throw new AssistantOutcome("No Such Element", `At most ${MAX_SCOPE} elements can be in scope.`);
+  const ids = [f.systemId, ...wanted];
   let names: Awaited<ReturnType<typeof svc.summarize>>;
   try { names = await svc.summarize(ids); } catch { throw new AssistantOutcome("No Such System"); }
   const sys = names.get(f.systemId);
   if (!sys || sys.elementType !== "System") throw new AssistantOutcome("No Such System");
-  let element: Resolved["element"] = null;
-  if (f.elementId) {
-    const e = names.get(f.elementId);
-    if (!e || (f.elementId !== f.systemId && e.systemId !== f.systemId)) throw new AssistantOutcome("No Such Element");
-    element = { id: f.elementId, name: e.name, elementType: e.elementType };
-  }
   let changeSet: Resolved["changeSet"] = null;
   if (f.changeSetId) {
     try {
@@ -80,7 +81,57 @@ export async function resolveFocus(f: Focus): Promise<Resolved> {
       changeSet = { id: s.id, title: s.title, status: s.status };
     } catch { throw new AssistantOutcome("No Such Change Set"); }
   }
-  return { system: { id: f.systemId, name: sys.name }, element, changeSet };
+  // Names are read after the Change Set is known: an element may exist only in its draft.
+  const read = async () => {
+    const found = wanted.length ? await svc.summarize(wanted) : new Map<string, never>();
+    return wanted.map((id) => {
+      const e = found.get(id);
+      if (!e || e.systemId !== f.systemId) throw new AssistantOutcome("No Such Element");
+      return { id, name: e.name, elementType: e.elementType };
+    });
+  };
+  const elements = changeSet?.status === "draft" ? await cs.withDraftApplied(changeSet.id, read) : await read();
+  return { system: { id: f.systemId, name: sys.name }, elements, changeSet };
+}
+
+// What binds the elements in scope, by name.
+async function rulesFor(r: Resolved): Promise<string[]> {
+  const out = new Set<string>();
+  for (const e of r.elements) {
+    const set = await cs.resolveEffectiveSet(e.id, r.changeSet?.id ?? undefined);
+    for (const x of [...set.requirements, ...set.guardrails]) out.add(`${x.kind} ${x.name}`);
+  }
+  return [...out].sort();
+}
+
+// Assistant Scope: what comes into scope when an element is opened — the element, what it uses, and
+// what depends on it (Scope Change). Only this System's elements: the assistant reads no other.
+export interface ScopeItem extends FocusElement { group: "opened" | "uses" | "dependsOn"; via: string | null }
+const USES = new Set(["calls", "uses", "reads", "modifies", "produces", "consumes", "exposes", "performs", "owns", "references", "depends-on"]);
+
+export async function suggestScope(systemId: string, elementId: string, changeSetId?: string | null): Promise<ScopeItem[]> {
+  const r = await resolveFocus({ systemId, elementIds: [elementId], changeSetId });
+  const opened = r.elements[0];
+  if (!opened) return []; // the System itself is already the whole scope
+  const csId = r.changeSet?.id;
+  const { relationships } = csId ? await proj.retrieveElementThrough(opened.id, csId) : await svc.retrieveElement(opened.id);
+  const out = new Map<string, ScopeItem>([[opened.id, { ...opened, group: "opened", via: null }]]);
+  const uses = relationships.filter((x) => x.from_element_id === opened.id && USES.has(x.verb));
+  const readUses = async () => svc.summarize(uses.map((x) => x.to_element_id));
+  const targets = r.changeSet?.status === "draft" ? await cs.withDraftApplied(csId!, readUses) : await readUses();
+  for (const x of uses) {
+    const t = targets.get(x.to_element_id);
+    if (t && t.systemId === systemId && !out.has(x.to_element_id)) {
+      out.set(x.to_element_id, { id: x.to_element_id, name: t.name, elementType: t.elementType, group: "uses", via: x.verb });
+    }
+  }
+  const { affected } = await scopeChange(systemId, [opened.name], csId);
+  for (const a of affected) {
+    if (a.systemId === systemId && !out.has(a.id)) {
+      out.set(a.id, { id: a.id, name: a.name, elementType: a.elementType, group: "dependsOn", via: a.because[0] ?? null });
+    }
+  }
+  return [...out.values()].slice(0, MAX_SCOPE);
 }
 
 const phaseNote: Record<string, string> = {
@@ -92,7 +143,9 @@ export function header(skill: string, r: Resolved, request: string, address: str
   return [
     `Use the ${skill} skill${phaseNote[skill] ? `, ${phaseNote[skill]}` : ""}.`,
     `System: ${r.system.name} (${r.system.id})`,
-    ...(r.element ? [`Element: ${r.element.name} (${r.element.elementType}, ${r.element.id})`] : []),
+    ...(r.rule ? [`${r.rule.kind} in focus: ${r.rule.name}`] : []),
+    ...r.elements.map((e) => `Element: ${e.name} (${e.elementType}, ${e.id})`),
+    ...(r.rules?.length ? [`Rules binding them: ${r.rules.join("; ")}`] : []),
     ...(r.changeSet ? [`Change Set: ${r.changeSet.title} (${r.changeSet.status}, ${r.changeSet.id})`] : []),
     ...(address ? [`Contour engine MCP: ${address}`] : []),
     `Request: ${request.trim()}`,
@@ -100,13 +153,17 @@ export function header(skill: string, r: Resolved, request: string, address: str
 }
 
 // What a provider would be sent, in the words the Console shows before it is called.
-export function whatIsSent(s: Settings, r: Resolved, skill: string): string[] {
+export function whatIsSent(s: Settings, r: Resolved, skill: string, earlier = 0): string[] {
   return [
     `Provider: ${s.provider === "anthropic" ? "Anthropic API" : s.provider === "bedrock" ? "Amazon Bedrock" : "none"}${s.model ? ` (${s.model})` : ""}`,
     `The ${skill} skill and contour.md, as shipped with the engine`,
     `${r.system.name}: elements, records and findings it reads, one request at a time, only as the assistant asks for them`,
     ...(r.changeSet ? [`The draft ${r.changeSet.title}, read as it would land`] : []),
-    "Your request, and the System, element and Change Set in focus",
+    "Your request, and the System and Change Set in focus",
+    ...(r.elements.length ? [`In scope: ${r.elements.map((e) => e.name).join(", ")}`] : []),
+    ...(r.rule ? [`The ${r.rule.kind} in focus: ${r.rule.name}`] : []),
+    ...(r.rules?.length ? [`The names of the rules binding them: ${r.rules.join("; ")}`] : []),
+    ...(earlier ? [`The ${earlier} earlier question${earlier === 1 ? "" : "s"} and answer${earlier === 1 ? "" : "s"} of this session`] : []),
     "Not sent: other Systems, credentials, anything outside this System.",
   ];
 }
@@ -194,8 +251,10 @@ const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : u
 const MAX_TURNS = 14;
 export async function runLoop(
   provider: Pick<Provider, "complete">, system: string, first: string, tools: Pick<Tools, "defs" | "call">,
+  earlier: Exchange[] = [],
 ): Promise<string> {
-  const messages: Msg[] = [{ role: "user", content: [{ type: "text", text: first }] }];
+  const said = (role: Msg["role"], text: string): Msg => ({ role, content: [{ type: "text", text }] });
+  const messages: Msg[] = [...earlier.flatMap((x) => [said("user", x.request), said("assistant", x.answer)]), said("user", first)];
   for (let turn = 0; turn < MAX_TURNS; turn++) {
     const t = await provider.complete(system, messages, tools.defs);
     messages.push({ role: "assistant", content: t.content });
@@ -217,14 +276,20 @@ export async function runLoop(
   throw new ProviderTooLarge("The assistant needed more reading than one answer allows; narrow the request.");
 }
 
+// One earlier question of the session and its answer. The Console holds them; the engine keeps none.
+export interface Exchange { request: string; answer: string }
+const MAX_EARLIER = 10;
+const MAX_EXCHANGE = 20_000;
+
 // ---- Run Assistant Skill ----
 export type RunResult =
-  | { outcome: "Prompt To Copy"; prompt: string; sent: string[]; provider: Settings["provider"] }
-  | { outcome: "Refused" | "Too Large" | "Provider Unavailable"; message: string; prompt: string; sent: string[]; provider: Settings["provider"] }
-  | { outcome: "Answered"; answer: string; sent: string[]; read: Read[]; relied: Array<{ id: string; name: string }>; provider: Settings["provider"]; model: string };
+  | { outcome: "Prompt To Copy"; prompt: string; sent: string[]; rules: string[]; provider: Settings["provider"] }
+  | { outcome: "Refused" | "Too Large" | "Provider Unavailable"; message: string; prompt: string; sent: string[]; rules: string[]; provider: Settings["provider"] }
+  | { outcome: "Answered"; answer: string; prompt: string; sent: string[]; rules: string[]; read: Read[]; relied: Array<{ id: string; name: string }>; provider: Settings["provider"]; model: string };
 
 export async function runAssistantSkill(
-  p: Focus & { skill: string; request: string; ask?: boolean; address?: string | null },
+  p: Focus & { skill: string; request: string; ask?: boolean; address?: string | null;
+    rule?: Resolved["rule"]; history?: Exchange[] },
   deps: { env?: NodeJS.ProcessEnv; provider?: Provider | null; fetchImpl?: typeof fetch } = {},
 ): Promise<RunResult> {
   const env = deps.env ?? process.env;
@@ -232,9 +297,18 @@ export async function runAssistantSkill(
   if (!skill) throw new AssistantOutcome("Skill Not Available", `This engine does not offer a skill named ${p.skill}.`);
   const settings = readAssistantSettings(env);
   const r = await resolveFocus(p);
+  r.rule = p.rule ?? null;
+  r.rules = await rulesFor(r);
+  const earlier = (p.history ?? []).filter((x) => x.request?.trim() && x.answer?.trim()).slice(-MAX_EARLIER)
+    .map((x) => ({ request: x.request.slice(0, MAX_EXCHANGE), answer: x.answer.slice(0, MAX_EXCHANGE) }));
   const text = header(skill.id, r, p.request || "", p.address ?? null);
-  const sent = whatIsSent(settings, r, skill.id);
-  const copy = (): RunResult => ({ outcome: "Prompt To Copy", prompt: text, sent, provider: settings.provider });
+  const sent = whatIsSent(settings, r, skill.id, earlier.length);
+  // A prompt to copy carries the session with it: the agent that gets it has not heard it.
+  const prompt = earlier.length
+    ? `${text}\n\nEarlier in this session:\n${earlier.map((x) => `Asked: ${x.request}\nAnswered: ${x.answer}`).join("\n\n")}`
+    : text;
+  const rules = r.rules;
+  const copy = (): RunResult => ({ outcome: "Prompt To Copy", prompt, sent, rules, provider: settings.provider });
 
   const provider = deps.provider === undefined ? buildProvider(readConfig(env), env, deps.fetchImpl) : deps.provider;
   if (!p.ask || !provider || !skill.runsHere) return copy();
@@ -246,17 +320,17 @@ export async function runAssistantSkill(
   const tools = readTools(r);
   let answer: string;
   try {
-    answer = await runLoop(provider, system, text, tools);
+    answer = await runLoop(provider, system, text, tools, earlier);
   } catch (e) {
     // The provider did not answer: say so, and offer the prompt to copy instead.
     const outcome = e instanceof ProviderRefused ? "Refused" : e instanceof ProviderTooLarge ? "Too Large"
       : e instanceof ProviderUnavailable ? "Provider Unavailable" : null;
     if (!outcome) throw e;
-    return { outcome, message: (e as Error).message, prompt: text, sent, provider: settings.provider };
+    return { outcome, message: (e as Error).message, prompt, sent, rules, provider: settings.provider };
   }
   const names = await svc.summarize([...tools.elements.keys()]).catch(() => new Map());
   return {
-    outcome: "Answered", answer, sent, read: tools.reads, provider: settings.provider, model: provider.model,
+    outcome: "Answered", answer, prompt, sent, rules, read: tools.reads, provider: settings.provider, model: provider.model,
     relied: [...tools.elements].map(([id, name]) => ({ id, name: names.get(id)?.name ?? name })),
   };
 }

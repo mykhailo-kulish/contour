@@ -18,7 +18,7 @@ what a Function does, the model wins.
 - `Main.dc.html` — the design-system sheet: colour tokens, type, controls,
   chips, the searchable picker. Colours are CSS variables (`--c-*`) in each
   file's `:root`.
-- `Workspace`, `Home`, `AssistantCopy`, `AssistantAnswer`, `Function`, `Actor`, `System`, `Interface`, `DataObject`,
+- `Workspace`, `Home`, `AssistantCopy`, `AssistantAnswer`, `AssistantSession`, `Function`, `Actor`, `System`, `Interface`, `DataObject`,
   `Requirement`, `Bundle`, `BundleApplication`, `BundleByBundle`, `Diagram`,
   `History`, `Changes`, `ChangeSet` — the screens, linked to one another so they
   click through.
@@ -39,7 +39,7 @@ Notes for what a picture cannot say (moved word for word out of the model):
 |---|---|
 | Workspace | View Workspace |
 | Home | View System Home |
-| Assistant panel (no provider / with provider) | Ask The Assistant (calls Read Assistant Settings, Run Assistant Skill) |
+| Assistant session (no provider / with provider) | Ask The Assistant (calls Read Assistant Settings, Suggest Assistant Scope, Run Assistant Skill) |
 | Tree | Open Model, Explore Models, Filter Model Tree |
 | Element editors | Read Element, Save Element, Define Requirement or Guardrail |
 | Bundle application (By Bundle / By Component) | Review Bundle Application |

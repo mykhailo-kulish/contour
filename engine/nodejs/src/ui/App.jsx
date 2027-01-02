@@ -13,7 +13,7 @@ import { issues, dataTouched } from "./model.js";
 import { filterRows, normalize } from "./treeFilter.js";
 import { appliesTo, attachOptions, heldBy, includeOptions, ownOf, reachOf, resolvedContents } from "./definitions.js";
 import { buildUrl, parseUrl, writeUrl, selFromView } from "./url.js";
-import { AssistantPanel } from "./components/AssistantPanel.jsx";
+import { AssistantPanel, NEW_SESSION } from "./components/AssistantPanel.jsx";
 import { ProjectionSelect, ProjectionBanner, StartChangeSetDialog } from "./components/ChangeSetControls.jsx";
 import { TopBar } from "./components/TopBar.jsx";
 import { Tree } from "./components/Tree.jsx";
@@ -24,6 +24,7 @@ export function App() {
   // The Change Set every view is projected through (null = the current baseline). An open draft is
   // also the active Change Set: Save stages into it. Part of the shareable view (?cs=<id>).
   const [assistantOpen, setAssistantOpen] = useState(false); // the read-only assistant panel replaces the inspector
+  const [assistantSessions, setAssistantSessions] = useState({}); // systemId -> its session; gone on reload
   const [openChangeSet, setOpenChangeSet] = useState(() => parseUrl()?.changeSet || null);
   const m = useModel(openChangeSet);
   const elements = m.elements;
@@ -681,6 +682,16 @@ export function App() {
     `${filtered.matches} match${filtered.matches === 1 ? "" : "es"}` +
     (unopenedSystems ? ` · ${unopenedSystems} System${unopenedSystems === 1 ? "" : "s"} not opened, matched by name only` : "");
 
+  // The assistant's view of this System: its elements, and what a rule in focus binds.
+  const assistantElements = useMemo(
+    () => Object.values(elements || {}).filter((el) => el.systemId === currentSystemId && el.id !== currentSystemId && el.change !== "removed"),
+    [elements, currentSystemId],
+  );
+  const assistantRule = current && isDefKind(current.kind) ? {
+    kind: current.kind, name: current.name,
+    ids: appliesTo(current.kind, current.name, Object.values(scopeOf(currentSystemId)), reachOf(m.bnDefs, currentSystemId)).elements.map((r) => r.id),
+  } : null;
+
   return (
     <div style={{ minHeight: "100vh", background: C.bg, color: C.text, display: "flex", flexDirection: "column" }}>
       <TopBar
@@ -810,10 +821,14 @@ export function App() {
 
         {elements && assistantOpen && currentSystemId && (
           <AssistantPanel
-            key={currentSystemId}
+            key={`assistant:${currentSystemId}`}
             systemId={currentSystemId}
-            element={current && current.id !== currentSystemId ? { id: current.id, name: current.name, elementType: current.kind } : null}
+            opened={current && current.id !== currentSystemId && !isDefKind(current.kind) && current.change !== "removed" ? { id: current.id, name: current.name, kind: current.kind } : null}
+            rule={assistantRule}
             changeSet={m.projection && openChangeSet && m.projection.systemId === currentSystemId ? { id: openChangeSet, title: m.projection.title } : null}
+            elements={assistantElements}
+            session={assistantSessions[currentSystemId] || NEW_SESSION}
+            onSession={(next) => setAssistantSessions((all) => ({ ...all, [currentSystemId]: next(all[currentSystemId] || NEW_SESSION) }))}
             onOpenElement={selectAndReveal}
             onClose={() => setAssistantOpen(false)}
           />

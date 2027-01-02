@@ -81,6 +81,7 @@ System:
         - Ask The Assistant
         - Read Assistant Settings
         - Run Assistant Skill
+        - Suggest Assistant Scope
         - Store Bundle
         - Retrieve Bundle
         - Delete Bundle
@@ -1401,6 +1402,11 @@ System:
         Modeler's own agent."
       steps:
         - calls: Read Assistant Settings
+        - calls: Suggest Assistant Scope
+          becomes:
+            No Such System: No Such System
+            No Such Element: No Such Element
+            No Such Change Set: No Such Change Set
         - calls: Run Assistant Skill
           becomes:
             Prompt To Copy: Prompt To Copy
@@ -1421,7 +1427,13 @@ System:
         Too Large: The context is too large; the Modeler is asked to narrow it.
         Provider Unavailable: The provider could not be reached; the Modeler is offered the prompt to copy.
       behavior: "Opened from the Ask the assistant card on Home or from the inspector, in the context of
-        what is in focus: the System, the selected element, the active Change Set. The panel lists
+        what is in focus: the System, the selected element, the active Change Set. It is a session:
+        questions and answers follow one another, answers are shown formatted, and a follow-up
+        carries the earlier ones. The session is held by the Console only and is gone on reload.
+        Opening an element puts it in scope with what it uses and what depends on it; opening a
+        Requirement, Guardrail or Bundle puts in scope the elements it binds. The Modeler can take
+        elements out or add them, and an edited scope stays until a new session or until the Modeler
+        asks it to follow again. The panel lists
         the skills the engine offers, marking the ones it cannot run itself as 'needs your code'.
         Before anything is sent to a provider the panel shows what will be sent, and the provider
         in use. Without a provider, or for a skill that needs the code, the panel shows the prompt
@@ -1491,7 +1503,9 @@ System:
       behavior: "The instructions are the Contour skills as shipped — contour-workshop, contour-verify,
         contour-reverse — and contour.md; the engine adds only a fixed header naming the System, the
         element and Change Set in focus, the engine's own address and the Modeler's text, and no
-        instructions of its own. Without a provider it returns that header and the skill's name as
+        instructions of its own. The header names every element in scope and the rules binding them.
+        The Console sends the session's earlier questions and answers with a follow-up; the engine
+        keeps none, and a prompt to copy carries them. Without a provider it returns that header and the skill's name as
         a prompt to copy. With a provider, only contour-workshop runs, and only through its
         loading, intake and scoping phases; it stops before the workshop gate and stages nothing.
         The provider is given only the engine's read Functions as tools (search, retrieve, resolve an
@@ -1509,6 +1523,33 @@ System:
         - Assistant Credentials Stay Out Of The Model
         - Engine Calls Only The Configured Provider
         - Presents The Model It Never Invents
+    - name: Suggest Assistant Scope
+      description: "Says what comes into the assistant's scope when an element is opened: the element,
+        what it uses and what depends on it."
+      steps:
+        - calls: Retrieve Element
+          becomes:
+            Not Found: No Such Element
+            No Such Change Set: No Such Change Set
+        - calls: Scope Change
+          becomes:
+            System Not Found: No Such System
+            No Such Change Set: No Such Change Set
+            Outside Change Set System: No Such Change Set
+      result: Suggested
+      alternatives:
+        No Such System: No System has this id.
+        No Such Element: The element is not in this System.
+        No Such Change Set: The Change Set in focus no longer exists.
+      behavior: "What the element uses is read from its own relationships; what depends on it is Scope
+        Change's answer, one step away. Only elements of the System in focus are returned, because the
+        assistant reads no other. The System itself is already the whole scope, so nothing is added
+        for it. Over the draft when a draft Change Set is in focus."
+      requirements:
+        - A Draft Is Read Where It Is Worked On
+      guardrails:
+        - Read-only function
+        - Assistant Is Read Only
     - name: View System Home
       description: "Shows the Modeler one System at a glance: how sound the model is, what to fix next,
         which Change Set is open, where the code stands, and which neighbour Systems it affects or

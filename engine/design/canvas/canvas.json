@@ -144,6 +144,14 @@
       "w": 1440,
       "x": 4834,
       "y": 1295
+    },
+    "AssistantSession.dc.html": {
+      "x": 6354,
+      "y": 1295,
+      "w": 1440,
+      "h": 1120,
+      "title": "Assistant session",
+      "is_interactive": true
     }
   },
   "createdOnFiles": {
@@ -170,6 +178,7 @@
     "Home.dc.html",
     "AssistantCopy.dc.html",
     "AssistantAnswer.dc.html",
+    "AssistantSession.dc.html",
     "Function.dc.html",
     "Actor.dc.html",
     "System.dc.html",

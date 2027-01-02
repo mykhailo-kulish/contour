@@ -52,3 +52,22 @@ select option {
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* The assistant's answers (AssistantMarkdown). */
+.md { font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md h1, .md h2, .md h3, .md h4 { font-size: 16px; font-weight: 500; line-height: 1.4; margin: 16px 0 8px; }
+.md h1 { font-size: 18px; }
+.md p, .md ul, .md ol, .md pre, .md blockquote, .md-scroll { margin: 0 0 10px; }
+.md ul, .md ol { padding-left: 22px; }
+.md code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); border-radius: 3px; padding: 1px 4px; }
+.md pre { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); border-radius: 4px; padding: 10px 12px; overflow-x: auto; overflow-wrap: normal; }
+.md pre code { background: none; border: 0; padding: 0; }
+.md blockquote { border-left: 3px solid rgba(255,255,255,0.23); padding-left: 12px; color: rgba(255,255,255,0.7); }
+.md-scroll { overflow-x: auto; }
+.md table { border-collapse: collapse; width: 100%; font-size: 13px; overflow-wrap: normal; }
+.md th, .md td { border-bottom: 1px solid rgba(255,255,255,0.12); padding: 6px 10px; text-align: left; vertical-align: top; }
+.md hr { border: 0; border-top: 1px solid rgba(255,255,255,0.12); margin: 14px 0; }
+.md .md-element { font: inherit; color: #90caf9; background: none; border: 0; padding: 0; cursor: pointer; }
+.md .md-element:hover { text-decoration: underline; }
