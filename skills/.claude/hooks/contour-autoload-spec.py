@@ -92,7 +92,7 @@ print("The request relates to the Contour framework. Before applying the "
       "The record shape is defined in contour.schema.json (local YAML) and the "
       "contour-engine MCP tools; when no MCP engine is available, contour-check.py "
       "in the repo runs the Section 3.3 contradictions and Section 3.7 gaps over a "
-      "local YAML model and exits non-zero only on contradictions, and does not yet run check 11 or the Bundle gaps.\n")
+      "local YAML model and exits non-zero only on contradictions; --bundles names the folder of global Bundles.\n")
 print("===== BEGIN contour.md =====")
 print(spec)
 print("===== END contour.md =====")

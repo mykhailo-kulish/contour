@@ -24,6 +24,11 @@ jobs:
             echo "== $model"
             python3 skills/contour-check.py "$model"
           done
+      - name: Skill editions are identical
+        run: |
+          for edition in .kiro .agents; do
+            diff -r skills/.claude/skills "skills/$edition/skills"
+          done
 
   engine:
     name: Engine build and tests

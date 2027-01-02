@@ -190,15 +190,15 @@ and its documentation, stored straight into the running engine. End to end:
 
 2. **Configure the MCP connection** in your agent so it can reach the engine's
    tools. Register it under the name `contour-engine` — see *Connecting an agent
-   to the engine* below for the exact Kiro and Claude Code configuration.
+   to the engine* below for the exact configuration per agent.
 
 3. **Make the Contour skills available in your agent.** Install `contour-reverse`
    and `contour-verify` (and optionally the autoload hook) into your tool — see
-   the repository README's *Tools and skills* for the Kiro and Claude Code
-   editions and how to install them. Optionally also make
+   the repository README's *Tools and skills* for the edition your agent uses
+   and how to install it. Optionally also make
    [`../contour.md`](../contour.md) (the framework specification) available in the
-   agent's context; the autoload hook does this for you when a prompt asks to
-   model or verify with Contour.
+   agent's context; in Kiro and Claude Code the autoload hook does this for you when a
+   prompt asks to model or verify with Contour.
 
 4. **Point `contour-reverse` at a codebase and its documentation.** Give the
    skill the source code to model and whatever business/product context exists —
@@ -319,3 +319,35 @@ or write the same into `.mcp.json` at the project root:
 Claude Code asks for approval before first using a project-scoped server. Its
 tools then appear as `mcp__contour-engine__store_element`,
 `mcp__contour-engine__check_model` and so on.
+
+**GitHub Copilot in VS Code** — uses the same `.mcp.json` at the project root as
+Claude Code above. Older VS Code versions read `.vscode/mcp.json` instead, where
+the top-level key is `servers`, not `mcpServers`. Copilot's cloud agent runs on
+GitHub's machines and cannot reach an engine on your `localhost`: give it a
+hosted engine's URL, or work on a local YAML model.
+
+**Cursor** — add the server to `.cursor/mcp.json` in the project:
+
+```json
+{
+  "mcpServers": {
+    "contour-engine": {
+      "url": "http://localhost:8000/mcp"
+    }
+  }
+}
+```
+
+**Codex** — add it from the command line:
+
+```bash
+codex mcp add contour-engine --url http://localhost:8000/mcp
+```
+
+or write the same into `~/.codex/config.toml`, or `.codex/config.toml` in a
+trusted project:
+
+```toml
+[mcp_servers.contour-engine]
+url = "http://localhost:8000/mcp"
+```
