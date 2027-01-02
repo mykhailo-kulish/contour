@@ -45,19 +45,46 @@ context: |
 | Before the change is created | The agent scopes it against the record: what it touches, what it affects, which rules bind. |
 | Proposal | A "Contour record" section: touched and affected elements, binding rules, and the change to the record. |
 | Specs | Each requirement names the Contour Function it details. |
-| Tasks | The rules a task could break are named in it, with the check that shows they hold. |
+| Tasks | The rules a task could break are named in it, with the check that shows they hold. The finished plan is checked against the record. |
 | Before coding | You approve the change to the record, and it is committed. No code is written before that. |
 | After coding | `contour-verify` checks the touched and affected elements against the record. |
 | Before archiving | The archive stops if that check failed; otherwise the record change is closed. |
 
-To see what binds an element in a YAML record:
+## Check a plan
+
+What a change to an element can disturb, and the rules that bind all of it:
 
 ```bash
-python3 contour-check.py docs/model.yaml --binds "Cancel Own Order"
+python3 contour-check.py docs/model.yaml --scope "Cancel Own Order"
 ```
 
-The checker comes with the `contour` skill, in its `scripts` folder. On the contour-engine, the
-agent uses `resolve_effective_set` instead.
+Whether a written plan agrees with the record:
+
+```bash
+python3 contour-check.py docs/model.yaml --plan openspec/changes/add-cancellation-window
+```
+
+It reports three things. A **problem** is a disagreement: a name the record does not have, a rule
+that does not bind what the plan says, or one that binds and was left out. **Pending** is what comes
+true once the record change is in. **Look at** is what the change can disturb and the plan does not list.
+
+The checker comes with the `contour` skill, in its `scripts` folder. On the contour-engine, the agent
+uses the `scope_change` and `check_plan` tools instead.
+
+### In CI
+
+Run the check on the pull request that carries the code, with `--committed`. It then fails while the
+record change is missing or still a draft, so code cannot merge ahead of it:
+
+```bash
+python3 contour-check.py docs/model.yaml --plan openspec/changes/add-cancellation-window --committed
+```
+
+With the record in a contour-engine that CI can reach:
+
+```bash
+python3 contour-check.py --engine https://contour.internal/mcp --system "Order Management" --plan openspec/changes/add-cancellation-window --committed
+```
 
 ## Example
 
@@ -70,8 +97,11 @@ another customer's order exists.
 
 ## Limits
 
-- **It guides; it does not enforce.** OpenSpec hands the rules and actions to the agent, which
-  carries them out. Nothing yet checks the documents against the record by itself.
+- **It guides; CI enforces.** OpenSpec hands the rules and actions to the agent, which carries them
+  out. Only the plan check in CI can stop a merge.
+- **The plan check compares names and rules.** It does not judge whether a scenario, a design or the
+  code is right; the workshop and `contour-verify` do. In a YAML record it cannot tell that a change
+  which adds no element or rule, such as a new ending, is still missing.
 - **One preset per change.** To combine it with your own, copy `contour.yaml` into your preset.
 - **Changes made before the preset was linked** keep the workflow they started with.
 

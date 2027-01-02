@@ -19,11 +19,18 @@ context: |
 rules:
   proposal:
     - >-
-      Add a "## Contour record" section with four parts. Touched: the Functions, Data Objects, Events and
-      Interfaces that change. Affected: those that must be checked but should not change. Binding rules:
-      every Requirement and Guardrail in their effective sets, by exact name, with where each comes from.
-      Record change: what is added, changed or removed in the record, or "None".
-    - Take the binding rules from the contour-engine's resolve_effective_set or from contour-check.py --binds, never from memory.
+      Add a "## Contour record" section with four parts, headed **Touched**, **Affected**, **Binding rules**
+      and **Record change**. Touched: the elements that change. Affected: those that must be checked but
+      should not change. Binding rules: every Requirement and Guardrail in their effective sets. Record
+      change: what is added, changed or removed in the record, or "None".
+    - >-
+      Keep this section in the form the plan check reads. An element is one line, "- <Type> `<Name>`: why",
+      where Type is System, Component, Interface, Function, Event, Data Object or Actor. A binding rule is a
+      table row, "| <Requirement or Guardrail> `<Name>` | `<Element>`, `<Element>` | where it comes from |",
+      with "all" in the second cell when it binds every element listed. After the name, write (new) for
+      what the record change adds and (removed) for what it takes away. Give a contour-engine Change Set
+      as "Change Set `<id>`".
+    - Take the elements and rules from the contour-engine's scope_change or from contour-check.py --scope, never from memory.
   specs:
     - >-
       After each requirement's SHALL or MUST statement and before its first scenario, add a line
@@ -36,6 +43,7 @@ rules:
     - >-
       For each binding Requirement and Guardrail the change could break, name it in the task that
       implements it, with the test or check that shows it holds.
+    - Before finishing the tasks, check the plan against the record as "Check the plan" in the contour-workshop skill's references/openspec.md says, and fix every problem.
     - Do not add tasks for committing or closing the Contour record; the preset's actions do that.
 
 operations:

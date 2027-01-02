@@ -87,6 +87,8 @@ System:
         - Search Bundles
         - Resolve Bundles
         - Resolve Effective Set
+        - Scope Change
+        - Check Plan
         - Resolve Bundle Application
       owns:
         - Contour Element
@@ -616,6 +618,43 @@ System:
               code: result
             Not Found: error
             No Such Change Set: error
+        Scope Change:
+          request:
+            systemId: uuid
+            elements: string[1..]
+            changeSetId: uuid?
+          operation: scope_change
+          responses:
+            Scoped:
+              body: "{ touched: Contour Element { id, name, elementType, systemId, requirements, guardrails }[],
+                affected: Contour Element { id, name, elementType, systemId, requirements, guardrails,
+                because: string[] }[], unknown: string[] } — requirements and guardrails as Resolve
+                Effective Set returns them"
+              code: result
+            System Not Found: error
+            No Such Change Set: error
+            Outside Change Set System: error
+        Check Plan:
+          request:
+            systemId: uuid
+            touched: "{ name: string, elementType: string?, mark: enum(new, removed)? }[]"
+            affected: "{ name: string, elementType: string?, mark: enum(new, removed)? }[]?"
+            rules: "{ kind: enum(Requirement, Guardrail), name: string, binds: string[]?, mark: enum(new,
+              removed)? }[]?"
+            specs: "{ requirement: string, function: string? }[]?"
+            changesRecord: boolean?
+            changeSetId: uuid?
+            committed: boolean?
+          operation: check_plan
+          responses:
+            Checked:
+              body: "{ ok: boolean, problems: string[], pending: string[], notListed: { name: string,
+                elementType: string, because: string[] }[], changeSet: Contour Change Set { id, title,
+                status }? }"
+              code: result
+            System Not Found: error
+            No Such Change Set: error
+            Outside Change Set System: error
         Resolve Bundle Application:
           request:
             systemId: uuid
@@ -1991,6 +2030,64 @@ System:
       guardrails:
         - Read-only function
         - Draft Never Read As Current
+    - name: Scope Change
+      description: "Returns what a planned change can disturb and what binds it: the named elements, every
+        element one step away with why, and the effective set of each."
+      steps:
+        - reads: Contour Change Set
+        - reads: Contour Staged Change
+        - reads: Contour Element
+        - reads: Contour Relationship
+        - reads: Contour Record
+        - reads: Contour Requirement
+        - reads: Contour Guardrail
+        - reads: Contour Bundle
+        - reads: Contour Bundle Member
+        - reads: Contour Bundle Include
+      result: Scoped
+      alternatives:
+        System Not Found: No System has this id.
+        No Such Change Set: No Change Set has the id given to read through.
+        Outside Change Set System: The Change Set belongs to another System.
+      behavior: Affected are the Functions, Interfaces and Components, in any System, that call, use, expose,
+        read, modify, produce, consume or depend on a named element; the Interfaces whose contract names
+        a touched Data Object; the Functions that use a touched Interface; and what a touched Component
+        contains. Names the System does not have are returned as unknown.
+      requirements:
+        - Effective Set Keeps Provenance
+        - Guardrails Follow Containment
+        - A Draft Is Read Where It Is Worked On
+      guardrails:
+        - Read-only function
+        - Draft Never Read As Current
+    - name: Check Plan
+      description: "Holds a written plan against the record: where the elements, rules and Functions it names
+        disagree with it, what waits for the record change, and what the plan does not list."
+      steps:
+        - reads: Contour Change Set
+        - reads: Contour Staged Change
+        - reads: Contour Element
+        - reads: Contour Relationship
+        - reads: Contour Record
+        - reads: Contour Requirement
+        - reads: Contour Guardrail
+        - reads: Contour Bundle
+        - reads: Contour Bundle Member
+        - reads: Contour Bundle Include
+      result: Checked
+      alternatives:
+        System Not Found: No System has this id.
+        No Such Change Set: No Change Set has the id given to read through.
+        Outside Change Set System: The Change Set belongs to another System.
+      behavior: A plan that disagrees with the record is still Checked; its problems are the answer. With a
+        draft Change Set named, the plan is held against the draft applied and rolled back, and a draft
+        that would be refused is a problem. With committed asked for, whatever still waits for the record
+        change is a problem too, a draft included.
+      requirements:
+        - A Draft Is Read Where It Is Worked On
+      guardrails:
+        - Read-only function
+        - Draft Never Read As Current
     - name: Resolve Bundle Application
       description: "Returns, for a System, where each Bundle it reaches is applied: for every Bundle, the
         elements it binds and the path by which it reaches each; and for every Component, the Bundles
@@ -2987,6 +3084,8 @@ Actor:
       - Search Bundles
       - Resolve Bundles
       - Resolve Effective Set
+      - Scope Change
+      - Check Plan
       - Resolve Bundle Application
     requirements:
       - Reaches The System As Tools

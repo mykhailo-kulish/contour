@@ -242,7 +242,9 @@ the paper says an implementer otherwise guesses, from the record, before draftin
    the delta is a `uses` step through its Interface, not a reimplementation. Any
    Guardrail of the form "X stays in Y" applies here.
 3. **What others depend on — the blast radius.** Walk the graph outward from
-   every element the change touches (`export_graph` on the element, or by hand):
+   every element the change touches. `scope_change` (on a local YAML,
+   `contour-check.py --scope`) gives the first step out and what binds it;
+   `export_graph` on the element, or reading by hand, goes further:
    - callers through `calls` and `uses` steps, and their `becomes` maps onto the
      touched Function's outcomes;
    - every Interface that `exposes` a touched Function, and the Actor (or

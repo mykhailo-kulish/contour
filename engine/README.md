@@ -82,6 +82,11 @@ The engine implements the v0.7 organisation of Requirements and Guardrails (`con
   everything, Component -> what it performs, owns, produces and the Interfaces on it); an Actor's rules bind
   the Interfaces serving it. Each entry lists every path it arrived by. `preview_change_set` reports what each
   element gains and loses.
+- **Plans.** `scope_change` takes the elements a change touches and returns everything one step away, with
+  why, and what binds it all. `check_plan` holds a written plan against the record, or against a draft
+  Change Set: names the record does not have, rules that do not bind what the plan says, rules it leaves
+  out. With `committed` it also refuses a plan whose record change is still a draft. See
+  [`presets/`](../presets/README.md).
 - **Check Model** runs check 11 (references resolve within reach, no Bundle includes itself) and reports
   deprecated definitions in effect and redundant references as gaps.
 - **Change Sets** stage Requirements, Guardrails and System Bundles of their own System. A global Bundle and

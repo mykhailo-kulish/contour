@@ -16,6 +16,9 @@ two kinds of finding:
     python3 skills/contour-check.py MODEL.yaml --bundles path/to/bundles
     python3 skills/contour-check.py MODEL.yaml --no-library
     python3 skills/contour-check.py MODEL.yaml --binds "Place Order" [--binds "Order" ...]
+    python3 skills/contour-check.py MODEL.yaml --scope "Place Order" [--scope "Order" ...]
+    python3 skills/contour-check.py MODEL.yaml --plan openspec/changes/NAME [--committed]
+    python3 skills/contour-check.py --engine http://localhost:8000/mcp --system NAME --plan openspec/changes/NAME [--committed]
 
 Since v0.7 a model may name Bundles (Section 3.6). The global Bundles it names live in a library
 of YAML files (`bundles/` beside this script's repository, or --bundles DIR); with the library the
@@ -27,11 +30,22 @@ checked, and is reported as a gap rather than guessed at.
 its effective set (Section 3.6), and where each comes from. A name that several elements share, such as
 a Function and an Event, lists them all.
 
-Exit status 1 when there are contradictions, 0 otherwise; 2 when the command or a --binds name is wrong.
+--scope names the elements a change touches, and lists what it can disturb one step away with what binds
+it all. --plan checks a change planned with OpenSpec and the Contour preset (presets/): that the elements,
+rules and Functions it names are in the record, that the rules bind what it says, and that it leaves none
+out. PENDING is what becomes true once the record change is in; with --committed it is a problem, which is
+what to ask for before the code is merged. LOOK AT is what the change can disturb and the plan does not list.
+
+Exit status 1 when there are contradictions or a plan has problems, 0 otherwise; 2 when the command is
+wrong, a --binds or --scope name is unknown, or the engine cannot answer.
 """
+import argparse
 import glob
+import json
 import os
+import re
 import sys
+import urllib.request
 import yaml
 
 PRINCIPLES = {"principle 4: data has a home"}
@@ -432,7 +446,7 @@ def load_library(directory):
     return library
 
 
-def show_binds(names, effective):
+def show_binds(names, effective, note=""):
     """Prints the effective set of every element with one of these names. Returns the names no element has."""
     missing = []
     for name in dict.fromkeys(names):
@@ -440,7 +454,7 @@ def show_binds(names, effective):
         if not keys:
             missing.append(name)
         for key in keys:
-            print(f"{key[0]} {name}")
+            print(f"{key[0]} {name}{note}")
             for kind, display, status, provs, description in effective[key]:
                 print(f"  {kind}: {display}{' [deprecated]' if status == 'deprecated' else ''} ({'; '.join(provs)})")
                 if description:
@@ -450,50 +464,318 @@ def show_binds(names, effective):
     return missing
 
 
+# ── Scope and plans (the engine's scope_change and check_plan; keep engine/nodejs/src/core/plan.ts in step) ──
+
+def elements_of(model):
+    """Every element of the model's System, as {name: (type, element)}. A name is unique within a System."""
+    S = model.get("System") or {}
+    S = S[0] if isinstance(S, list) else S
+    out = {S["name"]: ("System", S)} if S.get("name") else {}
+    for typ, items in (("Actor", model.get("Actor")), ("DataObject", S.get("dataObjects")), ("Event", S.get("events")),
+                       ("Function", S.get("functions")), ("Interface", S.get("interfaces")), ("Component", S.get("components"))):
+        for e in items or []:
+            out.setdefault(e["name"], (typ, e))
+    return out
+
+
+def affected_by(elements, touched):
+    """What a change to the touched elements can disturb, one step away: {name: [why, ...]}."""
+    out = {}
+
+    def put(name, why):
+        if name not in touched and name in elements and why not in out.setdefault(name, []):
+            out[name].append(why)
+
+    def texts(v):
+        if isinstance(v, str):
+            yield v
+        for x in v.values() if isinstance(v, dict) else v if isinstance(v, list) else ():
+            yield from texts(x)
+
+    for name, (typ, e) in elements.items():
+        if typ == "Function":
+            effects = [x for a in (e.get("alternatives") or {}).values() if isinstance(a, dict) for x in a.get("effects") or []]
+            for step in list(e.get("steps") or []) + effects:
+                for verb in ("calls", "uses", "consumes", "produces", "reads", "modifies"):
+                    target = str(step.get(verb) or "")
+                    for t in {target, *(x.strip() for x in target.split("/", 1))} if verb == "uses" else {target}:
+                        if t in touched:
+                            put(name, f"{verb} {t}")
+        elif typ == "Interface":
+            exposes = e.get("exposes") or []
+            for f in exposes:
+                if f in touched:
+                    put(name, f"exposes {f}")
+            for t in touched:
+                if elements.get(t, ("",))[0] == "DataObject" and isinstance(exposes, dict) and any(
+                        re.search(rf"(?<!\w){re.escape(t)}(?!\w)", x) for x in texts(list(exposes.values()))):
+                    put(name, f"its contract names {t}")
+        elif typ == "Component" and name in touched:
+            for field in ("performs", "owns", "produces"):
+                for n in e.get(field) or []:
+                    put(n, f"contained in {name}")
+    return out
+
+
+ELEMENT = re.compile(r"[-*] (System|Component|Interface|Function|Event|Data Object|Actor) `([^`]+)`(?: \((new|removed)\))?\s*(?::|$)")
+RULE = re.compile(r"(Requirement|Guardrail) `([^`]+)`(?: \((new|removed)\))?$")
+
+
+def read_plan(directory):
+    """Reads an OpenSpec change into (plan, findings). The plan has the shape the engine's check_plan takes;
+    the findings are the lines that do not follow the format presets/contour.yaml asks for."""
+    plan = {"touched": [], "affected": [], "rules": [], "specs": [], "changesRecord": False}
+    findings = []
+
+    def lines(path):
+        """Each line outside a fenced block."""
+        fenced = False
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                if line.lstrip().startswith("```"):
+                    fenced = not fenced
+                elif not fenced:
+                    yield line.rstrip()
+
+    def item(name, mark, **more):
+        return {"name": name, **more, **({"mark": mark} if mark else {})}
+
+    inside = found = False
+    part = None
+    change = []
+    for line in lines(os.path.join(directory, "proposal.md")):
+        if line.startswith("## "):
+            inside = line[3:].strip().lower() == "contour record"
+            found = found or inside
+            continue
+        if not inside or not line.strip():
+            continue
+        uuid = re.search(r"Change Set `([0-9a-fA-F-]{36})`", line)
+        if uuid:
+            plan["changeSetId"] = uuid[1].lower()
+        head = re.match(r"(?:\*\*|#{3,} )(Touched|Affected|Binding rules|Record change)\b[:*]*\s*(.*)$", line, re.I)
+        if head:
+            part, line = head[1].lower(), head[2]
+            if not line:
+                continue
+        if part in ("touched", "affected") and re.match(r"[-*] ", line):
+            m = ELEMENT.match(line)
+            if m:
+                plan[part].append(item(m[2], m[3], elementType=m[1].replace(" ", "")))
+            elif not re.match(r"[-*] None\b", line):
+                findings.append(f"Cannot read this {part} element; write \"- <Type> `<Name>`: why\", one per line: {line}")
+        elif part == "binding rules" and line.startswith("|"):
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if cells[0].lower() == "rule" or not cells[0].strip("-: "):
+                continue
+            m = RULE.match(cells[0])
+            binds = re.findall(r"`([^`]+)`", cells[1]) if len(cells) > 1 else []
+            if not m or not (binds or (len(cells) > 1 and cells[1].lower() == "all")):
+                findings.append(f"Cannot read this binding rule; write \"| <Kind> `<Name>` | `<Element>`, ... or all | where from |\": {line}")
+                continue
+            plan["rules"].append(item(m[2], m[3], kind=m[1], **({"binds": binds} if binds else {})))
+        elif part == "record change":
+            change.append(line)
+    if not found:
+        findings.append("proposal.md has no \"## Contour record\" section.")
+    # A record change in a fenced block leaves no line here, so only an explicit None means no change.
+    plan["changesRecord"] = found and not (change and re.match(r"[-*]?\s*None\b", change[0], re.I))
+
+    for path in sorted(glob.glob(os.path.join(directory, "specs", "**", "spec.md"), recursive=True)):
+        counted = False  # only ADDED and MODIFIED requirements describe behavior that will exist
+        current = None
+        for line in lines(path):
+            if line.startswith("## "):
+                counted, current = bool(re.match(r"## (ADDED|MODIFIED) Requirements", line, re.I)), None
+            elif counted and line.startswith("### Requirement:"):
+                current = {"requirement": line.split(":", 1)[1].strip()}
+                plan["specs"].append(current)
+            elif line.startswith("#### "):
+                current = None
+            elif current is not None and line.startswith("Contour:"):
+                current["function"] = line.split(":", 1)[1].strip().strip("`")
+    return plan, findings
+
+
+def check_plan(plan, model, effective, library=None):
+    """Holds a plan against the record: {problems, pending, notListed}, as the engine's check_plan reports them."""
+    problems, pending = [], []
+    elements = elements_of(model)
+    listed = {e["name"]: e for e in plan["affected"] + plan["touched"]}
+    if not plan["touched"]:
+        problems.append("The plan touches no element.")
+    present = []
+    for n, e in listed.items():
+        typ, mark = elements.get(n, (None,))[0], e.get("mark")
+        want = e.get("elementType")
+        if typ and want and typ != want:
+            problems.append(f"'{n}' is a {typ} in the record, not a {want}.")
+        elif typ and mark == "removed":
+            pending.append(f"{typ} '{n}' is still in the record.")
+        elif typ:
+            present.append(n)
+        elif mark == "new":
+            pending.append(f"{want or 'Element'} '{n}' is not in the record yet.")
+        elif mark != "removed":
+            problems.append(f"The record has no {want or 'element'} named '{n}'.")
+
+    binding = {n: {(r[0], r[1]): r[3] for r in effective.get((elements[n][0], n), [])} for n in present}
+    defined = {(kind, d["name"]) for kind in ("Requirement", "Guardrail") for d in model.get(kind) or []}
+    for b in [*(library or {}).values(), *(model.get("Bundle") or [])]:
+        for kind, field in (("Requirement", "requirements"), ("Guardrail", "guardrails")):
+            defined |= {(kind, f"{b['name']} \u203a {m['name']}") for m in b.get(field) or [] if isinstance(m, dict)}
+    claimed = set()
+    for r in plan["rules"]:
+        key, label, mark = (r["kind"], r["name"]), f"{r['kind']} '{r['name']}'", r.get("mark")
+        if key not in defined:
+            if mark == "new":
+                pending.append(f"{label} is not in the record yet.")
+            elif mark != "removed":
+                problems.append(f"The record has no {r['kind']} named '{r['name']}'.")
+        for n in r.get("binds") or listed:
+            if n not in listed:
+                problems.append(f"{label} is said to bind '{n}', which the plan lists as neither touched nor affected.")
+                continue
+            claimed.add((key, n))
+            if n not in binding or key not in defined:
+                continue
+            binds = key in binding[n]
+            if mark == "removed" and binds:
+                pending.append(f"{label} still binds '{n}'.")
+            elif mark == "new" and not binds:
+                pending.append(f"{label} does not bind '{n}' yet.")
+            elif not mark and not binds:
+                problems.append(f"{label} does not bind '{n}'.")
+    for n, rules in binding.items():
+        for key, provs in rules.items():
+            if (key, n) not in claimed:
+                problems.append(f"{key[0]} '{key[1]}' binds '{n}' ({'; '.join(provs)}), but the plan does not say so.")
+
+    for s in plan["specs"]:
+        label, f = f"Spec requirement '{s['requirement']}'", s.get("function")
+        here = listed.get(f, {})
+        typ = elements.get(f, (None,))[0] or here.get("elementType")
+        if not f:
+            problems.append(f"{label} names no Contour Function.")
+        elif typ and typ != "Function":
+            problems.append(f"{label} names '{f}', which is a {typ}, not a Function.")
+        elif not typ and not here.get("mark"):
+            problems.append(f"{label} names Function '{f}', which is not in the record.")
+        elif f not in listed:
+            problems.append(f"{label} details '{f}', which the plan lists as neither touched nor affected.")
+
+    touched = {e["name"] for e in plan["touched"]} & set(present)
+    missed = [{"name": n, "elementType": elements[n][0], "because": why}
+              for n, why in affected_by(elements, touched).items() if n not in listed]
+    return {"problems": problems, "pending": pending, "notListed": missed}
+
+
+def ask_engine(url, tool, arguments):
+    """Calls one tool of a running contour-engine (stateless MCP over HTTP, JSON answers)."""
+    request = urllib.request.Request(
+        url, json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}).encode(),
+        {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        answer = json.load(response)
+    if "error" in answer or answer["result"].get("isError"):
+        raise ValueError(answer["error"]["message"] if "error" in answer else answer["result"]["content"][0]["text"])
+    return json.loads(answer["result"]["content"][0]["text"])
+
+
+def report_plan(directory, report, committed):
+    """Prints what was found. Returns whether the plan agrees with the record."""
+    problems = report["problems"] + (report["pending"] if committed else [])
+    print(f"Plan {directory}")
+    for x in problems:
+        print(f"  PROBLEM {x}")
+    for x in [] if committed else report["pending"]:
+        print(f"  PENDING {x}")
+    for e in report["notListed"]:
+        print(f"  LOOK AT {e['elementType']} {e['name']} ({'; '.join(e['because'])}): the plan does not list it")
+    print(f"  {len(problems)} problem(s), {0 if committed else len(report['pending'])} pending, {len(report['notListed'])} to look at")
+    return not problems
+
+
 def main(argv):
-    args = argv[1:]
-    binds = []
-    while "--binds" in args:
-        i = args.index("--binds")
-        if i + 1 >= len(args):
-            print(__doc__)
+    parser = argparse.ArgumentParser(prog="contour-check.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("model", nargs="?", metavar="MODEL.yaml", help="the record, unless --engine is given")
+    parser.add_argument("--bundles", metavar="DIR", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bundles"),
+                        help="the library of global Bundles")
+    parser.add_argument("--no-library", action="store_true", help="read no global Bundles")
+    parser.add_argument("--binds", metavar="NAME", action="append", default=[], help="list what binds an element")
+    parser.add_argument("--scope", metavar="NAME", action="append", default=[], help="list what a change to an element can disturb, and what binds it all")
+    parser.add_argument("--plan", metavar="DIR", action="append", default=[], help="check an OpenSpec change against the record")
+    parser.add_argument("--committed", action="store_true", help="with --plan: require the record change to be in")
+    parser.add_argument("--engine", metavar="URL", help="with --plan: use the record in a running contour-engine, e.g. http://localhost:8000/mcp")
+    parser.add_argument("--system", metavar="NAME", help="with --engine: the System's name")
+    a = parser.parse_args(argv[1:])
+    if bool(a.model) == bool(a.engine):
+        parser.error("give either MODEL.yaml or --engine")
+    if a.engine and (not a.plan or not a.system or a.binds or a.scope):
+        parser.error("--engine needs --system and --plan, and takes no --binds or --scope")
+    if a.committed and not a.plan:
+        parser.error("--committed needs --plan")
+    if (a.binds or a.scope) and a.plan:
+        parser.error("--plan cannot be combined with --binds or --scope")
+    for directory in a.plan:
+        if not os.path.isfile(os.path.join(directory, "proposal.md")):
+            parser.error(f"{directory} has no proposal.md")
+
+    if a.engine:
+        try:
+            found = ask_engine(a.engine, "search_specifications", {"exactName": a.system, "elementType": "System"})["items"]
+            if len(found) != 1:
+                print(f"The engine has {len(found)} Systems named {a.system}", file=sys.stderr)
+                return 2
+            agree = True
+            for directory in a.plan:
+                plan, findings = read_plan(directory)
+                answer = ask_engine(a.engine, "check_plan", {"systemId": found[0]["id"], **plan})
+                if answer["outcome"] != "Checked":
+                    answer = {"problems": [f"{answer['outcome']}: {answer.get('detail', '')}"], "pending": [], "notListed": []}
+                answer["problems"] = findings + answer["problems"]
+                agree = report_plan(directory, answer, a.committed) and agree
+            return 0 if agree else 1
+        except (OSError, ValueError, KeyError) as e:
+            print(f"The engine at {a.engine} could not answer: {e}", file=sys.stderr)
             return 2
-        binds.append(args[i + 1])
-        del args[i:i + 2]
-    directory = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bundles")
-    if "--no-library" in args:
-        args.remove("--no-library")
-        directory = None
-    if "--bundles" in args:
-        i = args.index("--bundles")
-        if i + 1 >= len(args):
-            print(__doc__)
-            return 2
-        directory = args[i + 1]
-        del args[i:i + 2]
-    if len(args) != 1:
-        print(__doc__)
-        return 2
-    with open(args[0]) as f:
-        effective = {}
-        contradictions, gaps = check(yaml.safe_load(f), load_library(directory), effective)
-    if binds:
-        missing = show_binds(binds, effective)
-        for name in missing:
-            print(f"No element is named {name}", file=sys.stderr)
-        unresolved = [x for x in contradictions + gaps if x.startswith("[R11]")]
-        for x in unresolved:
+
+    library = None if a.no_library else load_library(a.bundles)
+    with open(a.model) as f:
+        model = yaml.safe_load(f)
+    effective = {}
+    contradictions, gaps = check(model, library, effective)
+    if not (a.binds or a.scope or a.plan):
+        for c in contradictions:
+            print("CONTRADICTION", c)
+        for g in gaps:
+            print("GAP", g)
+        print(f"{len(contradictions)} contradiction(s), {len(gaps)} gap(s)")
+        return 1 if contradictions else 0
+
+    agree, missing = True, []
+    if a.scope:
+        affected = affected_by(elements_of(model), set(a.scope))
+        print("TOUCHED")
+        missing += show_binds(a.scope, effective)
+        print("AFFECTED")
+        for name, why in affected.items():
+            show_binds([name], effective, f" ({'; '.join(why)})")
+    missing += show_binds(a.binds, effective)
+    for directory in a.plan:
+        plan, findings = read_plan(directory)
+        report = check_plan(plan, model, effective, library)
+        report["problems"] = findings + report["problems"]
+        agree = report_plan(directory, report, a.committed) and agree
+    for name in missing:
+        print(f"No element is named {name}", file=sys.stderr)
+    for x in contradictions + gaps:
+        if x.startswith("[R11]"):
             print(f"INCOMPLETE {x}", file=sys.stderr)
-        if contradictions:
-            print(f"The model has {len(contradictions)} contradiction(s), so this may be wrong; run the check without --binds",
-                  file=sys.stderr)
-        return 2 if missing else 1 if contradictions else 0
-    for c in contradictions:
-        print("CONTRADICTION", c)
-    for g in gaps:
-        print("GAP", g)
-    print(f"{len(contradictions)} contradiction(s), {len(gaps)} gap(s)")
-    return 1 if contradictions else 0
+    if contradictions:
+        print(f"The model has {len(contradictions)} contradiction(s), so this may be wrong; check the model alone first",
+              file=sys.stderr)
+    return 2 if missing else 1 if contradictions or not agree else 0
 
 
 if __name__ == "__main__":
