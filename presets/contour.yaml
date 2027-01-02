@@ -1,0 +1,88 @@
+# The Contour preset for OpenSpec (2.4 or later). See presets/README.md.
+#
+#   openspec preset add contour https://github.com/mykhailo-kulish/contour
+#
+# It adds to OpenSpec's own spec-driven workflow: rules for what the planning documents say about the
+# Contour record, and actions that take the change through the contour-workshop skill.
+schema: spec-driven
+
+context: |
+  This project has a Contour record: a model of its Systems, Functions, Components, Interfaces and data,
+  with the Requirements and Guardrails that bind them. It lives in the contour-engine (MCP tools) or in a
+  YAML file whose top-level key is System.
+  - The record decides structure, data ownership, Requirements and Guardrails.
+  - OpenSpec specs decide detailed behavior, as scenarios.
+  - Where they disagree, stop and ask; never change one silently to fit the other.
+  Use the record's exact names. A Contour Requirement is a rule in the record; an OpenSpec requirement is
+  a heading in a spec. Say which one you mean.
+
+rules:
+  proposal:
+    - >-
+      Add a "## Contour record" section with four parts. Touched: the Functions, Data Objects, Events and
+      Interfaces that change. Affected: those that must be checked but should not change. Binding rules:
+      every Requirement and Guardrail in their effective sets, by exact name, with where each comes from.
+      Record change: what is added, changed or removed in the record, or "None".
+    - Take the binding rules from the contour-engine's resolve_effective_set or from contour-check.py --binds, never from memory.
+  specs:
+    - >-
+      After each requirement's SHALL or MUST statement and before its first scenario, add a line
+      "Contour: <Function name>" naming the Function it details.
+    - Describe behavior only. Do not repeat the record's structure, schemas or allocation.
+    - Write a scenario for every ending (result or alternative) the change adds or alters on a touched Function.
+  design:
+    - Say how the design respects each binding Guardrail it comes near. A design that has to cross one needs the record changed first.
+  tasks:
+    - >-
+      For each binding Requirement and Guardrail the change could break, name it in the task that
+      implements it, with the test or check that shows it holds.
+    - Do not add tasks for committing or closing the Contour record; the preset's actions do that.
+
+operations:
+  apply:
+    guidance:
+      - Stay inside the proposal's touched elements. If the code needs more, stop and update the record change and the proposal first.
+      - Never cross a Guardrail to finish a task. Stop and report it.
+  archive:
+    guidance:
+      - Mention the Contour record change and its state in the closing summary.
+
+lifecycle:
+  actions:
+    contour-scope:
+      title: Scope the change against the Contour record
+      instructions: |
+        Use the contour-workshop skill and follow "Scope" in its references/openspec.md.
+        Change nothing in the record. Keep the scope statement for the proposal's "Contour record" section.
+        If the skill is not installed, say so, give the command `npx skills add mykhailo-kulish/contour`, and stop.
+        If the project has no Contour record, say so and ask whether to go on without one.
+    contour-commit-record:
+      title: Agree and commit the Contour record change
+      instructions: |
+        Use the contour-workshop skill and follow "Agree and commit" in its references/openspec.md.
+        Do nothing if the proposal says the record change is "None", or if it is already committed.
+        Otherwise show the record change and wait for the user to approve it. Asking to apply the OpenSpec
+        change is not approval of the record change. Write no code before it is committed.
+    contour-verify:
+      title: Verify the code against the Contour record
+      instructions: |
+        Use the contour-verify skill on the proposal's touched and affected elements, and follow "Verify" in
+        the contour-workshop skill's references/openspec.md. Report every violated Requirement and crossed Guardrail.
+    contour-close-record:
+      title: Close the Contour record change
+      instructions: |
+        Use the contour-workshop skill and follow "Close" in its references/openspec.md.
+        Stop the archive if the last verification failed, or if none was run since the code last changed.
+  triggers:
+    - on: change.create.before
+      action: contour-scope
+      mode: auto
+    - on: change.apply.before
+      action: contour-commit-record
+      mode: auto
+    - on: change.apply.completed
+      action: contour-verify
+      mode: auto
+    - on: change.archive.before
+      action: contour-close-record
+      mode: auto

@@ -38,6 +38,15 @@ means something is not filled in yet, with the next step from each direction;
 gaps alone exit 0. Report the two separately. The checker finds the global
 Bundles in `bundles/` by itself; use `--bundles <dir>` for a project's own.
 
+## See what binds an element
+
+```
+python3 scripts/contour-check.py <model>.yaml --binds "Place Order"
+```
+
+Lists every Requirement and Guardrail in the element's effective set and where each
+comes from: direct, a Bundle, or inherited. Repeat `--binds` for several elements.
+
 ## Choose another skill
 
 - Build a record from a codebase: `contour-reverse`.

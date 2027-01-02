@@ -47,6 +47,7 @@ example/                    worked examples and their companion walkthrough
 bundles/                    generic global Bundles: OWASP, PCI DSS, GDPR, DDD, Hexagonal, Modular Monolith
 experiments/                evidence log, roadmap and experiment notes
 skills/                     the checker and agent skills that apply Contour
+presets/                    the OpenSpec preset and its guide
 ```
 
 ### The framework
@@ -115,6 +116,9 @@ skills/                     the checker and agent skills that apply Contour
   python3 skills/contour-check.py engine/contour-engine.yaml
   ```
 
+  With `--binds "<element>"` it lists every Requirement and Guardrail that
+  binds an element, and where each comes from.
+
 Four agent skills, one text for every agent, in
 [`skills/.agents/skills`](skills/.agents/skills):
 
@@ -179,6 +183,13 @@ tool does not install hooks; copy them by hand:
 
 Both look for `contour.md` in the project root, then the hook's own folder,
 then the installed skills.
+
+#### Use it with OpenSpec
+
+If you plan changes with [OpenSpec](https://github.com/Fission-AI/OpenSpec),
+the preset in [`presets/`](presets/README.md) makes each change start from the
+Contour record: it lists the rules that bind the change, has you approve the
+change to the record before any code is written, and verifies the code after.
 
 #### Changing the framework files
 

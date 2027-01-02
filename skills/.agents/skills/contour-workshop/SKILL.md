@@ -90,6 +90,11 @@ designed and agreed, implementation later or by another team), and
 a committed Change Set's `diff_change_set`, a `diff_element` range, or a git
 diff of the YAML).
 
+**With OpenSpec.** When an OpenSpec change is under way and the project links the
+Contour preset, OpenSpec calls this skill one part at a time. Follow
+`references/openspec.md`, which says which steps to run at each point and where to
+stop.
+
 **On the contour-engine, a change is a Change Set.** A Change Set belongs to one
 System; it stages that System's element changes — and the Requirement/Guardrail
 definitions they reference — apart from the model, so nobody else sees a
@@ -374,7 +379,8 @@ System`): open a Change Set there with the same `ticket`.
   Requirements and Guardrails it gains and loses, with provenance (direct, via
   Bundle, inherited from a container, from an Actor); on the engine it is the
   `effectiveSetDelta` of `preview_change_set`, and `resolve_effective_set` gives
-  any one element's set, optionally read over the draft. Required whenever the
+  any one element's set, optionally read over the draft; on a local YAML, compare
+  `contour-check.py <model>.yaml --binds "<element>"` before and after. Required whenever the
   delta adds or amends a Guardrail on a System or Component, changes a Bundle,
   or re-allocates an element; otherwise one line saying only direct references
   changed.
@@ -410,12 +416,7 @@ accepted by the user as a follow-up (e.g. a `rationale` not yet agreed). A
 contradiction found here goes back to step 3, not into code.
 
 Hand-check what the checker cannot see: that the delta stays inside the scope
-statement, and that every amended Requirement/Guardrail is still checkable. Also
-hand-check, on a local YAML (the engine's preview already runs these): every name the delta adds
-to `requirements`, `guardrails` or `bundles` resolves within the element's reach
-and no Bundle includes itself (`contour.md` §3.3 check 11), and the delta opens
-no redundant reference (a rule the element's effective set already holds) and
-leaves no deprecated definition newly in effect (`contour.md` §3.7 gaps).
+statement, and that every amended Requirement/Guardrail is still checkable.
 
 ---
 

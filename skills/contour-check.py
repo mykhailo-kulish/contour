@@ -15,6 +15,7 @@ two kinds of finding:
     python3 skills/contour-check.py engine/contour-engine.yaml
     python3 skills/contour-check.py MODEL.yaml --bundles path/to/bundles
     python3 skills/contour-check.py MODEL.yaml --no-library
+    python3 skills/contour-check.py MODEL.yaml --binds "Place Order" [--binds "Order" ...]
 
 Since v0.7 a model may name Bundles (Section 3.6). The global Bundles it names live in a library
 of YAML files (`bundles/` beside this script's repository, or --bundles DIR); with the library the
@@ -22,7 +23,11 @@ checker resolves them, expands what they include, and works out what binds each 
 one (--no-library, or no such directory) a Bundle name the model does not define itself cannot be
 checked, and is reported as a gap rather than guessed at.
 
-Exit status 1 when there are contradictions, 0 otherwise.
+--binds lists what binds an element instead of checking the model: every Requirement and Guardrail in
+its effective set (Section 3.6), and where each comes from. A name that several elements share, such as
+a Function and an Event, lists them all.
+
+Exit status 1 when there are contradictions, 0 otherwise; 2 when the command or a --binds name is wrong.
 """
 import glob
 import os
@@ -32,8 +37,9 @@ import yaml
 PRINCIPLES = {"principle 4: data has a home"}
 
 
-def check(model, library=None):
-    """`library`: the global Bundles by name (see load_library), or None when none is loaded."""
+def check(model, library=None, effective=None):
+    """`library`: the global Bundles by name (see load_library), or None when none is loaded.
+    `effective`: a dict to fill with each element's effective set, by (type, name)."""
     contradictions, gaps = [], []
 
     def bad(rule, msg):
@@ -395,6 +401,11 @@ def check(model, library=None):
             if ("Actor", a) in owns_:
                 merge(owns_[("Actor", a)], f"from Actor {a}")
         typ, name = key
+        if effective is not None:
+            effective[key] = [
+                (kind, display, status, provs, (next((m for m in members(reach[home], f"{kind.lower()}s") if m["name"] == n), {})
+                                                if home else (own_req if kind == "Requirement" else own_grd)[n]).get("description", ""))
+                for (kind, home, n), (display, status, provs) in sorted(eff.items(), key=lambda kv: (kv[0][0], kv[1][0]))]
         for (kind, home, n), (display, status, provs) in sorted(eff.items(), key=lambda kv: kv[1][0]):
             if status == "deprecated":
                 gap("G1", f"{kind} {display} is deprecated but still binds {typ} {name} ({'; '.join(provs)})",
@@ -421,8 +432,34 @@ def load_library(directory):
     return library
 
 
+def show_binds(names, effective):
+    """Prints the effective set of every element with one of these names. Returns the names no element has."""
+    missing = []
+    for name in dict.fromkeys(names):
+        keys = [k for k in effective if k[1] == name]
+        if not keys:
+            missing.append(name)
+        for key in keys:
+            print(f"{key[0]} {name}")
+            for kind, display, status, provs, description in effective[key]:
+                print(f"  {kind}: {display}{' [deprecated]' if status == 'deprecated' else ''} ({'; '.join(provs)})")
+                if description:
+                    print(f"      {' '.join(description.split())}")
+            if not effective[key]:
+                print("  nothing binds it")
+    return missing
+
+
 def main(argv):
     args = argv[1:]
+    binds = []
+    while "--binds" in args:
+        i = args.index("--binds")
+        if i + 1 >= len(args):
+            print(__doc__)
+            return 2
+        binds.append(args[i + 1])
+        del args[i:i + 2]
     directory = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bundles")
     if "--no-library" in args:
         args.remove("--no-library")
@@ -438,7 +475,19 @@ def main(argv):
         print(__doc__)
         return 2
     with open(args[0]) as f:
-        contradictions, gaps = check(yaml.safe_load(f), load_library(directory))
+        effective = {}
+        contradictions, gaps = check(yaml.safe_load(f), load_library(directory), effective)
+    if binds:
+        missing = show_binds(binds, effective)
+        for name in missing:
+            print(f"No element is named {name}", file=sys.stderr)
+        unresolved = [x for x in contradictions + gaps if x.startswith("[R11]")]
+        for x in unresolved:
+            print(f"INCOMPLETE {x}", file=sys.stderr)
+        if contradictions:
+            print(f"The model has {len(contradictions)} contradiction(s), so this may be wrong; run the check without --binds",
+                  file=sys.stderr)
+        return 2 if missing else 1 if contradictions else 0
     for c in contradictions:
         print("CONTRADICTION", c)
     for g in gaps:
