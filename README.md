@@ -117,7 +117,8 @@ presets/                    the OpenSpec preset and its guide
   ```
 
   With `--binds "<element>"` it lists every Requirement and Guardrail that
-  binds an element, and where each comes from.
+  binds an element, and where each comes from; `--scope` adds what a change to
+  it can disturb, and `--plan` checks an OpenSpec change against the record.
 
 Four agent skills, one text for every agent, in
 [`skills/.agents/skills`](skills/.agents/skills):
@@ -190,6 +191,7 @@ If you plan changes with [OpenSpec](https://github.com/Fission-AI/OpenSpec),
 the preset in [`presets/`](presets/README.md) makes each change start from the
 Contour record: it lists the rules that bind the change, has you approve the
 change to the record before any code is written, and verifies the code after.
+Its plan check can run in CI.
 
 #### Changing the framework files
 

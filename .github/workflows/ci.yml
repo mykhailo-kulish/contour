@@ -24,6 +24,8 @@ jobs:
             echo "== $model"
             python3 skills/contour-check.py "$model"
           done
+      - name: Test the checker's scope and plan options
+        run: python3 skills/test_contour_check.py
       - name: The contour skill's copies are up to date
         run: |
           skills/sync-contour-skill.sh

@@ -7,6 +7,7 @@ import * as svc from "../core/service.js";
 import * as cs from "../core/changeSets.js";
 import * as proj from "../core/projection.js";
 import { checkModel } from "../core/checkModel.js";
+import * as plan from "../core/plan.js";
 import * as bun from "../core/bundles.js";
 import { exportGraph, GRAPH_VIEWS } from "../core/render.js";
 import { exportGraphWithChanges } from "../core/graphHistory.js";
@@ -56,6 +57,12 @@ const conflict = (e: VersionConflict) =>
 const writeArgs = {
   changeNote: z.string().optional(),
   expectedVersion: z.number().int().min(0).optional().describe(EXPECTED_VERSION),
+};
+
+const planFailure = (e: unknown) => {
+  if (e instanceof NotFound) return text({ outcome: "System Not Found", detail: e.message });
+  if (e instanceof OutsideChangeSetSystem) return text({ outcome: "Outside Change Set System", detail: e.message });
+  return noSuchCs(e) ?? (() => { throw e; })();
 };
 
 export function buildMcpServer(): McpServer {
@@ -316,6 +323,38 @@ export function buildMcpServer(): McpServer {
         if (e instanceof NotFound) return text({ outcome: "Not Found", detail: e.message });
         return noSuchCs(e) ?? changeSetFailure(e);
       }
+    });
+
+  mcp.tool("scope_change",
+    "What a planned change can disturb, and what binds it, in one call. Name the elements the change touches. Returns them as touched, and as affected everything one step away, in any System: who calls, uses, exposes, reads, modifies, produces, consumes or depends on them, the Interfaces whose contract names a touched Data Object, and what a touched Component contains — each with why (because). Every element carries its effective set with provenance, as resolve_effective_set gives it. Names the System does not have are returned as unknown. Touching the System itself does not list all it contains. Read-only.",
+    {
+      systemId: z.string(), elements: z.array(z.string()).min(1).describe("Exact names of the elements the change touches."),
+      changeSetId: z.string().optional().describe("Read a draft Change Set as if applied."),
+    },
+    async (a) => {
+      try { return text({ outcome: "Scoped", ...(await plan.scopeChange(a.systemId, a.elements, a.changeSetId)) }); }
+      catch (e) { return planFailure(e); }
+    });
+
+  const mark = z.enum(["new", "removed"]).optional().describe("new: the record change adds it. removed: the record change takes it away. Omit for what the record already has and keeps.");
+  const planElement = z.object({ name: z.string(), elementType: z.enum(["System", "Component", "Interface", "Function", "Event", "DataObject", "Actor"]).optional(), mark });
+  mcp.tool("check_plan",
+    "Check a planned change (an OpenSpec change, a design) against the record. Give the names exactly as the plan has them; do not correct them first. problems: where they disagree — an element, rule or Function the record does not have, a rule that does not bind what the plan says, a rule that binds and the plan leaves out, a spec requirement with no Function, a Change Set that would be refused. pending: what becomes true once the record change is in. notListed: elements the change can disturb that the plan does not list; look at each. ok is true when there are no problems. Read-only.",
+    {
+      systemId: z.string(),
+      touched: z.array(planElement), affected: z.array(planElement).optional(),
+      rules: z.array(z.object({
+        kind: z.enum(["Requirement", "Guardrail"]), name: z.string().describe("As resolve_effective_set names it; a global Bundle's member is 'Bundle › Name'."),
+        binds: z.array(z.string()).optional().describe("Names of the plan's elements it binds. Omit for all of them."), mark,
+      })).optional(),
+      specs: z.array(z.object({ requirement: z.string(), function: z.string().optional() })).optional().describe("Each spec requirement and the Contour Function it says it details."),
+      changesRecord: z.boolean().optional().describe("Whether the plan changes the record."),
+      changeSetId: z.string().optional().describe("The Change Set holding the record change; a draft is read as if applied."),
+      committed: z.boolean().optional().describe("Require the record change to be in: everything pending becomes a problem. Use before merging code."),
+    },
+    async ({ systemId, changeSetId, committed, ...p }) => {
+      try { return text({ outcome: "Checked", ...(await plan.checkPlan(systemId, p, { changeSetId, committed })) }); }
+      catch (e) { return planFailure(e); }
     });
 
   mcp.tool("search_specifications", "Find stored elements by free text and structural filters, one page at a time.",

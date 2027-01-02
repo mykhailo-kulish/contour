@@ -46,6 +46,8 @@ python3 scripts/contour-check.py <model>.yaml --binds "Place Order"
 
 Lists every Requirement and Guardrail in the element's effective set and where each
 comes from: direct, a Bundle, or inherited. Repeat `--binds` for several elements.
+`--scope` also lists what a change to the element can disturb, and `--plan` checks a
+change planned with OpenSpec against the record (`--help` has the details).
 
 ## Choose another skill
 

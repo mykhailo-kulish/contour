@@ -34,13 +34,15 @@ None.
 **Affected**
 
 - Function `Cancel Order for Customer`: must keep working after the window
-- Function `Fetch Order`, and the Interfaces `Operations API` and `Order gRPC`: return `Order`, which gains a field
+- Function `Fetch Order`: returns `Order`, which gains a field
+- Interface `Operations API`: returns `Order`
+- Interface `Order gRPC`: returns `Order`
 
 **Binding rules**
 
 | Rule | Binds | Comes from |
 |---|---|---|
-| Guardrail `All Or Nothing` | every element above | inherited from Order Management |
+| Guardrail `All Or Nothing` | all | inherited from Order Management |
 | Guardrail `Own Orders Only` | `Customer API` | Actor Customer |
 | Requirement `Minimum Order Value` | `Place Order` | direct |
 | Requirement `Web And Mobile` | `Customer API` | Actor Customer |
