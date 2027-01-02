@@ -488,14 +488,28 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
       return fail(reply, e);
     }
   });
+  // With `stream`, the answer is sent as it is written, one JSON object a line: `text` and `read`
+  // events, then the `result`. Closing the request stops the provider.
   app.post("/bff/assistant/run", async (req, reply) => {
+    const stop = new AbortController();
+    reply.raw.on("close", () => { if (!reply.raw.writableFinished) stop.abort(); });
+    let streaming = false;
+    const line = (o: unknown) => {
+      if (reply.raw.destroyed) return;
+      if (!streaming) {
+        streaming = true;
+        reply.hijack();
+        reply.raw.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-cache", "x-accel-buffering": "no" });
+      }
+      reply.raw.write(`${JSON.stringify(o)}\n`);
+    };
     try {
       const b = (req.body ?? {}) as Record<string, unknown>;
       const s = (v: unknown) => (typeof v === "string" && v ? v : null);
       if (!s(b.systemId)) return reply.code(404).send({ outcome: "No Such System" });
       const host = String(req.headers["x-forwarded-host"] ?? req.headers.host ?? "");
       const proto = String(req.headers["x-forwarded-proto"] ?? req.protocol ?? "http").split(",")[0];
-      return await assistant.runAssistantSkill({
+      const result = await assistant.runAssistantSkill({
         systemId: s(b.systemId)!, changeSetId: s(b.changeSetId),
         elementIds: Array.isArray(b.elementIds) ? b.elementIds.filter((x): x is string => typeof x === "string" && !!x) : [],
         rule: ruleOf(b.rule),
@@ -503,8 +517,18 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
           .map((x) => ({ request: String(x.request ?? ""), answer: String(x.answer ?? "") })) : [],
         request: typeof b.request === "string" ? b.request.slice(0, 4000) : "",
         ask: b.ask === true, address: host ? `${proto}://${host}/mcp` : null,
-      });
+      }, b.stream === true ? { onEvent: line, signal: stop.signal } : {});
+      if (b.stream !== true) return result;
+      line({ type: "result", result });
+      reply.raw.end();
     } catch (e) {
+      // Once the stream has begun there is no status left to send; say it in the stream.
+      if (streaming) {
+        if (!stop.signal.aborted) req.log.error(e);
+        line({ type: "error" });
+        reply.raw.end();
+        return;
+      }
       if (e instanceof assistant.AssistantOutcome) return reply.code(404).send({ outcome: e.outcome, detail: e.message });
       return fail(reply, e);
     }

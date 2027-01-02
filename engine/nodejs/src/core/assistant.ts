@@ -282,26 +282,34 @@ const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : u
 // ---- the loop: ask, run the read tools the provider names, hand the results back, until it answers ----
 const MAX_TURNS = 14;
 export async function runLoop(
-  provider: Pick<Provider, "complete">, system: string, first: string, tools: Pick<Tools, "defs" | "call">,
-  earlier: Exchange[] = [],
+  provider: Pick<Provider, "complete">, system: string, first: string, tools: Pick<Tools, "defs" | "call"> & Partial<Pick<Tools, "reads">>,
+  earlier: Exchange[] = [], watch: Watch = {},
 ): Promise<string> {
   const said = (role: Msg["role"], text: string): Msg => ({ role, content: [{ type: "text", text }] });
   const messages: Msg[] = [...earlier.flatMap((x) => [said("user", x.request), said("assistant", x.answer)]), said("user", first)];
+  const { onEvent, signal } = watch;
+  const live = onEvent ? { onText: (delta: string) => onEvent({ type: "text", delta }), signal } : undefined;
+  let reported = 0;
+  const written: string[] = []; // what each turn wrote, including what it said before reading
   for (let turn = 0; turn < MAX_TURNS; turn++) {
-    const t = await provider.complete(system, messages, tools.defs);
+    signal?.throwIfAborted();
+    const t = await provider.complete(system, messages, tools.defs, live);
     messages.push({ role: "assistant", content: t.content });
     const uses = t.content.filter((b): b is Extract<Block, { type: "tool_use" }> => b.type === "tool_use");
-    if (!uses.length) {
-      return t.content.filter((b): b is Extract<Block, { type: "text" }> => b.type === "text").map((b) => b.text).join("\n").trim();
-    }
+    const text = t.content.filter((b): b is Extract<Block, { type: "text" }> => b.type === "text").map((b) => b.text).join("\n").trim();
+    if (text) written.push(text);
+    if (!uses.length) return written.join("\n\n");
     const results: Block[] = [];
     for (const u of uses) {
+      signal?.throwIfAborted();
       try {
         const out = JSON.stringify(await tools.call(u.name, u.input));
         results.push({ type: "tool_result", toolUseId: u.id, content: out.length > MAX_RESULT ? `${out.slice(0, MAX_RESULT)}…(truncated)` : out });
       } catch (e) {
         results.push({ type: "tool_result", toolUseId: u.id, content: String((e as Error).message), isError: true });
       }
+      const read = tools.reads?.at(-1);
+      if (read && tools.reads!.length > reported) { reported = tools.reads!.length; onEvent?.({ type: "read", ...read }); }
     }
     messages.push({ role: "user", content: results });
   }
@@ -313,6 +321,10 @@ export interface Exchange { request: string; answer: string }
 const MAX_EARLIER = 10;
 const MAX_EXCHANGE = 20_000;
 
+// What is told while an answer is being written, and the way to stop it.
+export type AssistantEvent = { type: "text"; delta: string } | ({ type: "read" } & Read);
+export interface Watch { onEvent?: (e: AssistantEvent) => void; signal?: AbortSignal }
+
 // ---- Run Assistant Skill ----
 export type RunResult =
   | { outcome: "Prompt To Copy"; prompt: string; sent: string[]; rules: string[]; provider: Settings["provider"] }
@@ -322,7 +334,7 @@ export type RunResult =
 export async function runAssistantSkill(
   p: Focus & { request: string; ask?: boolean; address?: string | null;
     rule?: Resolved["rule"]; history?: Exchange[] },
-  deps: { env?: NodeJS.ProcessEnv; provider?: Provider | null; fetchImpl?: typeof fetch } = {},
+  deps: { env?: NodeJS.ProcessEnv; provider?: Provider | null; fetchImpl?: typeof fetch } & Watch = {},
 ): Promise<RunResult> {
   const env = deps.env ?? process.env;
   const settings = readAssistantSettings(env);
@@ -349,7 +361,7 @@ export async function runAssistantSkill(
   const tools = readTools(r);
   let answer: string;
   try {
-    answer = await runLoop(provider, system, text, tools, earlier);
+    answer = await runLoop(provider, system, text, tools, earlier, deps);
   } catch (e) {
     // The provider did not answer: say so, and offer the prompt to copy instead.
     const outcome = e instanceof ProviderRefused ? "Refused" : e instanceof ProviderTooLarge ? "Too Large"

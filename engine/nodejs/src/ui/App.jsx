@@ -13,7 +13,7 @@ import { issues, dataTouched } from "./model.js";
 import { filterRows, normalize } from "./treeFilter.js";
 import { appliesTo, attachOptions, heldBy, includeOptions, ownOf, reachOf, resolvedContents } from "./definitions.js";
 import { buildUrl, parseUrl, writeUrl, selFromView } from "./url.js";
-import { AssistantPanel, NEW_SESSION } from "./components/AssistantPanel.jsx";
+import { AssistantPanel, newChats } from "./components/AssistantPanel.jsx";
 import { ProjectionSelect, ProjectionBanner, StartChangeSetDialog } from "./components/ChangeSetControls.jsx";
 import { TopBar } from "./components/TopBar.jsx";
 import { Tree } from "./components/Tree.jsx";
@@ -24,7 +24,8 @@ export function App() {
   // The Change Set every view is projected through (null = the current baseline). An open draft is
   // also the active Change Set: Save stages into it. Part of the shareable view (?cs=<id>).
   const [assistantOpen, setAssistantOpen] = useState(false); // the read-only assistant chat, over all but the tree
-  const [assistantSessions, setAssistantSessions] = useState({}); // systemId -> its session; gone on reload
+  const [assistantChats, setAssistantChats] = useState({}); // systemId -> its sessions and the one in view; gone on reload
+  const firstChats = useRef(newChats()); // what a System shows before anything is kept for it
   const [openChangeSet, setOpenChangeSet] = useState(() => parseUrl()?.changeSet || null);
   const m = useModel(openChangeSet);
   const elements = m.elements;
@@ -836,8 +837,8 @@ export function App() {
               changeSet={m.projection && openChangeSet && m.projection.systemId === currentSystemId ? { id: openChangeSet, title: m.projection.title } : null}
               elements={assistantElements}
               systems={systems}
-              session={assistantSessions[currentSystemId] || NEW_SESSION}
-              onSession={(next) => setAssistantSessions((all) => ({ ...all, [currentSystemId]: next(all[currentSystemId] || NEW_SESSION) }))}
+              chats={assistantChats[currentSystemId] || firstChats.current}
+              onChats={(next) => setAssistantChats((all) => ({ ...all, [currentSystemId]: next(all[currentSystemId] || firstChats.current) }))}
               onOpenElement={selectAndReveal}
               onClose={() => setAssistantOpen(false)}
             />

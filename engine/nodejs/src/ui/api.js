@@ -40,6 +40,35 @@ export class VersionConflict extends Error {
   }
 }
 
+// A POST answered one JSON object a line: each is handed on as it arrives, and the `result` line is
+// what is returned. An answer that ends without one did not arrive.
+async function stream(path, body, onEvent, signal) {
+  const res = await fetch(`${BASE}${path}`, {
+    method: "POST", signal,
+    headers: { "Content-Type": "application/json", ...(modelerName() ? { "x-contour-modeler": encodeURIComponent(modelerName()) } : {}) },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok || !res.body) throw new CatalogUnavailable();
+  const reader = res.body.getReader(), decoder = new TextDecoder();
+  let buffer = "", result = null;
+  for (;;) {
+    const { done, value } = await reader.read();
+    buffer += done ? "\n" : decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop();
+    for (const l of lines) {
+      if (!l.trim()) continue;
+      const e = JSON.parse(l);
+      if (e.type === "result") result = e.result;
+      else if (e.type === "error") throw new CatalogUnavailable();
+      else onEvent(e);
+    }
+    if (done) break;
+  }
+  if (!result) throw new CatalogUnavailable();
+  return result;
+}
+
 async function call(method, path, body) {
   let res;
   try {
@@ -148,6 +177,7 @@ export const api = {
   assistantSettings: () => call("GET", `/assistant/settings`),
   assistantScope: (systemId, elementId, added, changeSetId) =>
     call("GET", `/assistant/scope?${new URLSearchParams({ systemId, ...(elementId ? { elementId } : {}), ...(added.length ? { added: added.join(",") } : {}), ...(changeSetId ? { changeSetId } : {}) })}`),
+  assistantStream: (payload, onEvent, signal) => stream("/assistant/run", { ...payload, stream: true }, onEvent, signal),
   assistantRun: (payload) => call("POST", `/assistant/run`, payload),
   changeSetSummary: (id) => call("GET", `/change-sets/${encodeURIComponent(id)}/summary`),
 };

@@ -158,8 +158,9 @@ offered only read tools limited to the System in focus and the Systems you have 
 copy** to your own agent (which needs the skills installed and this engine's MCP Server
 connected).
 
-The chat is a session: follow-ups send the earlier turns, and it is kept in the browser tab
-only. Opening an element, or adding one from any System, puts it in scope with what it uses and what
+The chat is held in sessions, shown as tabs: follow-ups send the session's earlier turns, and they
+are kept in the browser tab only. Answers are shown as they are written, with each read of the
+model, and can be stopped. Opening an element, or adding one from any System, puts it in scope with what it uses and what
 depends on it; a whole other System can be added too.
 
 Configure it per deployment (never in the model); credentials never reach the browser:
@@ -169,7 +170,7 @@ Configure it per deployment (never in the model); credentials never reach the br
 | `CONTOUR_ASSISTANT_PROVIDER` | `none` (default), `anthropic` or `bedrock` |
 | `CONTOUR_ASSISTANT_MODEL` | the provider's model id (required with a provider) |
 | `ANTHROPIC_API_KEY` | for `anthropic` (`CONTOUR_ANTHROPIC_BASE_URL` points it at a gateway) |
-| `AWS_REGION` and the AWS credential chain | for `bedrock` (role, profile, env keys or `AWS_BEARER_TOKEN_BEDROCK`) |
+| `AWS_REGION` and the AWS credential chain | for `bedrock` (role, profile, env keys or `AWS_BEARER_TOKEN_BEDROCK`); the identity needs `bedrock:InvokeModelWithResponseStream` as well as `bedrock:InvokeModel` |
 | `CONTOUR_SKILLS_DIR`, `CONTOUR_SPEC_FILE` | where the skills (`…/skills/.agents/skills`) and `contour.md` are; default: this repository's. `docker-compose.yml` mounts them |
 
 A provider missing what it needs is treated as none, and the panel says why. Routes:

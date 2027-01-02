@@ -34,16 +34,26 @@ With a provider, questions are answered in the chat. The model is given only the
 Functions as tools. With no provider, or when the provider refuses, is too small for the context
 or cannot be reached, the chat shows the prompt to copy to the Modeler's own agent.
 
-## Session
+## Sessions
 
-Questions and answers follow one another. A follow-up sends the earlier ones again (the last
-10), so a long session costs more. The browser holds the session, one per System: closing the
-panel keeps it, reloading the page or **New session** drops it. The engine stores none of it.
+Sessions are tabs along the top of the chat, named by their first question: **+** opens one, ✕
+closes it. Each has its own conversation, added scope and draft text; what is open in the tree is
+shared. Tabs belong to a System. The browser holds them: closing the panel keeps them, reloading
+the page drops them, and the engine stores none.
+
+Within a session, questions and answers follow one another. A follow-up sends the earlier ones
+again (the last 10), so a long session costs more.
+
+## While an answer is written
+
+The answer appears as the provider writes it. Each read of the model shows on its own line as it
+happens and folds into one line afterwards. A working line counts the seconds, and **Stop** (or
+Esc) ends the run: what was written stays and is part of the session. Switching tabs or closing
+the panel does not stop it. The view follows the end of the answer until the Modeler scrolls up.
 
 Answers are model output, so they are shown as Markdown with raw HTML and images switched off
 and web links written out as text. The only links are names of elements in scope or read.
-Under each answer: **Copy answer**, the elements it
-read, and **What was sent**.
+Under each answer: **Copy answer** and **What was sent**.
 
 ## Scope
 
@@ -69,7 +79,7 @@ The chat lies over everything right of the tree, so the tree stays usable: openi
 there keeps the chat open and changes what is in scope. Opening one from the chat (a link in an
 answer or a scope chip) closes it, so the element is seen; the session is kept.
 
-Header: mode chip, draft chip, **New session**, close. Below it, the conversation with the
+Top: the session tabs, then the draft chip, mode chip and close. Below it, the conversation with the
 composer pinned under it (Enter sends, Shift+Enter adds a line), and beside them a context
 column: what is in scope, the rules that bind it, and what will be sent. When the chat is
 narrower than 860px the context column goes under the conversation.

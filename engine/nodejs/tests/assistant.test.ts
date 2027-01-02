@@ -5,6 +5,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readConfig, buildProvider, type Msg, type Provider } from "../src/core/assistantProvider.js";
+import { ProviderRefused, ProviderTooLarge, ProviderUnavailable } from "../src/core/errors.js";
 
 type A = typeof import("../src/core/assistant.js");
 let A: A;
@@ -277,4 +278,67 @@ test("added elements are filled in like the opened one, across Systems, and only
   await wide.call("retrieve_element", { id: charge.id });
   await wide.call("retrieve_system_scope", { systemId: third.id });
   await wide.call("resolve_effective_set", { id: charge.id });
+});
+
+// A provider stream as the Anthropic API sends it, cut into small pieces to cross line boundaries.
+const sse = (events: unknown[]) => {
+  const bytes = new TextEncoder().encode(events.map((e) => `event: x\ndata: ${JSON.stringify(e)}\n\n`).join(""));
+  const body = new ReadableStream({ start(c) { for (let i = 0; i < bytes.length; i += 7) c.enqueue(bytes.slice(i, i + 7)); c.close(); } });
+  return new Response(body, { headers: { "content-type": "text/event-stream" } });
+};
+const textBlock = (index: number, ...parts: string[]) => [
+  { type: "content_block_start", index, content_block: { type: "text", text: "" } },
+  ...parts.map((text) => ({ type: "content_block_delta", index, delta: { type: "text_delta", text } })),
+];
+const end = (stop_reason: string) => [{ type: "message_delta", delta: { stop_reason } }, { type: "message_stop" }];
+const anthropicLive = (fetchImpl: typeof fetch) => buildProvider({ provider: "anthropic", model: "m" }, { ANTHROPIC_API_KEY: "k" }, fetchImpl)!;
+
+test("a streamed turn is shown as it arrives and assembled, tool input included", async () => {
+  const seen: string[] = [];
+  let asked: { stream?: boolean } = {};
+  const p = anthropicLive((async (_u: unknown, init: RequestInit) => {
+    asked = JSON.parse(String(init.body));
+    return sse([
+      ...textBlock(0, "Let me ", "look — é."),
+      { type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "t1", name: "retrieve_element", input: {} } },
+      { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '{"id":' } },
+      { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '"abc"}' } },
+      ...end("tool_use"),
+    ]);
+  }) as typeof fetch);
+  const t = await p.complete("s", [], [], { onText: (d) => seen.push(d) });
+  assert.equal(asked.stream, true);
+  assert.deepEqual(seen, ["Let me ", "look — é."]);
+  assert.deepEqual(t, { done: false, content: [{ type: "text", text: "Let me look — é." }, { type: "tool_use", id: "t1", name: "retrieve_element", input: { id: "abc" } }] });
+});
+
+test("a stream that ends early, errs or refuses is not taken for an answer", async () => {
+  const run = (events: unknown[]) => anthropicLive((async () => sse(events)) as typeof fetch).complete("s", [], [], { onText: () => {} });
+  await assert.rejects(run(textBlock(0, "half")), ProviderUnavailable);
+  await assert.rejects(run([{ type: "error", error: { type: "overloaded_error" } }]), ProviderUnavailable);
+  await assert.rejects(run([...textBlock(0, "x"), ...end("refusal")]), ProviderRefused);
+  await assert.rejects(run([...textBlock(0, "x"), ...end("max_tokens")]), ProviderTooLarge);
+});
+
+test("reads are told as they happen, the answer keeps what was said before them, and a run can be stopped", async () => {
+  const reads: Array<{ tool: string; target: string }> = [];
+  const tools = { defs: [], reads, call: async () => { reads.push({ tool: "retrieve_element", target: "Cancel Order" }); return {}; } };
+  const turns = [
+    { done: false, content: [{ type: "text" as const, text: "Looking." }, { type: "tool_use" as const, id: "1", name: "retrieve_element", input: {} }] },
+    { done: true, content: [{ type: "text" as const, text: "It refunds." }] },
+  ];
+  const events: unknown[] = [];
+  let i = 0;
+  const provider = { complete: async (_s: string, _m: unknown, _t: unknown, live?: { onText(d: string): void }) => {
+    const t = turns[i++]!;
+    live?.onText((t.content[0] as { text: string }).text);
+    return t;
+  } };
+  assert.equal(await A.runLoop(provider, "s", "q", tools, [], { onEvent: (e) => events.push(e) }), "Looking.\n\nIt refunds.");
+  assert.deepEqual(events, [{ type: "text", delta: "Looking." }, { type: "read", tool: "retrieve_element", target: "Cancel Order" }, { type: "text", delta: "It refunds." }]);
+
+  const stop = new AbortController();
+  let calls = 0;
+  await assert.rejects(A.runLoop({ complete: async () => { calls++; stop.abort(); return turns[0]!; } }, "s", "q", tools, [], { signal: stop.signal }));
+  assert.equal(calls, 1);
 });

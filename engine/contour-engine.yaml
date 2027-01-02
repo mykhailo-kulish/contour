@@ -1427,10 +1427,12 @@ System:
       behavior: "Opened from the top bar, the Ask the assistant card on Home or the inspector, in the
         context of what is in focus: the System, the selected element, the active Change Set. It
         lies over everything right of the tree, which stays usable: opening an element there keeps
-        the chat and changes what is in scope, and opening one from the chat closes it. It is a
-        session: questions and answers follow one another, answers are shown formatted, and a
-        follow-up carries the earlier ones. The session is held by the Console only and is gone on
-        reload. Opening an element puts it in scope with what it uses and what depends on it;
+        the chat and changes what is in scope, and opening one from the chat closes it. It is
+        held in sessions, shown as tabs along the top: questions and answers follow one another, and
+        a follow-up carries the earlier ones of its session. An answer is shown formatted and as it
+        is written, with each read of the model named as it happens, and the Modeler can stop it. A
+        run goes on while another session is in view or the chat is closed. Sessions are held by
+        the Console only and are gone on reload. Opening an element puts it in scope with what it uses and what depends on it;
         opening a Requirement, Guardrail or Bundle puts in scope the elements it binds. The Modeler
         can add elements of any System, or a whole System, and each added element is filled in the
         same way; what is taken out stays out until a new session or a reset. Beside the conversation the chat shows what is in
@@ -1502,6 +1504,8 @@ System:
         set, check a model, read a System's scope), limited to the System in focus and the Systems
         something in scope comes from; no write Function is offered. The answer names
         the elements it relied on so the Console can link them, and records which context was sent.
+        The text and each read can be sent on as they happen; a Modeler who stops the run stops the
+        provider's answer, and what it declined to answer is not kept.
         Over the draft, when a Change Set is in focus, so what is read is what the draft would make."
       requirements:
         - Assistant Is Off By Default
