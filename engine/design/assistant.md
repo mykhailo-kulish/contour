@@ -1,13 +1,15 @@
-# Assistant panel
+# Plan a change
 
-A read-only panel opened from the **Ask the assistant** card on Home (and from the
-inspector). Model: Function `Ask The Assistant` (Meanings UI), `Run Assistant Skill` and
-`Read Assistant Settings` (core). Screen: `canvas/AssistantSession.dc.html` (the session), which supersedes the layout of
-`canvas/AssistantCopy.dc.html` and `canvas/AssistantAnswer.dc.html`.
+A worksheet about one change, beside the editor. It is not a chat: no thread, no history, no
+skill picker. Opened from the top bar's **Plan a change** or the Home card. Model: Function
+`Plan a Change` (Meanings UI), `Read Change Impact`, `Run Assistant Skill` and
+`Read Assistant Settings` (core). Screens: `canvas/PlanChange.dc.html` and
+`canvas/PlanChangeNoProvider.dc.html`.
 
 It reuses the Contour skills that already exist (`skills/`): the assistant adds no
-instructions of its own. The engine adds only a fixed header — the System, the element and
-Change Set in focus, the engine address, the Modeler's text.
+instructions of its own. The engine adds only a fixed header — the System, what is touched,
+the rules binding it, the Change Set in focus, the engine address, the change as the Modeler
+wrote it, and what the Modeler has decided.
 
 ## Engine options (deployment configuration, not the model)
 
@@ -22,52 +24,36 @@ One provider, chosen when the engine is started. Default: none.
 Credentials come from the engine's environment or platform role and are never put in the
 model, sent to the browser, shown in an answer or logged. The option names are in `engine/README.md`; the implementation is
 `nodejs/src/core/assistant.ts` and `assistantProvider.ts`, with the panel in
-`nodejs/src/ui/components/AssistantPanel.jsx` (opened from the top bar's Assistant button; the Home card
-will open it once Home is built).
+`nodejs/src/ui/components/PlanPanel.jsx`.
 
-## What each mode does
+## The worksheet, top to bottom
 
-| Skill | No provider | Provider configured |
+| Section | Comes from | Without a provider |
 |---|---|---|
-| Scope a change (`contour-workshop`, loading, intake and scoping only; stops before staging) | Prompt to copy | Answered in the panel |
-| Check against code (`contour-verify`) | Prompt to copy | Prompt to copy (needs the code) |
-| Read a repository (`contour-reverse`) | Prompt to copy | Prompt to copy (needs the code) |
+| What should be different? | the Modeler, one sentence; **Suggest** | the sentence only |
+| What it touches, then What changes after Suggest | the record; then the report (change, new, check), with **Open** or **Add** | what it touches |
+| Must stay true | effective sets of the touched elements | same |
+| Already broken here | Check Model on what is open, with **Fix** | same |
+| You decide | the report's open questions; answers go back with the next Suggest | not shown |
+| Start change set · Copy brief · Check against code | the Console; the last two are prompts for your own agent | same |
 
-With a provider the model is given only the engine's read Functions as tools, so even a
-skill that goes on to write cannot. If the provider refuses, is too small for the context, or
-cannot be reached, the turn offers the prompt to copy instead.
+The plan follows what is open until the change is described; it then stays on that subject,
+with **Make this about …** to move it and **Clear** to drop it. The browser keeps one plan per
+System until reload; the engine stores none of it.
 
-## Session
+**Add** asks for the name (the suggested one filled in) and creates the element as the editor
+does, into the draft if one is open. **Start change set** fills the title with the sentence.
+The assistant itself writes nothing: a provider is given only read Functions as tools.
 
-Questions and answers follow one another. A follow-up sends the earlier ones again (the last
-10), so a long session costs more. The browser holds the session, one per System: closing the
-panel keeps it, reloading the page or **New session** drops it. The engine stores none of it.
-
-Answers are model output, so they are shown as Markdown with raw HTML and images switched off
-and web links written out as text. The only links are names of elements in scope or read.
-Under each answer: **Copy answer**, **Copy as prompt** (carries the session), the elements it
-read, and **What was sent**.
-
-## Scope
-
-What is in scope follows what is open (`Suggest Assistant Scope`):
-
-| Open | In scope |
-|---|---|
-| An element | it, what it uses, and what depends on it one step away |
-| A Requirement, Guardrail or Bundle | the elements it binds |
-| The System | nothing extra: the System is the whole scope |
-
-Only elements of this System. Chips can be removed and **+ Add element** adds one; an edited
-scope stays until **New session** or **Follow what I open**. The names in scope and of the
-rules binding them are sent, and "What will be sent" lists them.
+The report is the `json` block `contour-workshop` ends a scoping answer with. The shape is
+defined in that skill, not by the engine. The rest of the answer is under **Reasoning**, shown
+as Markdown with raw HTML and images off; an answer with no readable report is shown whole.
+If the provider refuses, is too small for the context, or cannot be reached, the panel says so
+and offers the brief to copy.
 
 ## Layout
 
-A column beside the editor that replaces the inspector: 680px by default (at most what leaves
-the editor 320px), resized by dragging its left edge or with the arrow keys, and expandable to
-the full window. Below a 1100px window it lies over the editor, and opening an element from
-it closes it. Top to bottom: header (mode chip, **New session**, expand, close), the thread,
-and the composer pinned at the bottom: the request (Enter sends, Shift+Enter adds a line), the
-scope, the skill, and **Ask** or **Copy prompt**. With no provider the thread holds the prompt
-to copy. The panel has no Save: it edits nothing.
+A 520px column that replaces the inspector: header (title, subject, close), the worksheet
+(scrolls), and the actions pinned at the bottom with one line saying where Suggest sends the
+change and **What is sent**. Below a 1100px window it lies over the editor, and opening an
+element from it closes it.

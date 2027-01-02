@@ -84,8 +84,8 @@ export function ProjectionBanner({ projection, missing, busy, onCommit, onRevert
   );
 }
 
-export function StartChangeSetDialog({ onStart, onCancel }) {
-  const [title, setTitle] = useState("");
+export function StartChangeSetDialog({ onStart, onCancel, initialTitle = "" }) {
+  const [title, setTitle] = useState(initialTitle.slice(0, 200));
   const [ticket, setTicket] = useState("");
   const [name, setName] = useState(modelerName());
   const [busy, setBusy] = useState(false);

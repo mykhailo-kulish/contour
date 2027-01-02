@@ -78,10 +78,10 @@ System:
         - Review Bundle Application
         - View System Home
         - View Workspace
-        - Ask The Assistant
+        - Plan a Change
         - Read Assistant Settings
         - Run Assistant Skill
-        - Suggest Assistant Scope
+        - Read Change Impact
         - Store Bundle
         - Retrieve Bundle
         - Delete Bundle
@@ -867,7 +867,7 @@ System:
         - Review Bundle Application
         - View System Home
         - View Workspace
-        - Ask The Assistant
+        - Plan a Change
         - Start Change Set
         - Commit Change Set In View
         - Revert Change Set In View
@@ -1395,53 +1395,47 @@ System:
         - Graph Derives Only From Stored State
         - Gaps Never Block An Export
         - Draft Never Read As Current
-    - name: Ask The Assistant
-      description: "Lets the Modeler put a question or a change to the Contour skills from the Console:
-        scope a change, check a model against code, or read a repository. With a provider the scoping
-        is answered in the Console; otherwise the Console hands over a prompt to copy to the
-        Modeler's own agent."
+    - name: Plan a Change
+      description: "Lets the Modeler work out one change before editing: what it touches, what must stay
+        true, what is already broken there and, with a provider, what would change and what the
+        Modeler has to decide. It is a worksheet about the change, not a conversation."
       steps:
         - calls: Read Assistant Settings
-        - calls: Suggest Assistant Scope
+        - calls: Read Change Impact
           becomes:
             No Such System: No Such System
             No Such Element: No Such Element
             No Such Change Set: No Such Change Set
         - calls: Run Assistant Skill
           becomes:
-            Prompt To Copy: Prompt To Copy
+            Prompt To Copy: Brief To Copy
             No Such System: No Such System
             No Such Element: No Such Element
             No Such Change Set: No Such Change Set
-            Skill Not Available: Prompt To Copy
+            Skill Not Available: Brief To Copy
             Refused: Refused
             Too Large: Too Large
             Provider Unavailable: Provider Unavailable
-      result: Answered
+      result: Planned
       alternatives:
-        Prompt To Copy: The Console shows the prompt and a Copy button; nothing is sent anywhere.
+        Brief To Copy: No suggestion is made here; the Console offers the brief to copy.
         No Such System: No System has this id.
-        No Such Element: The element in focus no longer exists; the panel returns to the System.
-        No Such Change Set: The Change Set in focus no longer exists; the panel reads the current model.
-        Refused: The provider declined to answer; the Modeler is offered the prompt to copy.
-        Too Large: The context is too large; the Modeler is asked to narrow it.
-        Provider Unavailable: The provider could not be reached; the Modeler is offered the prompt to copy.
-      behavior: "Opened from the Ask the assistant card on Home or from the inspector, in the context of
-        what is in focus: the System, the selected element, the active Change Set. It is a session:
-        questions and answers follow one another, answers are shown formatted, and a follow-up
-        carries the earlier ones. The session is held by the Console only and is gone on reload.
-        Opening an element puts it in scope with what it uses and what depends on it; opening a
-        Requirement, Guardrail or Bundle puts in scope the elements it binds. The Modeler can take
-        elements out or add them, and an edited scope stays until a new session or until the Modeler
-        asks it to follow again. The panel lists
-        the skills the engine offers, marking the ones it cannot run itself as 'needs your code'.
-        Before anything is sent to a provider the panel shows what will be sent, and the provider
-        in use. Without a provider, or for a skill that needs the code, the panel shows the prompt
-        and a Copy button, and says to run it in an agent that has the skills installed and the
-        engine's MCP Server connected. With a provider, the answer appears in the panel with the
-        elements it relied on as links, and a 'Copy as prompt for my agent' action carries the same
-        request on. The panel never edits the model: it has no Save, and nothing in it stages or
-        commits."
+        No Such Element: What the plan is about is no longer in the model; the Modeler clears the change.
+        No Such Change Set: The Change Set in focus no longer exists.
+        Refused: The provider declined to answer; the Modeler is offered the brief to copy.
+        Too Large: The context is too large; the Modeler is asked to narrow the change.
+        Provider Unavailable: The provider could not be reached; the Modeler is offered the brief to copy.
+      behavior: "Opened from the top bar or the Plan a change card on Home, beside the editor. It follows
+        what is open (an element; a Requirement, Guardrail or Bundle with the elements it binds)
+        until the Modeler describes the change, and then stays on that subject while other elements
+        are opened. It shows what the change touches, what must stay true and what is already wrong
+        or missing there, all read from the record, with or without a provider. Suggest asks the
+        provider what changes (each element to change, add or check) and what the Modeler has to
+        decide; the Modeler's answers go back with the next Suggest, and no other history is sent or
+        kept. Add and Start change set are the Console's own Save Element and Start Change Set, run
+        only on the Modeler's click; the assistant itself writes nothing. Copy brief and Check
+        against code give prompts for the Modeler's own agent. Before anything is sent the Console
+        shows what will be sent, and the provider in use."
       requirements:
         - Readable By Business Users
         - Works In A Browser
@@ -1504,8 +1498,9 @@ System:
         contour-reverse — and contour.md; the engine adds only a fixed header naming the System, the
         element and Change Set in focus, the engine's own address and the Modeler's text, and no
         instructions of its own. The header names every element in scope and the rules binding them.
-        The Console sends the session's earlier questions and answers with a follow-up; the engine
-        keeps none, and a prompt to copy carries them. Without a provider it returns that header and the skill's name as
+        What the Modeler has decided about open questions is added to the header; nothing else is
+        kept or sent again. The skill ends a scoping answer with a report of the changes and open
+        questions, which is returned laid out. Without a provider it returns that header and the skill's name as
         a prompt to copy. With a provider, only contour-workshop runs, and only through its
         loading, intake and scoping phases; it stops before the workshop gate and stages nothing.
         The provider is given only the engine's read Functions as tools (search, retrieve, resolve an
@@ -1523,9 +1518,9 @@ System:
         - Assistant Credentials Stay Out Of The Model
         - Engine Calls Only The Configured Provider
         - Presents The Model It Never Invents
-    - name: Suggest Assistant Scope
-      description: "Says what comes into the assistant's scope when an element is opened: the element,
-        what it uses and what depends on it."
+    - name: Read Change Impact
+      description: "Reads what the record says about a change to what is open: what it touches, the rules
+        that bind those elements, and what is already wrong or missing there."
       steps:
         - calls: Retrieve Element
           becomes:
@@ -1536,17 +1531,27 @@ System:
             System Not Found: No Such System
             No Such Change Set: No Such Change Set
             Outside Change Set System: No Such Change Set
-      result: Suggested
+        - calls: Resolve Effective Set
+          becomes:
+            Not Found: No Such Element
+            No Such Change Set: No Such Change Set
+        - calls: Check Model
+          becomes:
+            System Not Found: No Such System
+      result: Read
       alternatives:
         No Such System: No System has this id.
         No Such Element: The element is not in this System.
         No Such Change Set: The Change Set in focus no longer exists.
-      behavior: "What the element uses is read from its own relationships; what depends on it is Scope
-        Change's answer, one step away. Only elements of the System in focus are returned, because the
-        assistant reads no other. The System itself is already the whole scope, so nothing is added
-        for it. Over the draft when a draft Change Set is in focus."
+      behavior: "Touched are the element, what it uses (from its own relationships), the Actors that use
+        it and what Scope Change finds depending on it, one step away; for a rule, the elements it
+        binds. Only elements of the System in focus are returned. The rules are the effective sets
+        of the touched elements; the findings are Check Model's on what is open. The System itself
+        has nothing listed until an element is opened. Over the draft when a draft Change Set is in
+        focus."
       requirements:
         - A Draft Is Read Where It Is Worked On
+        - Effective Set Keeps Provenance
       guardrails:
         - Read-only function
         - Assistant Is Read Only
@@ -1589,8 +1594,8 @@ System:
         title, status (draft, committed, implemented), who opened it and when; the engine keeps
         no System-wide feed of single edits, so the screen shows none and labels nothing 'agent'
         or 'inferred'. Three starting points sit on the screen: Start a Change Set (Start Change
-        Set), Model a new Function (adds a Function to an Actor), and Ask the assistant, which opens
-        the assistant panel (Ask The Assistant) and calls nothing itself. With a Change Set selected the screen reads through it
+        Set), Model a new Function (adds a Function to an Actor), and Plan a change, which opens
+        the Plan a change panel (Plan a Change) and calls nothing itself. With a Change Set selected the screen reads through it
         and marks what the draft adds, changes or removes."
       requirements:
         - Readable By Business Users
@@ -3152,7 +3157,7 @@ Actor:
       - Review Bundle Application
       - View System Home
       - View Workspace
-      - Ask The Assistant
+      - Plan a Change
       - Start Change Set
       - Commit Change Set In View
       - Revert Change Set In View

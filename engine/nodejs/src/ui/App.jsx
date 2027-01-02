@@ -13,7 +13,7 @@ import { issues, dataTouched } from "./model.js";
 import { filterRows, normalize } from "./treeFilter.js";
 import { appliesTo, attachOptions, heldBy, includeOptions, ownOf, reachOf, resolvedContents } from "./definitions.js";
 import { buildUrl, parseUrl, writeUrl, selFromView } from "./url.js";
-import { AssistantPanel, NEW_SESSION } from "./components/AssistantPanel.jsx";
+import { PlanPanel, NEW_PLAN } from "./components/PlanPanel.jsx";
 import { ProjectionSelect, ProjectionBanner, StartChangeSetDialog } from "./components/ChangeSetControls.jsx";
 import { TopBar } from "./components/TopBar.jsx";
 import { Tree } from "./components/Tree.jsx";
@@ -23,8 +23,8 @@ import { Editor } from "./components/Editor.jsx";
 export function App() {
   // The Change Set every view is projected through (null = the current baseline). An open draft is
   // also the active Change Set: Save stages into it. Part of the shareable view (?cs=<id>).
-  const [assistantOpen, setAssistantOpen] = useState(false); // the read-only assistant panel replaces the inspector
-  const [assistantSessions, setAssistantSessions] = useState({}); // systemId -> its session; gone on reload
+  const [assistantOpen, setAssistantOpen] = useState(false); // Plan a change replaces the inspector
+  const [plans, setPlans] = useState({}); // systemId -> the change being planned; gone on reload
   const [openChangeSet, setOpenChangeSet] = useState(() => parseUrl()?.changeSet || null);
   const m = useModel(openChangeSet);
   const elements = m.elements;
@@ -414,8 +414,8 @@ export function App() {
   }, [current, elements, m.world, m.defs, m.bnDefs, bnEls]);
 
   // ---- actions ----
-  async function createElement(kind, systemId) {
-    const name = window.prompt(`Name for the new ${kind === "DataObject" ? "Data Object" : kind}:`);
+  async function createElement(kind, systemId, suggested = "") {
+    const name = window.prompt(`Name for the new ${kind === "DataObject" ? "Data Object" : kind}:`, suggested);
     if (!name) return;
     try {
       setSaving(true);
@@ -682,15 +682,20 @@ export function App() {
     `${filtered.matches} match${filtered.matches === 1 ? "" : "es"}` +
     (unopenedSystems ? ` · ${unopenedSystems} System${unopenedSystems === 1 ? "" : "s"} not opened, matched by name only` : "");
 
-  // The assistant's view of this System: its elements, and what a rule in focus binds.
-  const assistantElements = useMemo(
+  // Plan a change: the System's elements, and what is open — an element, a rule with what it binds, or
+  // the System.
+  const planElements = useMemo(
     () => Object.values(elements || {}).filter((el) => el.systemId === currentSystemId && el.id !== currentSystemId && el.change !== "removed"),
     [elements, currentSystemId],
   );
-  const assistantRule = current && isDefKind(current.kind) ? {
-    kind: current.kind, name: current.name,
-    ids: appliesTo(current.kind, current.name, Object.values(scopeOf(currentSystemId)), reachOf(m.bnDefs, currentSystemId)).elements.map((r) => r.id),
-  } : null;
+  const planSubject = current && isDefKind(current.kind)
+    ? {
+        key: `${current.kind}:${current.name}`, name: current.name, elementId: null, rule: { kind: current.kind, name: current.name },
+        ids: [...new Set(appliesTo(current.kind, current.name, Object.values(scopeOf(currentSystemId)), reachOf(m.bnDefs, currentSystemId)).elements.map((r) => r.id))].slice(0, 50),
+      }
+    : current && current.id !== currentSystemId && current.change !== "removed"
+      ? { key: current.id, name: current.name, elementId: current.id }
+      : { key: "", name: "the whole System", elementId: null };
 
   return (
     <div style={{ minHeight: "100vh", background: C.bg, color: C.text, display: "flex", flexDirection: "column" }}>
@@ -735,6 +740,7 @@ export function App() {
 
       {startDialog && (
         <StartChangeSetDialog
+          initialTitle={startDialog.title}
           onCancel={() => setStartDialog(null)}
           onStart={async ({ title, ticket, name }) => {
             setModelerName(name);
@@ -820,16 +826,19 @@ export function App() {
         )}
 
         {elements && assistantOpen && currentSystemId && (
-          <AssistantPanel
-            key={`assistant:${currentSystemId}`}
+          <PlanPanel
+            key={`plan:${currentSystemId}`}
             systemId={currentSystemId}
-            opened={current && current.id !== currentSystemId && !isDefKind(current.kind) && current.change !== "removed" ? { id: current.id, name: current.name, kind: current.kind } : null}
-            rule={assistantRule}
+            current={planSubject}
             changeSet={m.projection && openChangeSet && m.projection.systemId === currentSystemId ? { id: openChangeSet, title: m.projection.title } : null}
-            elements={assistantElements}
-            session={assistantSessions[currentSystemId] || NEW_SESSION}
-            onSession={(next) => setAssistantSessions((all) => ({ ...all, [currentSystemId]: next(all[currentSystemId] || NEW_SESSION) }))}
+            elements={planElements}
+            plan={plans[currentSystemId] || NEW_PLAN}
+            onPlan={(next) => setPlans((all) => ({ ...all, [currentSystemId]: next(all[currentSystemId] || NEW_PLAN) }))}
             onOpenElement={selectAndReveal}
+            onOpenDef={openDef}
+            onAdd={projectionReadOnly || (draft && !draftHere) ? null : (kind, name) => createElement(kind, currentSystemId, name)}
+            onStartChangeSet={draft ? null : (title) => setStartDialog({ payload: null, systemId: currentSystemId, title })}
+            startBlocked="A draft is already open. Commit or revert it first."
             onClose={() => setAssistantOpen(false)}
           />
         )}
