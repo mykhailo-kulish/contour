@@ -80,10 +80,25 @@ function Reads({ items, live }) {
   );
 }
 
+// The Meanings contour line, drawn over and over on a faint copy of itself while an answer is written.
+const CONTOUR = "M3 15c3-8 6-8 9-3s6 5 9-3";
+const DRAW = `.contour-working .line{stroke-dasharray:100 100;animation:contour-draw 1.6s ease-in-out infinite}
+@keyframes contour-draw{from{stroke-dashoffset:100}to{stroke-dashoffset:-100}}
+@media (prefers-reduced-motion:reduce){.contour-working .line{animation:none;stroke-dasharray:none}}`;
+
 function Working({ since, reading }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
-  return <div role="status" style={{ fontSize: 13, color: C.textDim }}><span aria-hidden="true" style={{ color: C.amber, marginRight: 8 }}>✻</span>{reading ? "Reading the model" : "Working"}… {Math.max(0, Math.round((now - since) / 1000))}s</div>;
+  return (
+    <div role="status" style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: C.textDim }}>
+      <style>{DRAW}</style>
+      <svg className="contour-working" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke={C.accent} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d={CONTOUR} opacity="0.25" />
+        <path className="line" pathLength="100" d={CONTOUR} />
+      </svg>
+      {reading ? "Reading the model" : "Working"}… {Math.max(0, Math.round((now - since) / 1000))}s
+    </div>
+  );
 }
 
 function Turn({ turn, onOpenElement }) {

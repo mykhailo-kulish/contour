@@ -47,7 +47,7 @@ again (the last 10), so a long session costs more.
 ## While an answer is written
 
 The answer appears as the provider writes it. Each read of the model shows on its own line as it
-happens and folds into one line afterwards. A working line counts the seconds, and **Stop** (or
+happens and folds into one line afterwards. A working line, marked by the Meanings contour line drawing itself, counts the seconds, and **Stop** (or
 Esc) ends the run: what was written stays and is part of the session. Switching tabs or closing
 the panel does not stop it. The view follows the end of the answer until the Modeler scrolls up.
 
