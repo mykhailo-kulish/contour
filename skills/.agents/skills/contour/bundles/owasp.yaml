@@ -1,0 +1,197 @@
+# Contour v0.7 global Bundles: OWASP.
+# Two Bundles, because their rules bind in two places (Section 3.6, How they apply):
+#   OWASP Application Baseline — attach to the System; its Guardrails then bind
+#     every element in it, its Requirements bind the System as a whole.
+#   OWASP API Security — attach to each Actor; its rules then bind every
+#     Interface that serves that Actor. An Actor's rules stop at the Interface.
+# Codes cite the OWASP Top 10 (A01-A10, 2025) and the OWASP API Security Top 10
+# (API1-API10, 2023); rule names and wording are Contour's own. coverage.md maps
+# every category to its rules and says what is left out. Renumber the citations
+# if you follow a later edition.
+
+Bundle:
+- name: OWASP Application Baseline
+  category: Compliance
+  description: The OWASP Top 10 as obligations and boundaries for a whole System.
+  bundles: [Encryption]                      # A04 Cryptographic Failures
+  requirements:
+  - name: Security Events Are Logged
+    category: Operability
+    description: >-
+      Every sign-in, access decision, rejected input and rate-limit refusal that fails is logged with
+      the caller's identity and enough context to investigate, and kept long enough to do so. (A09)
+  - name: Security Alerts Are Acted On
+    category: Operability
+    description: >-
+      Suspicious patterns in the logged events raise an alert, and each alert has someone who receives
+      it and a stated response. (A09)
+  - name: Every Reachable Operation Is Modeled
+    category: Operability
+    description: >-
+      Every endpoint, host and version the System's code serves is an operation of one of its
+      Interfaces; nothing is reachable that the model does not show, and a replaced version is
+      retired. (API9)
+  - name: Dependencies Are Inventoried
+    category: Operability
+    description: >-
+      Every direct and transitive dependency is listed with its version for each release, and the list
+      is watched for new vulnerabilities and abandoned packages. (A03)
+  - name: Environments Are Built The Same Way
+    category: Operability
+    description: >-
+      Every environment is created by the same automated, hardened process with its own credentials,
+      and its settings are checked automatically, cloud storage and network permissions included.
+      (A02, API8)
+  - name: Critical Flows Are Threat Modeled
+    category: Business
+    description: >-
+      Sign-in, access control and the flows that move money or sensitive data have a recorded threat
+      model, and tests show each misuse it names is refused. (A06)
+  - name: Unexpected Errors Are Handled In One Place
+    category: Operability
+    description: >-
+      An error no Function expects reaches one common handler that logs it, alerts when it matters and
+      gives the caller a message revealing nothing internal. (A10)
+  - name: Resource Use Is Bounded
+    category: Performance
+    description: >-
+      Memory, processing time, storage and spend on paid neighbour Systems each have a limit, and
+      reaching one refuses work instead of failing the System. (API4, A10)
+  guardrails:
+  - name: Input Never Becomes Code
+    category: Data
+    description: >-
+      Caller input is never concatenated into a query, command, template or expression, only passed as
+      a parameter, and never written into a page or a log without being encoded for it. (A05, A09)
+  - name: No Caller-Supplied Destinations
+    category: Responsibility
+    description: >-
+      No Function fetches a URL, host or path taken from a caller, or follows a redirect to one it was
+      not configured for; outbound calls go only to the Interfaces its uses steps name.
+      (A01, API7, API10)
+  - name: Other Systems' Data Is Not Trusted
+    category: Data
+    description: >-
+      What a neighbour System returns is validated like caller input before it is used or stored.
+      (API10)
+  - name: State Held By Callers Is Not Trusted
+    category: Data
+    description: >-
+      Serialized objects, tokens or state that have been in a caller's hands are never used until their
+      integrity is verified, and never rebuilt into objects of the caller's choosing. (A08)
+  - name: Failures Close, Not Open
+    category: Consistency
+    description: >-
+      A check that cannot complete refuses; work interrupted by an error is undone, never left partly
+      applied or carried on from the middle. (A10, A09)
+  - name: All Traffic Is Encrypted
+    category: Data
+    description: >-
+      No call into, out of or between Components travels over an unencrypted channel, internal ones
+      included. (A04, API8, API10)
+  - name: Tenants Stay Apart
+    category: Data
+    description: >-
+      Where a System serves several tenants, no Function, query, cache or file mixes one tenant's data
+      with another's. (A06, A02)
+  - name: No Known-Vulnerable Dependencies
+    category: Operability
+    description: >-
+      No Component is released with a dependency that has a known, fixable vulnerability. (A03)
+  - name: Release Artifacts Are Verified
+    category: Operability
+    description: >-
+      Only artifacts built by the System's own access-controlled pipeline, from reviewed source and
+      trusted package sources, are deployed; nothing is installed from an unverified source at runtime.
+      (A03, A08)
+  - name: No Default Configuration In Production
+    category: Operability
+    description: >-
+      No default credentials, sample endpoints, unused features, debug modes or verbose error output
+      reach production. (A02, A07, API8)
+  - name: Production Data Stays In Production
+    category: Data
+    description: >-
+      Data from production is not used in another environment unless that environment is protected as
+      production is. (API9)
+  - name: Security Records Cannot Be Altered
+    category: Data
+    description: >-
+      Logged security events are append-only: neither the Functions they describe nor the people using
+      them can change or delete one. (A09)
+
+- name: OWASP API Security
+  category: Data
+  description: The OWASP API Security Top 10 as rules for every Interface an Actor is served by.
+  requirements:
+  - name: Every Caller Is Authenticated
+    category: Data
+    description: >-
+      Every operation not stated to be public needs an authenticated caller identity, established as
+      the binding's auth says, by a standard mechanism that checks a token was issued for this
+      Interface. (API2, A07)
+  - name: Sign-In Resists Guessing
+    category: Data
+    description: >-
+      Repeated failures to sign in, recover an account or enter a code are slowed and then blocked,
+      more strictly than ordinary rate limits, and weak or breached passwords are refused. (API2, A07)
+  - name: Sensitive Operations Ask Again
+    category: Data
+    description: >-
+      Multi-factor sign-in is available, and required for privileged callers; changing credentials or
+      contact details asks the caller to prove who they are again. (API2, A07)
+  - name: Sessions End
+    category: Data
+    description: >-
+      A session or token gets a new, unguessable identifier at sign-in, and stops working at sign-out,
+      after idling and after a stated lifetime. (A07, A01)
+  - name: Callers Are Rate Limited
+    category: Performance
+    description: >-
+      Each caller has limits on request rate, payload size and page size; a request over a limit is
+      refused, not queued without bound. (API4, A01)
+  - name: Requests Are Validated
+    category: Data
+    description: >-
+      The server checks every request against its declared shape — content type, types, lengths, ranges
+      — before a Function acts on it, and refuses what does not match. (API4, API8, A05)
+  - name: Abusable Flows Resist Automation
+    category: Business
+    description: >-
+      Business flows that do harm when run in bulk, such as buying scarce stock or posting, are named,
+      and each limits or detects automated use. (API6, A06)
+  guardrails:
+  - name: Access Is Denied By Default
+    category: Data
+    description: >-
+      No operation runs because a check was missing: one shared server-side mechanism refuses every
+      caller whose role was not explicitly granted it. (API5, A01)
+  - name: Objects Are Checked Against The Caller
+    category: Data
+    description: >-
+      An operation never reads or changes an object only because its identifier was supplied; it
+      first establishes that this caller may reach it. (API1, A01)
+  - name: Only Declared Fields Cross
+    category: Data
+    description: >-
+      A response, an error included, carries no field beyond its declared shape, and a request changes
+      no field it does not declare. (API3, API8)
+  - name: Only Exposed Functions Are Reachable
+    category: Responsibility
+    description: >-
+      Nothing outside the Interface's exposes is reachable through it: no debug, admin or
+      undocumented operations, no unused methods, no file or directory listing. (API5, API8, A01)
+  - name: Sign-In Reveals No Accounts
+    category: Data
+    description: >-
+      Sign-in, registration and recovery never answer differently for an account that exists and one
+      that does not. (A07)
+  - name: Sensitive Responses Are Not Cached
+    category: Data
+    description: >-
+      A response carrying sensitive data is never kept by a browser, proxy or shared cache. (A04)
+  - name: Browsers Are Told What To Trust
+    category: Data
+    description: >-
+      Where browsers call the Interface, no origin outside a stated list may, and no page is served
+      without the security headers that restrict scripts, framing and transport. (A02, API8)

@@ -152,7 +152,7 @@ test("a provider answers the scoping skill, reading only this System, and the an
   const sent: Msg[][] = [];
   const provider: Provider = { kind: "anthropic", model: "m", complete: async (_s, m) => { sent.push(JSON.parse(JSON.stringify(m))); return turns.shift()!; } };
   const r = await A.runAssistantSkill({ systemId: s.id, skill: "contour-workshop", request: "x", ask: true },
-    { env: { CONTOUR_SKILLS_DIR: new URL("../../../skills/.claude/skills", import.meta.url).pathname }, provider });
+    { env: { CONTOUR_SKILLS_DIR: new URL("../../../skills/.agents/skills", import.meta.url).pathname }, provider });
   assert.equal(r.outcome, "Answered");
   const a = r as Extract<typeof r, { outcome: "Answered" }>;
   assert.equal(a.answer, "Touches Customer.");
@@ -181,7 +181,7 @@ test("a missing skill file falls back to the prompt to copy", { skip }, async ()
 
 test("when the provider refuses, is too small or is down, the run says so and offers the prompt to copy", { skip }, async () => {
   const s = await sys();
-  const skills = { CONTOUR_SKILLS_DIR: new URL("../../../skills/.claude/skills", import.meta.url).pathname };
+  const skills = { CONTOUR_SKILLS_DIR: new URL("../../../skills/.agents/skills", import.meta.url).pathname };
   const { ProviderRefused, ProviderTooLarge, ProviderUnavailable } = await import("../src/core/errors.js");
   for (const [err, outcome] of [[new ProviderRefused(), "Refused"], [new ProviderTooLarge(), "Too Large"], [new ProviderUnavailable(), "Provider Unavailable"]] as const) {
     const provider: Provider = { kind: "anthropic", model: "m", complete: async () => { throw err; } };

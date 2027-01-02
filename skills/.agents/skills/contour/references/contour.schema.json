@@ -1,0 +1,729 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mykhailo-kulish.github.io/contour/contour.schema.json",
+  "title": "Contour model",
+  "description": "A Contour specification in the framework's structured-record style (Section 3) with a nested ownership hierarchy: Components nest under their System (groups), and the elements a Component owns — interfaces, functions, dataObjects, events — nest under that Component. Each Interface serves one caller (an Actor, or the reserved word `System` for this System's own Components) and exposes the Component's Functions with their operation, request and responses. Actors are top-level. Requirement and Guardrail definitions (Section 3.6) are top-level and referenced by name; Bundles (Section 3.6) group them and are referenced by name from `bundles`. A depended-on System is a top-level half-open `Neighbour` (Section 3.7). Cross-boundary edges (groups, uses, consumes, references, depends-on) and Function steps are inline by name. No IDs. Field names are camelCase, except the `depends-on` edge key, which keeps the paper's hyphenated relationship-verb spelling.",
+  "type": "object",
+  "additionalProperties": false,
+  "minProperties": 1,
+  "properties": {
+    "System": {
+      "description": "The business-capability grouping and root of the ownership tree. A model has at most one System in this style; given as a single element or a one-item list.",
+      "oneOf": [
+        {"$ref": "#/$defs/system"},
+        {
+          "type": "array",
+          "items": {"$ref": "#/$defs/system"},
+          "minItems": 1
+        }
+      ]
+    },
+    "Actor": {
+      "description": "A person, organization or external system the System serves, with distinct access (Section 3). Actors only use the System; they are never called by it. Top-level because they sit outside the Component boundary. Which Interfaces it uses is derived from the Interfaces that serve it. Given as a single element or a list.",
+      "oneOf": [
+        {"$ref": "#/$defs/actor"},
+        {
+          "type": "array",
+          "items": {"$ref": "#/$defs/actor"},
+          "minItems": 1
+        }
+      ]
+    },
+    "Requirement": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/definition"},
+      "minItems": 1,
+      "description": "Record-tier Requirement definitions (Section 3.6), referenced by name from the requirements list of the elements they apply to."
+    },
+    "Guardrail": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/definition"},
+      "minItems": 1,
+      "description": "Record-tier Guardrail definitions (Section 3.6), referenced by name from the guardrails list of the elements they bound."
+    },
+    "Bundle": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/bundle"},
+      "minItems": 1,
+      "description": "Bundles (Section 3.6): a System's own, grouping its Requirements and Guardrails by name, or global ones whose members are written inline (the library in `bundles/`). A model refers to a global Bundle by name from `bundles`; the library is loaded alongside it, never copied in."
+    },
+    "Neighbour": {
+      "description": "A System this model depends on, drawn half-open (Section 3.7): only the Events, Functions (name and outcomes) and Interfaces this model touches. A neighbour's Interface serves this System as its Actor, which is what lets a cross-System `uses` step resolve. The neighbour's own model holds everything else; the two meet at that Interface. Given as a single Neighbour or a list.",
+      "oneOf": [
+        {"$ref": "#/$defs/neighbour"},
+        {
+          "type": "array",
+          "items": {"$ref": "#/$defs/neighbour"},
+          "minItems": 1
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Plain-language element name (Section 3.5); the stable identifier other elements reference by."
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Required plain-language sentence or two — what this element is (Section 3.3)."
+    },
+    "xNotes": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Optional, non-normative notes about an element for LLMs and developers — source repository and revision, code locations (`sources`: file, symbol, lines), measured `cyclomaticComplexity`, schema-registry and documentation links, `tests`, `findings`, free-text `notes`. A free-form map: any keys are allowed. It creates no relationship, appears in no diagram, takes no part in the consistency checks, and never changes a verification verdict — anything the model depends on belongs in a Requirement, Guardrail, outcome or `behavior`. Carries no secrets. Every element (and Requirement/Guardrail definition) may hold one; any other `x-*` key is likewise accepted as an uninterpreted extension."
+    },
+    "nameList": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 1,
+      "uniqueItems": true,
+      "description": "A list of element or definition names referenced inline."
+    },
+    "requirements": {
+      "$ref": "#/$defs/nameList",
+      "description": "Names of Requirement definitions this element must satisfy (Section 3.6)."
+    },
+    "guardrails": {
+      "$ref": "#/$defs/nameList",
+      "description": "Names of Guardrail definitions this element must stay inside (Section 3.6)."
+    },
+    "bundles": {
+      "$ref": "#/$defs/nameList",
+      "description": "Names of Bundles applied whole to this element (Section 3.6): every Requirement and Guardrail a Bundle holds, and in every Bundle it includes, binds as if listed here, each by its kind. A Bundle is a System Bundle of this System or a global Bundle; a name that is neither is a contradiction."
+    },
+    "rationale": {
+      "$ref": "#/$defs/nameList",
+      "description": "Why this Component or Interface exists (Section 3.7): the Actor uses, Requirements, Guardrails, principles, or allocation that justify this lifecycle boundary or this channel. Bottom-up it is recovered from the code's shape; a Component or Interface whose rationale cannot be recovered is itself a finding (a missing Requirement or a design worth questioning), not a reason to invent one."
+    },
+    "shape": {
+      "description": "A shape in the core type notation (Section 3.3): a type expression such as \"uuid\", \"string?\", \"Order.Line Item[1..]\", \"enum(a, b)\" or \"Order { id, status }\", or an inline mapping of field names to shapes.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {"$ref": "#/$defs/shape"}
+        }
+      ]
+    },
+    "schemaField": {
+      "description": "The shape of a Data Object's fields or an Event's payload (Section 3.3): an inline shape in the core type notation, or a string link to an existing spec (AsyncAPI/JSON Schema/Avro).",
+      "$ref": "#/$defs/shape"
+    },
+    "firstStep": {
+      "description": "The first entry of a Function's steps. Besides an ordinary step it may be `consumes`, naming an Event another Component produces — the Function is started by that Event (Section 3.4).",
+      "oneOf": [
+        {"$ref": "#/$defs/step"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["consumes"],
+          "properties": {
+            "consumes": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
+    "step": {
+      "description": "One entry of a Function's steps (Section 3.3): exactly one step verb naming its target, plus `becomes` on a `calls` or `uses` step.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "calls": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A Function of the same Component."
+        },
+        "uses": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A Function of another Component, as \"Interface / Function\" — the Interface must serve `System` (within this System) or the calling System by name (across two) and expose the target.",
+          "pattern": "^.+ / .+$"
+        },
+        "reads": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A Data Object of the same Component."
+        },
+        "modifies": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A Data Object of the same Component."
+        },
+        "produces": {
+          "type": "string",
+          "minLength": 1,
+          "description": "An Event of the same Component."
+        },
+        "becomes": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Maps the callee's outcomes to this Function's alternatives (Section 3.3). An outcome that doesn't become anything continues the main path. On a `uses` step it must map `Unreachable`."
+        }
+      },
+      "oneOf": [
+        {
+          "required": ["calls"],
+          "not": {
+            "anyOf": [
+              {
+                "required": ["uses"]
+              },
+              {
+                "required": ["reads"]
+              },
+              {
+                "required": ["modifies"]
+              },
+              {
+                "required": ["produces"]
+              }
+            ]
+          }
+        },
+        {
+          "required": ["uses", "becomes"],
+          "properties": {
+            "becomes": {
+              "required": ["Unreachable"]
+            }
+          },
+          "not": {
+            "anyOf": [
+              {
+                "required": ["calls"]
+              },
+              {
+                "required": ["reads"]
+              },
+              {
+                "required": ["modifies"]
+              },
+              {
+                "required": ["produces"]
+              }
+            ]
+          }
+        },
+        {
+          "required": ["reads"],
+          "not": {
+            "anyOf": [
+              {
+                "required": ["calls"]
+              },
+              {
+                "required": ["uses"]
+              },
+              {
+                "required": ["modifies"]
+              },
+              {
+                "required": ["produces"]
+              },
+              {
+                "required": ["becomes"]
+              }
+            ]
+          }
+        },
+        {
+          "required": ["modifies"],
+          "not": {
+            "anyOf": [
+              {
+                "required": ["calls"]
+              },
+              {
+                "required": ["uses"]
+              },
+              {
+                "required": ["reads"]
+              },
+              {
+                "required": ["produces"]
+              },
+              {
+                "required": ["becomes"]
+              }
+            ]
+          }
+        },
+        {
+          "required": ["produces"],
+          "not": {
+            "anyOf": [
+              {
+                "required": ["calls"]
+              },
+              {
+                "required": ["uses"]
+              },
+              {
+                "required": ["reads"]
+              },
+              {
+                "required": ["modifies"]
+              },
+              {
+                "required": ["becomes"]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "effect": {
+      "description": "One thing an alternative ending does instead of the main path (Section 3.3): a single step verb, without `becomes`.",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "calls": {
+          "type": "string",
+          "minLength": 1
+        },
+        "uses": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^.+ / .+$",
+          "description": "A Function of another Component, as \"Interface / Function\"."
+        },
+        "reads": {
+          "type": "string",
+          "minLength": 1
+        },
+        "modifies": {
+          "type": "string",
+          "minLength": 1
+        },
+        "produces": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "alternative": {
+      "description": "A non-main ending of a Function (Section 3.3): one plain-language sentence saying what happened — it leaves nothing changed — or, when the ending does something, `when` plus `effects`.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["when"],
+          "properties": {
+            "when": {
+              "type": "string",
+              "minLength": 1
+            },
+            "effects": {
+              "type": "array",
+              "minItems": 1,
+              "items": {"$ref": "#/$defs/effect"}
+            }
+          }
+        }
+      ]
+    },
+    "callerKey": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The caller an Interface serves: the name of an Actor, or the reserved word `System` for this System's own Components reaching one another (Section 3.3). A caller that is another System is never `System` — it is an Actor, by name. That an Actor name refers to an existing Actor is checked outside JSON Schema."
+    },
+    "response": {
+      "description": "What a caller gets back for one outcome (Section 3.3): a code alone, or a code and a body. Code values are defined by the contract's binding.",
+      "oneOf": [
+        {
+          "type": ["string", "integer"]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code"],
+          "properties": {
+            "code": {
+              "type": ["string", "integer"]
+            },
+            "body": {"$ref": "#/$defs/shape"}
+          }
+        }
+      ]
+    },
+    "exposure": {
+      "description": "How one Function is reached through an Interface (Section 3.3).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["operation", "responses"],
+      "properties": {
+        "operation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the caller invokes, in the style's own terms (e.g. \"GET /{id}\", \"GetOrder\"); format defined by the binding."
+        },
+        "request": {
+          "$ref": "#/$defs/shape",
+          "description": "What the caller sends, in the core type notation. It may reference the Component's own Data Objects, nested types and projections only."
+        },
+        "responses": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {"$ref": "#/$defs/response"},
+          "description": "Every outcome of the Function — its result and each alternative — mapped to what the caller gets back. Coverage is checked outside JSON Schema."
+        }
+      }
+    },
+    "interface": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
+      "required": ["name", "description", "serves", "binding", "exposes"],
+      "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
+        "name": {"$ref": "#/$defs/name"},
+        "description": {"$ref": "#/$defs/description"},
+        "serves": {"$ref": "#/$defs/callerKey"},
+        "binding": {
+          "type": "object",
+          "required": ["style"],
+          "additionalProperties": true,
+          "properties": {
+            "style": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The style whose binding interprets every other key in this block (e.g. OpenAPI, gRPC, MCP, Web UI)."
+            }
+          },
+          "description": "The Interface's technology (Section 3.3). Contour defines only `style`; every other key is defined by that style's binding."
+        },
+        "exposes": {
+          "oneOf": [
+            {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {"$ref": "#/$defs/exposure"}
+            },
+            {"$ref": "#/$defs/nameList"}
+          ],
+          "description": "The Component's Functions this Interface makes reachable: keyed by Function name with operation, request and responses, or — for a binding whose conventions cover them, such as a Web UI — a plain list of Function names."
+        },
+        "requirements": {"$ref": "#/$defs/requirements"},
+        "guardrails": {"$ref": "#/$defs/guardrails"},
+        "bundles": {"$ref": "#/$defs/bundles"},
+        "rationale": {"$ref": "#/$defs/rationale"}
+      },
+      "description": "An Interface (Section 3): a channel on its System's boundary through which one caller reaches the Component. It declares no owning Component — it sits on whichever Component performs the Functions it exposes. A Function is external exactly when some Interface exposes it."
+    },
+    "system": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
+      "required": ["name", "description"],
+      "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
+        "name": {"$ref": "#/$defs/name"},
+        "description": {"$ref": "#/$defs/description"},
+        "requirements": {"$ref": "#/$defs/requirements"},
+        "guardrails": {"$ref": "#/$defs/guardrails"},
+        "bundles": {"$ref": "#/$defs/bundles"},
+        "components": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/component"},
+          "description": "The System's Components."
+        },
+        "functions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/function"},
+          "description": "The System's Functions. Which Component performs each is the Component's `performs`."
+        },
+        "dataObjects": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/dataObject"},
+          "description": "The System's Data Objects. Which Component owns each is the Component's `owns`."
+        },
+        "events": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/event"},
+          "description": "The System's Events. Which Component produces each is the Component's `produces`."
+        },
+        "interfaces": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/interface"},
+          "description": "The System's Interfaces; each serves one caller and sits on the Component that performs what it exposes."
+        }
+      },
+      "description": "The System and everything in it, as flat lists (v0.5): Components, Functions, Data Objects, Events and Interfaces are each a list here, and which Component performs, owns or produces what is stated on the Component, not by nesting. Requirements, Guardrails and Bundles listed here bind the System, and its Guardrails bind everything in it (Section 3.6)."
+    },
+    "actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
+      "required": ["name", "description"],
+      "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
+        "name": {"$ref": "#/$defs/name"},
+        "description": {"$ref": "#/$defs/description"},
+        "requirements": {"$ref": "#/$defs/requirements"},
+        "guardrails": {"$ref": "#/$defs/guardrails"},
+        "bundles": {"$ref": "#/$defs/bundles"},
+        "uses": {
+          "$ref": "#/$defs/nameList",
+          "description": "The Functions this Actor uses (the need). Each must be exposed by an Interface serving the Actor; the checker reports a difference either way as a gap."
+        }
+      },
+      "description": "A person, organization or other System the System serves, with distinct access. An Actor's Requirements, Guardrails and Bundles also bind every Interface that serves it, and go no further (Section 3.6)."
+    },
+    "component": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
+      "required": ["name", "description"],
+      "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
+        "name": {"$ref": "#/$defs/name"},
+        "description": {"$ref": "#/$defs/description"},
+        "requirements": {"$ref": "#/$defs/requirements"},
+        "guardrails": {"$ref": "#/$defs/guardrails"},
+        "bundles": {"$ref": "#/$defs/bundles"},
+        "rationale": {"$ref": "#/$defs/rationale"},
+        "performs": {"$ref": "#/$defs/nameList", "description": "Names of the Functions this Component performs. A Function has exactly one performer."},
+        "owns": {"$ref": "#/$defs/nameList", "description": "Names of the Data Objects this Component owns: the single home of each."},
+        "produces": {"$ref": "#/$defs/nameList", "description": "Names of the Events this Component produces. An Event has one producer."}
+      },
+      "description": "The implementation of part of a System, with one lifecycle (Section 3). Its Guardrails and Bundles' Guardrails bind what it performs, owns and produces, and the Interfaces on it (Section 3.6)."
+    },
+    "function": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
+      "required": ["name", "description", "result"],
+      "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
+        "name": {"$ref": "#/$defs/name"},
+        "description": {"$ref": "#/$defs/description"},
+        "steps": {
+          "type": "array",
+          "minItems": 0,
+          "prefixItems": [
+            {"$ref": "#/$defs/firstStep"}
+          ],
+          "items": {"$ref": "#/$defs/step"},
+          "description": "The main path, in order (Section 3.3). The diagram's edges for these verbs are a derived summary of it."
+        },
+        "result": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The name of the ending the main path reaches."
+        },
+        "alternatives": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {"$ref": "#/$defs/alternative"},
+          "description": "Every other way the Function can end, keyed by outcome name."
+        },
+        "behavior": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Business rules the steps and endings don't express."
+        },
+        "requirements": {"$ref": "#/$defs/requirements"},
+        "guardrails": {"$ref": "#/$defs/guardrails"},
+        "bundles": {"$ref": "#/$defs/bundles"}
+      },
+      "description": "A Function (Section 3), in business terms only. It is external when an Interface of its Component exposes it, private otherwise; it declares no inputs and carries nothing technical."
+    },
+    "dataObject": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
+      "required": ["name", "description"],
+      "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
+        "name": {"$ref": "#/$defs/name"},
+        "description": {"$ref": "#/$defs/description"},
+        "requirements": {"$ref": "#/$defs/requirements"},
+        "guardrails": {"$ref": "#/$defs/guardrails"},
+        "bundles": {"$ref": "#/$defs/bundles"},
+        "schema": {"$ref": "#/$defs/schemaField"}
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
+      "required": ["name", "description"],
+      "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
+        "name": {
+          "$ref": "#/$defs/name",
+          "description": "Event name, in the past tense (Section 3.5), e.g. \"Order Placed\"."
+        },
+        "description": {"$ref": "#/$defs/description"},
+        "requirements": {"$ref": "#/$defs/requirements"},
+        "guardrails": {"$ref": "#/$defs/guardrails"},
+        "bundles": {"$ref": "#/$defs/bundles"},
+        "schema": {"$ref": "#/$defs/schemaField"}
+      }
+    },
+    "category": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Optional, shared by Requirements and Guardrails (Section 3.6). Recommended: Business, Responsibility, Data, Consistency, Compatibility, Performance, Operability, Compliance. Any other word is accepted; it is never checked."
+    },
+    "status": {
+      "enum": ["active", "deprecated"],
+      "default": "active",
+      "description": "A deprecated definition or Bundle still applies; it is reported as a gap wherever it is in an effective set (Section 3.6)."
+    },
+    "definition": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
+      "required": ["name", "description"],
+      "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
+        "name": {"$ref": "#/$defs/name"},
+        "description": {"$ref": "#/$defs/description"},
+        "category": {"$ref": "#/$defs/category"},
+        "status": {"$ref": "#/$defs/status"}
+      },
+      "description": "A record-tier Requirement or Guardrail definition (Section 3.6): a name and a description, referenced by name from the elements it applies to, or held by a Bundle. Its home is this System (a top-level Requirement or Guardrail) or a global Bundle (an inline member). Never drawn as a diagram element."
+    },
+    "bundle": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
+      "required": ["name"],
+      "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
+        "name": {"$ref": "#/$defs/name"},
+        "description": {"$ref": "#/$defs/description"},
+        "category": {"$ref": "#/$defs/category"},
+        "status": {"$ref": "#/$defs/status"},
+        "bundles": {
+          "$ref": "#/$defs/nameList",
+          "description": "Names of the Bundles this one includes: applied whole with it, so a rule shared by related Bundles lives once, in a small Bundle they include. No cycles. A global Bundle includes only global Bundles; a System Bundle may include its System's other Bundles and any global Bundle."
+        },
+        "requirements": {
+          "type": "array",
+          "items": {"oneOf": [{"$ref": "#/$defs/name"}, {"$ref": "#/$defs/definition"}]},
+          "description": "A System Bundle lists the names of this System's own Requirements. A global Bundle holds its Requirements inline, as definitions: that is their only home. A Bundle uses one form or the other, never both."
+        },
+        "guardrails": {
+          "type": "array",
+          "items": {"oneOf": [{"$ref": "#/$defs/name"}, {"$ref": "#/$defs/definition"}]},
+          "description": "A System Bundle lists the names of this System's own Guardrails. A global Bundle holds its Guardrails inline, as definitions. A Bundle uses one form or the other, never both."
+        }
+      },
+      "description": "A named set of Requirements and Guardrails, applied whole wherever an element lists it in `bundles`, together with every Bundle it includes (Section 3.6). A global Bundle (inline members) belongs to no System and applies nowhere until an element references it; a System Bundle groups its System's own definitions. Never drawn as a diagram element."
+    },
+    "neighbourFunction": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
+      "required": ["name"],
+      "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
+        "name": {"$ref": "#/$defs/name"},
+        "description": {"$ref": "#/$defs/description"},
+        "result": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The name of the ending the main path reaches — enough for a cross-System `uses` step's `becomes` to resolve against."
+        },
+        "alternatives": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {"$ref": "#/$defs/alternative"},
+          "description": "Every other way this neighbour Function can end, keyed by outcome name. Only the outcomes this model's `uses`/`becomes` steps need resolve."
+        }
+      },
+      "description": "A Function of a neighbouring System, half-open: name and the outcomes this model touches, not its full internal record (Section 3.7)."
+    },
+    "neighbourInterface": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
+      "required": ["name", "serves", "exposes"],
+      "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
+        "name": {"$ref": "#/$defs/name"},
+        "description": {"$ref": "#/$defs/description"},
+        "serves": {"$ref": "#/$defs/callerKey"},
+        "binding": {"$ref": "#/$defs/interface/properties/binding"},
+        "exposes": {"$ref": "#/$defs/interface/properties/exposes"}
+      },
+      "description": "An Interface of a neighbouring System, half-open: who it serves (this System, as its Actor) and which Functions it exposes. Its binding and description are the neighbour's own to hold."
+    },
+    "neighbourEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
+      "required": ["name"],
+      "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
+        "name": {"$ref": "#/$defs/name"},
+        "description": {"$ref": "#/$defs/description"},
+        "schema": {"$ref": "#/$defs/schemaField"}
+      },
+      "description": "An Event of a neighbouring System, half-open: its name, and its schema only if this model reads the payload."
+    },
+    "neighbour": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {"^x-": {}},
+      "required": ["name"],
+      "properties": {
+        "x-notes": {"$ref": "#/$defs/xNotes"},
+        "name": {
+          "$ref": "#/$defs/name",
+          "description": "The neighbouring System's name — what a cross-System `uses` step names across two Systems."
+        },
+        "description": {"$ref": "#/$defs/description"},
+        "interfaces": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/neighbourInterface"},
+          "description": "The Interfaces this neighbour offers that this model reaches; each serves this System as its Actor (Section 3.7)."
+        },
+        "functions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/neighbourFunction"},
+          "description": "The neighbour's Functions this model touches, half-open: name and outcomes only."
+        },
+        "events": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/neighbourEvent"},
+          "description": "The neighbour's Events this model touches (produces for this model to consume, or consumes from it)."
+        }
+      },
+      "description": "The half-open view of a depended-on System (Section 3.7): only what this model touches. The neighbour's own model holds the rest."
+    }
+  }
+}

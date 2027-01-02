@@ -115,54 +115,76 @@ skills/                     the checker and agent skills that apply Contour
   python3 skills/contour-check.py engine/contour-engine.yaml
   ```
 
-Three agent skills, with the same text for every agent, and one hook for
-**Kiro** and **Claude Code**:
+Four agent skills, one text for every agent, in
+[`skills/.agents/skills`](skills/.agents/skills):
 
-- **`contour-reverse`** — reverse-engineers a Contour record from a
-  codebase (the bottom-up direction), writing it to a local YAML model
-  or into a running contour-engine through its MCP tools.
-- **`contour-verify`** — verifies a codebase against an existing record:
-  structure, behavior, and every referenced Requirement and Guardrail.
-- **`contour-workshop`** — carries a business-language change through the
-  record into the code: scopes it against the existing record, drafts the
-  change as a record delta (a Change Set on the engine) for you to approve,
-  commits it, then derives the code plan and tests from the delta and checks
-  the result. The record is amended first; code never leads it.
-- **autoload hook** — loads `contour.md` into the agent's context, once
-  per session, when a prompt asks to model, verify or change a system with
-  Contour.
+- [`contour-reverse`](skills/.agents/skills/contour-reverse/SKILL.md) —
+  reverse-engineers a Contour record from a codebase (the bottom-up
+  direction), writing it to a local YAML model or into a running
+  contour-engine through its MCP tools.
+- [`contour-verify`](skills/.agents/skills/contour-verify/SKILL.md) —
+  verifies a codebase against an existing record: structure, behavior, and
+  every referenced Requirement and Guardrail.
+- [`contour-workshop`](skills/.agents/skills/contour-workshop/SKILL.md) —
+  carries a business-language change through the record into the code: scopes
+  it against the existing record, drafts the change as a record delta (a
+  Change Set on the engine) for you to approve, commits it, then derives the
+  code plan and tests from the delta and checks the result. The record is
+  amended first; code never leads it.
+- [`contour`](skills/.agents/skills/contour/SKILL.md) — the files the other
+  three rely on: `contour.md`, the schema, the checker and the global
+  Bundles. Install it with them.
 
-| | Kiro | Claude Code | Cursor, GitHub Copilot, Codex |
-|---|---|---|---|
-| `contour-reverse` | [`skills/.kiro/skills/contour-reverse`](skills/.kiro/skills/contour-reverse/SKILL.md) | [`skills/.claude/skills/contour-reverse`](skills/.claude/skills/contour-reverse/SKILL.md) | [`skills/.agents/skills/contour-reverse`](skills/.agents/skills/contour-reverse/SKILL.md) |
-| `contour-verify` | [`skills/.kiro/skills/contour-verify`](skills/.kiro/skills/contour-verify/SKILL.md) | [`skills/.claude/skills/contour-verify`](skills/.claude/skills/contour-verify/SKILL.md) | [`skills/.agents/skills/contour-verify`](skills/.agents/skills/contour-verify/SKILL.md) |
-| `contour-workshop` | [`skills/.kiro/skills/contour-workshop`](skills/.kiro/skills/contour-workshop/SKILL.md) | [`skills/.claude/skills/contour-workshop`](skills/.claude/skills/contour-workshop/SKILL.md) | [`skills/.agents/skills/contour-workshop`](skills/.agents/skills/contour-workshop/SKILL.md) |
-| autoload hook | [`skills/.kiro/hooks/contour-autoload-spec.json`](skills/.kiro/hooks/contour-autoload-spec.json) | [`skills/.claude/settings.json`](skills/.claude/settings.json) → [`hooks/contour-autoload-spec.py`](skills/.claude/hooks/contour-autoload-spec.py) | none; the skills ask the agent to read `contour.md` |
-| install | copy `skills/.kiro` into the workspace's `.kiro` folder | copy `skills/.claude` into the project's `.claude` folder, merging `settings.json` if one exists | copy the folders in `skills/.agents/skills` into the project's `.agents/skills` folder |
+#### Install the skills
 
-Whichever edition you install, also copy `contour.md`, `contour.schema.json`
-and `skills/contour-check.py` into the project root, where the skills expect
-them. If the model names global Bundles, copy `bundles/` too and run
-`python3 contour-check.py MODEL.yaml --bundles bundles`.
-
-Install one edition per project: Cursor and GitHub Copilot also read
-`.claude/skills`, so with both installed they may list each skill twice. The
-Cursor, Copilot and Codex edition follows those tools' documented skill
-folder; it has not yet been tried in each of them.
-
-The three skill folders are identical, and CI fails if they differ. Edit the
-skills in `skills/.claude/skills`, then copy them to the other two:
+From the project you want to use Contour in (needs Node.js):
 
 ```bash
-for e in .kiro .agents; do cp -r skills/.claude/skills/. skills/$e/skills/; done
+npx skills add mykhailo-kulish/contour
 ```
 
-The skills name the engine's MCP tools plainly (`store_element`); each agent
-adds its own prefix. In Claude Code they run when a request matches
-their description, or directly as `/contour-reverse`,
-`/contour-verify` and `/contour-workshop`. Both hooks look for a local `contour.md` in this order — the project root,
-the hook's own folder, then each skill's `references/` folder and the skill
-folder — and say so when none is found.
+The [`skills`](https://github.com/vercel-labs/skills) tool asks which skills
+and which agents; choose all four skills. It puts one copy in
+`.agents/skills` and links it into the folder of an agent that does not read
+that one, such as `.claude/skills` for Claude Code.
+
+To install by hand, copy the four folders into the one your agent reads:
+
+| Agent | Project folder |
+|---|---|
+| Cursor, GitHub Copilot, Codex | `.agents/skills` |
+| Claude Code | `.claude/skills` |
+| Kiro | `.kiro/skills` |
+
+Use the manual route for the Kiro IDE: its documentation mentions
+`.agents/skills` only for the CLI. The skills have not yet been tried in
+Cursor, Copilot or Codex.
+
+The skills run when a request matches their description. In Claude Code you
+can also call them directly, as `/contour-reverse`, `/contour-verify` and
+`/contour-workshop`.
+
+#### Optional: the autoload hook
+
+For Kiro and Claude Code, a hook loads `contour.md` into the agent's context,
+once per session, when a prompt asks to model, verify or change a system with
+Contour. Without it the skills ask the agent to read the file. The `skills`
+tool does not install hooks; copy them by hand:
+
+- **Kiro** — copy [`skills/.kiro/hooks`](skills/.kiro/hooks) into the
+  workspace's `.kiro` folder.
+- **Claude Code** — copy [`skills/.claude/hooks`](skills/.claude/hooks) and
+  [`skills/.claude/settings.json`](skills/.claude/settings.json) into the
+  project's `.claude` folder, merging `settings.json` if one exists.
+
+Both look for `contour.md` in the project root, then the hook's own folder,
+then the installed skills.
+
+#### Changing the framework files
+
+The `contour` skill holds copies of `contour.md`, `contour.schema.json`,
+`skills/contour-check.py` and `bundles/`. Edit the originals, then run
+`skills/sync-contour-skill.sh`; CI fails when the copies are out of date.
 
 ## The contour-engine
 

@@ -1,0 +1,20 @@
+# Contour v0.7 global Bundle: Clean Core.
+# The rules Domain-Driven Design and Hexagonal Architecture share, written once
+# and included by both (Section 3.6, Bundles). Attach it on its own to a System
+# or Component that wants a technology-free core without either full style.
+
+Bundle:
+- name: Clean Core
+  category: Responsibility
+  description: The core holds the business; everything technical stays outside it.
+  guardrails:
+  - name: Dependencies Point Inward
+    category: Responsibility
+    description: >-
+      Code implementing Functions and Data Objects depends on no framework, database, transport or
+      client library; those depend on it.
+  - name: Adapters Hold No Business Rules
+    category: Business
+    description: >-
+      Code that reaches the outside — controllers, consumers, clients, repositories — authenticates,
+      translates and delegates; it makes no business decision of its own.

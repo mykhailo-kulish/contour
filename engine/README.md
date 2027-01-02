@@ -151,7 +151,7 @@ Configure it per deployment (never in the model); credentials never reach the br
 | `CONTOUR_ASSISTANT_MODEL` | the provider's model id (required with a provider) |
 | `ANTHROPIC_API_KEY` | for `anthropic` (`CONTOUR_ANTHROPIC_BASE_URL` points it at a gateway) |
 | `AWS_REGION` and the AWS credential chain | for `bedrock` (role, profile, env keys or `AWS_BEARER_TOKEN_BEDROCK`) |
-| `CONTOUR_SKILLS_DIR`, `CONTOUR_SPEC_FILE` | where the skills (`…/skills/.claude/skills`) and `contour.md` are; default: this repository's. `docker-compose.yml` mounts them |
+| `CONTOUR_SKILLS_DIR`, `CONTOUR_SPEC_FILE` | where the skills (`…/skills/.agents/skills`) and `contour.md` are; default: this repository's. `docker-compose.yml` mounts them |
 
 A provider missing what it needs is treated as none, and the panel says why. Routes:
 `GET /bff/assistant/settings` and `POST /bff/assistant/run`. See
@@ -192,13 +192,10 @@ and its documentation, stored straight into the running engine. End to end:
    tools. Register it under the name `contour-engine` — see *Connecting an agent
    to the engine* below for the exact configuration per agent.
 
-3. **Make the Contour skills available in your agent.** Install `contour-reverse`
-   and `contour-verify` (and optionally the autoload hook) into your tool — see
-   the repository README's *Tools and skills* for the edition your agent uses
-   and how to install it. Optionally also make
-   [`../contour.md`](../contour.md) (the framework specification) available in the
-   agent's context; in Kiro and Claude Code the autoload hook does this for you when a
-   prompt asks to model or verify with Contour.
+3. **Make the Contour skills available in your agent.** From the project you want
+   to model, run `npx skills add mykhailo-kulish/contour`. The framework
+   specification comes with them. See the repository README's *Tools and skills*
+   for a manual install and for the optional autoload hook for Kiro and Claude Code.
 
 4. **Point `contour-reverse` at a codebase and its documentation.** Give the
    skill the source code to model and whatever business/product context exists —

@@ -25,6 +25,13 @@ context — this skill assumes the framework's vocabulary (seven elements, nine
 relationship verbs, two zoom levels, outcomes, bindings, Requirements,
 Guardrails and Bundles) and the schema's fields.
 
+**Where these files are.** The `contour` skill, installed beside this one, holds
+them: `../contour/references/contour.md`, `../contour/references/contour.schema.json`
+and `../contour/scripts/contour-check.py`, relative to this skill's folder. A copy
+in the project root takes precedence. Wherever this skill says `contour-check.py`,
+run it from where you found it. If they are in neither place, ask the user to
+install the `contour` skill.
+
 **Version note (v0.7).** Contour v0.7 added Bundles, one home per definition,
 Guardrail inheritance and `category`/`status` on definitions (`contour.md` §3.6).
 Verify grades against the v0.7 model: what binds an element is its **effective
@@ -71,7 +78,7 @@ Determine the source and load it fully before touching code:
   contradictions. A contradiction in the record is a dangling/own-goal finding to
   surface in the report (§5) — the specification itself is defective, independent
   of the code; its gaps mean the record is incomplete, which colours what "code
-  conforms" can even mean. If the checker isn't present alongside `contour.md`,
+  conforms" can even mean. If the checker isn't available,
   note that and proceed with the structural/consistency checks by hand. Parse the
   nested ownership (Components under `System.groups`;
   functions/interfaces/dataObjects/events under their Component; top-level Actors,
@@ -424,8 +431,8 @@ a hard failure, unless it hides a contradiction.
        its Function runs (`contour.md` §3.3 check 10);
    11. every name in `requirements`, `guardrails` and `bundles` resolves within
        the element's reach, and no Bundle includes itself, directly or through
-       the Bundles it includes (`contour.md` §3.3 check 11; give
-       `contour-check.py` the global Bundles with `--bundles <dir>`).
+       the Bundles it includes (`contour.md` §3.3 check 11; name a
+       Bundle library other than the generic one with `--bundles <dir>`).
 7. **Unverifiable / assumptions** — what couldn't be determined and why (vague
    obligation text, code not found, complexity unmeasured, a caller you couldn't
    classify as Actor vs `System`). State plainly; never convert an unchecked

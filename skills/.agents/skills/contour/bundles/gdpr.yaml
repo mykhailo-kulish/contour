@@ -1,0 +1,236 @@
+# Contour v0.7 global Bundles: GDPR.
+# Four Bundles, because their rules bind in four places (Section 3.6, How they apply):
+#   GDPR Personal Data — attach to every Data Object and Event that holds
+#     personal data, pseudonymised data included. Attached to a Component
+#     instead, its Guardrails reach everything the Component holds, but its
+#     Requirements bind only the Component as a whole and name no data.
+#   GDPR Special Category Data — attach instead of GDPR Personal Data, which it
+#     includes, where the data reveals health, ethnic origin, beliefs, political
+#     opinions, union membership, sex life or orientation, is genetic, identifies
+#     a person by biometrics, or concerns criminal convictions.
+#   GDPR Collection — attach to each Interface through which people give their
+#     personal data or their consent.
+#   GDPR System Obligations — attach to the System.
+# Written for a controller, who decides why and how data is used. A System run
+# only on a controller's behalf (a processor) helps the controller meet them.
+# Article numbers cite Regulation (EU) 2016/679; rule names and wording are
+# Contour's own, and are not legal advice. National law can add to or limit them.
+
+Bundle:
+- name: GDPR Personal Data
+  category: Compliance
+  description: What every piece of personal data must allow, and where it must not go.
+  bundles: [Encryption]                      # Art. 32 Security of processing
+  requirements:
+  - name: Personal Data Is Erasable
+    category: Compliance
+    description: >-
+      A data subject's personal data can be erased, with every copy the owning Component keeps: on
+      their request, or once no purpose or lawful basis for it remains. What the law or a legal
+      claim requires is kept for that use alone. (Art. 17)
+  - name: Personal Data Can Be Given To Its Subject
+    category: Compliance
+    description: >-
+      A data subject can get a copy of all personal data held about them, in a common electronic
+      form, with its purposes, recipients, retention and source. (Art. 15)
+  - name: Personal Data Can Be Exported
+    category: Compliance
+    description: >-
+      Data a person provided, used by automated means under consent or a contract, can be given to
+      them, or sent to another controller where feasible, in a structured, commonly used,
+      machine-readable form. (Art. 20)
+  - name: Personal Data Can Be Corrected
+    category: Compliance
+    description: >-
+      A data subject's inaccurate personal data can be corrected, and incomplete data completed, on
+      request; data that must be current is kept up to date. (Art. 5(1)(d), Art. 16)
+  - name: Use Of Personal Data Can Be Restricted
+    category: Compliance
+    description: >-
+      A data subject's personal data can be marked as restricted: it stays stored but is not
+      otherwise used without their consent, except for legal claims, to protect another person or
+      for important public interest, and they are told before the restriction ends. (Art. 18)
+  - name: Use Of Personal Data Can Be Objected To
+    category: Compliance
+    description: >-
+      Use for direct marketing stops whenever the data subject objects. Use based on legitimate
+      interests or a public task stops too, unless compelling grounds or a legal claim override the
+      objection. (Art. 21)
+  - name: Retention Period Is Defined
+    category: Data
+    description: >-
+      How long the data is kept, or what decides it, is stated, and data past that period is
+      deleted or anonymised. (Art. 5(1)(e))
+  - name: Purpose And Basis Are Recorded
+    category: Compliance
+    description: >-
+      Each purpose the data is used for is recorded with its lawful basis: consent, contract, legal
+      obligation, vital interests, public task or legitimate interests. (Art. 5(1)(b), Art. 5(2),
+      Art. 6(1))
+  guardrails:
+  - name: Collect Only What The Purpose Needs
+    category: Data
+    description: >-
+      No personal field is collected or kept that the recorded purpose does not need.
+      (Art. 5(1)(c), Art. 25(2))
+  - name: No Use Beyond The Recorded Purpose
+    category: Compliance
+    description: >-
+      Personal data is never used for a new purpose unless that purpose is compatible with the
+      first, consented to or set by law, and is recorded and told to the data subject beforehand.
+      (Art. 5(1)(b), Art. 6(4), Art. 13(3), Art. 14(4))
+  - name: Personal Data Is Reached Only By Those Who Need It
+    category: Compliance
+    description: >-
+      No person reaches personal data except on the controller's instructions and for work that
+      needs it, and none is open to the public by default without the data subject's own action.
+      (Art. 25(2), Art. 29, Art. 32(4))
+  - name: Personal Data Stays Out Of Logs And Test Data
+    category: Data
+    description: >-
+      Personal data that identifies someone directly does not appear in logs, metrics, error
+      messages or non-production environments; pseudonymised data there is still personal data.
+      (from Art. 5(1)(c), Art. 5(1)(f), Art. 25(1))
+  - name: No Transfer Without Safeguards
+    category: Compliance
+    description: >-
+      Personal data is not stored in, sent to or opened from a country outside the European
+      Economic Area unless an adequacy decision, an approved safeguard such as standard contractual
+      clauses, or a narrow legal exception covers it. (Art. 44, Art. 45, Art. 46, Art. 49)
+
+- name: GDPR Special Category Data
+  category: Compliance
+  description: What sensitive personal data and data on criminal convictions need besides.
+  bundles: [GDPR Personal Data]              # Every rule for personal data holds here too
+  requirements:
+  - name: Special Category Condition Is Recorded
+    category: Compliance
+    description: >-
+      Besides its lawful basis, the condition that lifts the ban on using the data is recorded,
+      such as explicit consent; data on criminal convictions names the law that authorises its use.
+      (Art. 9(2), Art. 10)
+  guardrails:
+  - name: No Special Category Use Without A Condition
+    category: Compliance
+    description: >-
+      Special category data is never used, or inferred from other data, unless a recorded condition
+      allows it. (Art. 9(1), Art. 10)
+  - name: No Automated Decision On Special Category Data
+    category: Compliance
+    description: >-
+      A decision made by automation alone that significantly affects a person never rests on
+      special category data without their explicit consent or a law of substantial public interest,
+      and safeguards for them. (Art. 22(4))
+
+- name: GDPR Collection
+  category: Compliance
+  description: What an Interface owes the people who give their data or consent through it.
+  requirements:
+  - name: People Are Told When Data Is Collected
+    category: Compliance
+    description: >-
+      When data is collected, the person is told in clear, plain language who collects it, why and
+      on what basis, who receives it, where it goes, how long it is kept, which rights they have
+      and whether they must give it. (Art. 12(1), Art. 13)
+  - name: Consent Is Asked Separately And Plainly
+    category: Compliance
+    description: >-
+      Where consent is the basis, it is asked for each purpose apart from other matters, given by a
+      clear action, and freely given: making a service depend on consent to use data it does not
+      need counts against that. (Art. 4(11), Art. 6(1)(a), Art. 7(2), Art. 7(4))
+  - name: Consent Can Be Shown And Withdrawn
+    category: Compliance
+    description: >-
+      Who consented to what, when and on which wording can be shown, and withdrawing is as easy as
+      consenting. (Art. 7(1), Art. 7(3))
+  - name: Children's Consent Comes From A Parent
+    category: Compliance
+    description: >-
+      Where an online service is offered directly to children and relies on consent, a child under
+      16, or the lower age national law sets, needs a parent to give or authorise it, and
+      reasonable efforts verify this. (Art. 8)
+  - name: The Right To Object Is Pointed Out
+    category: Compliance
+    description: >-
+      At the latest in the first communication, a person is told of their right to object, clearly
+      and apart from other information. (Art. 21(4))
+  guardrails:
+  - name: Privacy Is The Default
+    category: Compliance
+    description: >-
+      No optional collection, sharing or publication of personal data is switched on before the
+      person chooses it. (Art. 25(2), recital 32)
+
+- name: GDPR System Obligations
+  category: Compliance
+  description: What the System as a whole must be able to do for data subjects and the authority.
+  requirements:
+  - name: Processing Is Recorded
+    category: Compliance
+    description: >-
+      The System's processing of personal data — purposes, categories of people and data,
+      recipients, transfers abroad, retention and security measures — is recorded, kept current and
+      ready to show the authority. (Art. 30)
+  - name: Data Subject Requests Are Answered Within A Month
+    category: Compliance
+    description: >-
+      A request to access, export, correct, erase, restrict or object is easy to make, checked for
+      identity where in doubt, free unless plainly unfounded or excessive, and answered within one
+      month of receipt; a delay of up to two more months, or a refusal, is explained within that
+      month. (Art. 12(2), Art. 12(3), Art. 12(4), Art. 12(5), Art. 12(6))
+  - name: Recipients Learn Of Changes
+    category: Compliance
+    description: >-
+      When personal data is corrected, erased or restricted, every recipient it was sent to is
+      told, unless that is impossible or disproportionate; for data made public, reasonable steps
+      tell others who use it of an erasure. (Art. 17(2), Art. 19)
+  - name: People Are Told Of Data From Elsewhere
+    category: Compliance
+    description: >-
+      When personal data comes from another source, the person is told what is held, why and where
+      it came from within a month, or earlier at first contact with them or first disclosure,
+      unless the law excuses it. (Art. 14)
+  - name: Breaches Can Be Reported Within 72 Hours
+    category: Operability
+    description: >-
+      A personal-data breach can be detected and its scope established in time to notify the
+      supervisory authority within 72 hours of becoming aware of it, unless it is unlikely to put
+      people at risk; every breach is documented. (Art. 33(1), Art. 33(3), Art. 33(5))
+  - name: People Are Told Of Serious Breaches
+    category: Operability
+    description: >-
+      When a breach is likely to put people at high risk, those affected can be identified and told
+      without undue delay, in plain language, what happened and what to do, unless encryption or
+      later action has removed the risk; where telling each would take disproportionate effort, a
+      public notice does. (Art. 34)
+  - name: Processors Are Bound By Contract
+    category: Compliance
+    description: >-
+      Each neighbour System or provider that handles personal data on the controller's behalf gives
+      sufficient guarantees and is bound by a contract: documented instructions, confidentiality,
+      security, no sub-processor without authorisation, help with requests and breaches, audit, and
+      return or deletion at the end. (Art. 28)
+  - name: High-Risk Processing Is Assessed First
+    category: Compliance
+    description: >-
+      Before processing likely to put people at high risk, such as extensive profiling, large-scale
+      special category data or public monitoring, its impact is assessed and reduced; if the risk
+      stays high the authority is consulted. (Art. 35, Art. 36)
+  - name: Security Is Restorable And Tested
+    category: Operability
+    description: >-
+      Availability of and access to personal data can be restored in good time after an incident,
+      and the security measures, set according to risk, are tested regularly. (Art. 32(1))
+  guardrails:
+  - name: Personal Data Goes Only To Recorded Recipients
+    category: Compliance
+    description: >-
+      Personal data is sent to another System, processor or third party only if it is recorded as a
+      recipient for that purpose. (from Art. 5(2), Art. 28(3), Art. 30(1)(d))
+  - name: No Significant Decision By Automation Alone
+    category: Compliance
+    description: >-
+      No decision with legal or similarly significant effect on a person is made by automation
+      alone, profiling included, unless a contract needs it, a law authorises it or they explicitly
+      consent; they can then have a human review it, give their view and contest it. (Art. 22(1),
+      Art. 22(2), Art. 22(3))

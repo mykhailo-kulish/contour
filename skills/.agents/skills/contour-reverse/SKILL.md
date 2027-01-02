@@ -25,6 +25,13 @@ nine relationship verbs, two zoom levels, outcomes, bindings, Requirements,
 Guardrails and Bundles) and the schema's field names are normative and this skill
 assumes them.
 
+**Where these files are.** The `contour` skill, installed beside this one, holds
+them: `../contour/references/contour.md`, `../contour/references/contour.schema.json`
+and `../contour/scripts/contour-check.py`, relative to this skill's folder. A copy
+in the project root takes precedence. Wherever this skill says `contour-check.py`,
+run it from where you found it. If they are in neither place, ask the user to
+install the `contour` skill.
+
 **Version note (v0.7).** Contour v0.7 added Bundles, one home per definition,
 Guardrail inheritance and `category`/`status` on definitions (`contour.md` §3.6).
 Reverse attaches obligations by the v0.7 rules (§5.4). The schema and
@@ -802,15 +809,16 @@ in yet, with its top-down and bottom-up next step), and **exits non-zero only on
 contradictions** — a model with gaps and no contradictions still exits 0, which is
 exactly the v0.5 "incomplete is not invalid" rule. Treat a non-zero exit as a
 blocking finding to fix before declaring the record done; report the gaps as
-drift-to-fill (§8), not failures. If the checker isn't present in the repo (it
-ships as `contour-check.py` alongside `contour.md`), fall back to the hand-run
+drift-to-fill (§8), not failures. If the checker isn't available (see
+*Where these files are*), fall back to the hand-run
 §7.3 checks and say the automated check was unavailable. Prefer the checker over
 a hand pass whenever it is available — it is the same check the contour-engine
 runs, so the local and MCP paths agree. That includes `contour.md` §3.3 check 11
 (references resolve within reach, no Bundle cycles) and the v0.7 gaps (a
-deprecated definition in effect, a redundant reference). When the model names
-global Bundles, pass their folder with `--bundles <dir>`; without it the checker
-reports each such name as a gap it could not check.
+deprecated definition in effect, a redundant reference). The copy in the
+`contour` skill finds the generic global Bundles by itself; name any other library
+with `--bundles <dir>`. With no library the checker reports each global Bundle the
+model names as a gap it could not check.
 
 ### 7.2 MCP / contour-engine target
 
