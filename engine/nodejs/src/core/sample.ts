@@ -1,19 +1,37 @@
-// The sample model: loaded once, on first start, when the engine holds no System, so a new Console opens on
-// something to read instead of an empty screen. It is a small, believable Order Management System beside a
-// Payments System it depends on — complete enough to read, and deliberately unfinished in a few places (one
-// contradiction, a handful of gaps, a Bundle nothing applies, a draft Change Set, Components with and
-// without a recorded code baseline) so System Home has something to show.
+// The default example: loaded once, on first start, when the engine holds no System, so a new Console
+// opens on a complete model instead of an empty screen. The model itself is in sample/ as Contour v0.7
+// YAML (checked by skills/contour-check.py): Order Management, the Payments System it depends on, and a
+// small shared Bundle. This module loads those files and adds what a file cannot hold: one implemented,
+// one committed and one draft Change Set, and the code baselines of most Components.
 //
 // CONTOUR_SAMPLE_MODEL=0 turns it off. It never runs against a database that already holds a System.
+import fs from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { randomUUID } from "node:crypto";
+import { parse } from "yaml";
 import { query } from "./db.js";
 import * as svc from "./service.js";
 import * as cs from "./changeSets.js";
 import * as bun from "./bundles.js";
 
 const BY = "Contour sample model";
-type T = "System" | "Component" | "Interface" | "Function" | "DataObject" | "Event" | "Actor";
-const el = (name: string, elementType: T, systemId: string | null, record: Record<string, unknown>) =>
-  svc.storeElement({ element: { name, elementType: elementType as never, ...(systemId ? { systemId } : {}) }, record, changeNote: "Sample model", changedBy: BY });
+const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "sample");
+
+type Rec = Record<string, unknown>;
+type Named = Rec & { name: string };
+interface Doc {
+  System?: Rec & { name: string; functions?: Named[]; dataObjects?: Named[]; events?: Named[]; components?: Named[]; interfaces?: Named[] };
+  Actor?: Named[];
+  Requirement?: Definition[];
+  Guardrail?: Definition[];
+  Bundle?: Bundle[];
+}
+interface Definition { name: string; description: string; category?: string }
+interface Bundle { name: string; description: string; category?: string; requirements?: Array<string | Definition>; guardrails?: Array<string | Definition>; bundles?: string[] }
+
+const read = async (file: string) => parse(await fs.readFile(path.join(DIR, file), "utf8")) as Doc;
+const without = ({ name: _, ...rest }: Named): Rec => rest;
 
 export async function loadSampleModelIfEmpty(env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
   if (env.CONTOUR_SAMPLE_MODEL === "0") return false;
@@ -23,93 +41,92 @@ export async function loadSampleModelIfEmpty(env: NodeJS.ProcessEnv = process.en
   return true;
 }
 
+// The shared library: each Bundle with the definitions it is the home of. One already stored is left as it is.
+async function loadShared(file: string) {
+  for (const b of (await read(file)).Bundle ?? []) {
+    if (await bun.retrieveBundle(b.name).then(() => true, () => false)) continue;
+    const bundle = await bun.storeBundle({ name: b.name, description: b.description, category: b.category }, { changedBy: BY });
+    const opts = (d: Definition) => ({ home: { bundleId: bundle.id }, category: d.category, changedBy: BY }) as never;
+    for (const d of (b.requirements ?? []) as Definition[]) await svc.storeRequirement(randomUUID(), d.name, d.description, opts(d));
+    for (const d of (b.guardrails ?? []) as Definition[]) await svc.storeGuardrail(randomUUID(), d.name, d.description, opts(d));
+  }
+}
+
+// One System file: definitions and Bundles first, so every name an element lists already resolves.
+async function loadSystem(file: string): Promise<{ systemId: string; ids: Map<string, string>; records: Map<string, Rec> }> {
+  const doc = await read(file);
+  const sys = doc.System!;
+  const ids = new Map<string, string>(), records = new Map<string, Rec>();
+  const store = async (name: string, elementType: string, record: Rec, id?: string, systemId?: string) => {
+    const out = await svc.storeElement({
+      element: { ...(id ? { id } : {}), name, elementType: elementType as never, ...(systemId ? { systemId } : {}) },
+      record, changeNote: "Sample model", changedBy: BY,
+    });
+    ids.set(name, out.id);
+    records.set(name, record);
+    return out.id;
+  };
+  const systemId = await store(sys.name, "System", { description: sys.description });
+  const opts = (d: Definition) => ({ home: { systemId }, category: d.category, changedBy: BY }) as never;
+  for (const d of doc.Requirement ?? []) await svc.storeRequirement(randomUUID(), d.name, d.description, opts(d));
+  for (const d of doc.Guardrail ?? []) await svc.storeGuardrail(randomUUID(), d.name, d.description, opts(d));
+  for (const b of doc.Bundle ?? []) {
+    await bun.storeBundle({
+      name: b.name, description: b.description, category: b.category, systemId,
+      requirements: (b.requirements ?? []) as string[], guardrails: (b.guardrails ?? []) as string[], bundles: b.bundles ?? [],
+    }, { changedBy: BY });
+  }
+  const elements: Array<[string, Named[]]> = [
+    ["Function", sys.functions ?? []], ["DataObject", sys.dataObjects ?? []], ["Event", sys.events ?? []],
+    ["Actor", doc.Actor ?? []], ["Component", sys.components ?? []], ["Interface", sys.interfaces ?? []],
+  ];
+  for (const [type, list] of elements) for (const e of list) await store(e.name, type, without(e), undefined, systemId);
+  // The System's own record last, now that what it groups exists.
+  const { name, functions, dataObjects, events, components, interfaces, ...own } = sys;
+  await store(name, "System", { ...own, groups: (components ?? []).map((c) => c.name) }, systemId);
+  return { systemId, ids, records };
+}
+
 export async function loadSampleModel(): Promise<{ systemId: string }> {
+  await loadShared(path.join("bundles", "web-security.yaml"));
+  const pay = await loadSystem("payments.yaml"); // first: Order Management's steps go through its Interface
+  const om = await loadSystem("order-management.yaml");
+  const { systemId } = om;
 
-  // --- Payments: the neighbour Order Management depends on ---
-  const pay = await el("Payments", "System", null, {
-    description: "Takes card payments for the other Systems.", groups: ["Payment Service"],
-  });
-  await el("Payment Service", "Component", pay.id, {
-    description: "Charges cards through the card processor.", performs: ["Charge Card"],
-    rationale: "One deployable keeps card handling in a single place.",
-  });
-  await el("Charge Card", "Function", pay.id, {
-    description: "Charges a card for an amount and says whether it went through.",
-    steps: [], result: "Charged", alternatives: { Declined: "The card was declined." },
-  });
-  await el("Order Management", "Actor", pay.id, { description: "The System that asks Payments to charge a card.", uses: ["Charge Card"] });
-  await el("Payments API", "Interface", pay.id, {
-    description: "How other Systems ask for a charge.", serves: "Order Management", exposes: ["Charge Card"],
-    binding: { style: "HTTPS API" }, rationale: "Other Systems reach Payments only through this one door.",
-  });
+  const baseline = (ids: Map<string, string>, component: string, repository: string, revision: string) =>
+    cs.setComponentBaseline({ componentId: ids.get(component)!, repository, revision, branch: "main" });
+  await baseline(pay.ids, "Payment Service", "github.com/example/payment-service", "5b1e0d4");
+  await baseline(om.ids, "Warehouse Service", "github.com/example/warehouse-service", "c47a9f1");
+  // The Notifier has no baseline on purpose: the Console says so rather than assume one.
 
-  // --- Order Management ---
-  const sys = await el("Order Management", "System", null, {
-    description: "Lets customers place, change and follow orders, and warehouse staff pick them.",
-    groups: ["Order Service", "Order Store", "Notifier"],
-  });
-  const own = { systemId: sys.id } as const;
-  const sd = (id: string | null, name: string, d: string, kind: "Requirement" | "Guardrail") =>
-    (kind === "Requirement" ? svc.storeRequirement : svc.storeGuardrail)(id, name, d, { home: own, changedBy: BY } as never);
-  await sd(null, "Orders Are Never Lost", "Once an order is accepted it stays recorded, even if a later step fails.", "Requirement");
-  await sd(null, "Refund Follows Cancellation", "A cancelled order that was paid is refunded in full.", "Requirement");
-  await sd(null, "Charges Are Idempotent", "Asking for the same charge twice charges the card once.", "Requirement");
-  await sd(null, "Orders Kept Seven Years", "Order records are kept for seven years, then removed.", "Requirement");
-  await sd(null, "No Card Data Stored", "Card numbers are never stored in this System.", "Guardrail");
-  await bun.storeBundle({ name: "Payment Rules", description: "What every part that touches payment must respect.", category: "Security", systemId: sys.id, requirements: ["Charges Are Idempotent"], guardrails: ["No Card Data Stored"] }, { changedBy: BY });
-  await bun.storeBundle({ name: "Retention Policy", description: "How long records are kept. Nothing applies it yet.", category: "Compliance", systemId: sys.id, requirements: ["Orders Kept Seven Years"] }, { changedBy: BY });
+  // A change to one element of Order Management, staged over what the file says about it.
+  const stage = (changeSetId: string, name: string, elementType: string, change: (record: Rec) => Rec) =>
+    cs.stageChange({ changeSetId, targetKind: "Element", operation: "store", id: om.ids.get(name)!, stagedBy: BY,
+      payload: { name, elementType, record: change(structuredClone(om.records.get(name)!)) } });
+  const open = (title: string) => cs.openChangeSet({ systemId, title, openedBy: "Sample Modeler" });
 
-  await el("Customer", "Actor", sys.id, {
-    description: "Places orders and follows them.", uses: ["Place Order", "Cancel Order", "Track Order"],
-    rationale: "Everything a customer does is one of these three.",
-  });
-  await el("Place Order", "Function", sys.id, {
-    description: "Takes a basket and a card and records the order once the charge goes through.",
-    steps: [{ uses: "Payments API / Charge Card", becomes: { Declined: "Payment Declined" } }, { modifies: "Order" }],
-    result: "Order Placed", alternatives: { "Payment Declined": "The card was declined, so no order is recorded." },
-    requirements: ["Orders Are Never Lost"], bundles: ["Payment Rules"],
-  });
-  await el("Cancel Order", "Function", sys.id, {
-    description: "Cancels an order that has not shipped and refunds it.",
-    steps: [{ modifies: "Order" }], result: "Order Cancelled", alternatives: { "Already Shipped": "The order has shipped and cannot be cancelled." },
-    requirements: ["Refund Follows Cancellation"],
-  });
-  await el("Track Order", "Function", sys.id, {
-    description: "Shows where an order is.", steps: [{ reads: "Order" }], result: "Order Shown",
-  });
-  await el("Order", "DataObject", sys.id, { description: "An order: who placed it, what is in it and its state.", schema: { id: "string", state: "string" } });
-  await el("Order History", "DataObject", sys.id, { description: "Every state an order has been through.", schema: { orderId: "string", state: "string" } });
-  await el("Order Placed", "Event", sys.id, { description: "An order was accepted and recorded.", schema: { orderId: "string" } });
-  await el("Order Service", "Component", sys.id, {
-    description: "Takes and changes orders.", performs: ["Place Order"], owns: ["Order"], produces: ["Order Placed"],
-    rationale: "Order rules change together, so they live together.", guardrails: ["No Card Data Stored"],
-  });
-  await el("Order Store", "Component", sys.id, {
-    description: "Keeps the history of orders.", owns: ["Order History"], rationale: "History is read far more than it is written, so it lives apart.",
-  });
-  await el("Notifier", "Component", sys.id, {
-    description: "Tells customers when their order changes.", performs: ["Cancel Order"],
-  }); // modifies an Order owned by the Order Service: the sample's one contradiction
-  await el("Orders API", "Interface", sys.id, {
-    description: "How customers reach their orders.", serves: "Customer", exposes: ["Place Order", "Track Order"],
-    binding: { style: "Web UI" }, rationale: "Customers use one front door.",
-  });
+  // Implemented: committed and merged, so the Order Service's baseline is this merge.
+  const done = await open("Show when each state was reached");
+  await stage(done.id, "Track Order", "Function", (r) => ({ ...r, behavior: "Each state is shown with the time it was reached." }));
+  const repository = "github.com/example/order-service";
+  await cs.linkChangeSetBranch({ changeSetId: done.id, repository, branch: "track-times", componentId: om.ids.get("Order Service")! });
+  await cs.reportBranchMerged({ repository, branch: "track-times", mergeSha: "9f3c2ab" });
 
-  // A baseline for the Order Service only: the Order Store has none, the Notifier none.
-  const comps = await svc.searchSpecifications({ systemId: sys.id, elementType: "Component", pageSize: 50 } as never);
-  const svcId = comps.items.find((i: { name: string }) => i.name === "Order Service")?.id;
-  if (svcId) await cs.setComponentBaseline({ componentId: svcId, repository: "github.com/example/order-service", revision: "9f3c2ab", branch: "main" });
+  // Committed, waiting for its code to merge.
+  const committed = await open("Retry a shipment message once");
+  await stage(committed.id, "Announce Shipment", "Function", (r) => ({ ...r, behavior: "A message that bounces is tried once more an hour later." }));
+  await cs.commitChangeSet(committed.id, { committedBy: BY });
+  await cs.linkChangeSetBranch({ changeSetId: committed.id, repository: "github.com/example/notifier", branch: "retry-message", componentId: om.ids.get("Notifier")! });
 
-  // One committed Change Set (the Warehouse Clerk) and one draft in progress (a refund window).
-  const done = await cs.openChangeSet({ systemId: sys.id, title: "Add Warehouse Clerk", openedBy: "Sample Modeler" });
-  await cs.stageChange({ changeSetId: done.id, targetKind: "Element", operation: "store", id: null, stagedBy: BY,
-    payload: { name: "Pick Order", elementType: "Function", record: { description: "Picks the items of an order from the shelves.", steps: [{ reads: "Order" }], result: "Order Picked" } } });
-  await cs.stageChange({ changeSetId: done.id, targetKind: "Element", operation: "store", id: null, stagedBy: BY,
-    payload: { name: "Warehouse Clerk", elementType: "Actor", record: { description: "Picks and packs orders.", uses: ["Pick Order"] } } });
-  await cs.commitChangeSet(done.id, { committedBy: BY });
-
-  const draft = await cs.openChangeSet({ systemId: sys.id, title: "Add refund window", openedBy: "Sample Modeler" });
-  await cs.stageChange({ changeSetId: draft.id, targetKind: "Element", operation: "store", id: null, stagedBy: BY,
-    payload: { name: "Refund Order", elementType: "Function", record: { description: "Refunds a cancelled order inside a 24-hour window.", steps: [{ modifies: "Order" }], result: "Order Refunded", alternatives: { "Window Closed": "More than 24 hours have passed." } } } });
-  return { systemId: sys.id };
+  // Draft: a new way for Cancel Order to end, and what the customer is told then.
+  const draft = await open("Add refund window");
+  await stage(draft.id, "Cancel Order", "Function", (r) => ({
+    ...r, alternatives: { ...(r.alternatives as Rec), "Window Closed": "The order was placed more than 24 hours ago." },
+  }));
+  await stage(draft.id, "Orders API", "Interface", (r) => {
+    const exposes = r.exposes as Record<string, { responses: Rec }>;
+    exposes["Cancel Order"].responses["Window Closed"] = 409;
+    return r;
+  });
+  return { systemId };
 }

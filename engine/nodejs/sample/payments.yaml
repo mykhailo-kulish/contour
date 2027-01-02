@@ -1,0 +1,80 @@
+# Payments: the neighbour Order Management depends on.
+System:
+  name: Payments
+  description: Takes card payments and refunds for the other Systems.
+  functions:
+  - name: Charge Card
+    description: Charges a card for an amount and says whether it went through.
+    steps:
+    - modifies: Payment
+    - produces: Card Charged
+    result: Charged
+    alternatives:
+      Declined: The card was declined.
+    bundles: [Card Handling]
+  - name: Refund Payment
+    description: Gives the money of an earlier charge back.
+    steps:
+    - reads: Payment
+    - modifies: Payment
+    result: Refunded
+    alternatives:
+      No Such Charge: Nothing was ever charged for this.
+    bundles: [Card Handling]
+  dataObjects:
+  - name: Payment
+    description: One charge and what became of it.
+    schema: {id: uuid, orderId: uuid, amount: decimal, status: "enum(charged, refunded)"}
+  events:
+  - name: Card Charged
+    description: A card was charged.
+    schema: {paymentId: uuid, orderId: uuid, amount: decimal}
+  components:
+  - name: Payment Service
+    description: Charges and refunds cards through the card processor.
+    performs: [Charge Card, Refund Payment]
+    owns: [Payment]
+    produces: [Card Charged]
+    rationale: [No Card Data Stored, "allocation: card handling stays in one place"]
+  interfaces:
+  - name: Payments API
+    description: How Order Management asks for a charge or a refund.
+    serves: Order Management
+    binding: {style: OpenAPI, base: /payments/v1, auth: mTLS service identity}
+    exposes:
+      Charge Card:
+        operation: POST /charges
+        request: {orderId: uuid, amount: decimal, cardToken: string}
+        responses:
+          Charged: {code: 201, body: "Payment { id, status }"}
+          Declined: 402
+      Refund Payment:
+        operation: POST /charges/{orderId}/refund
+        request: {orderId: uuid}
+        responses:
+          Refunded: {code: 200, body: "Payment { id, status }"}
+          No Such Charge: 404
+    rationale: [Order Management needs]
+    bundles: [Web Security Basics]
+
+Actor:
+- name: Order Management
+  description: The System that takes orders and asks Payments to charge and refund.
+  uses: [Charge Card, Refund Payment]
+
+Requirement:
+- name: Charges Are Idempotent
+  description: Asking for the same charge or refund twice moves the money once.
+  category: Consistency
+
+Guardrail:
+- name: No Card Data Stored
+  description: Card numbers are never stored; only the processor's token is used.
+  category: Data
+
+Bundle:
+- name: Card Handling
+  description: What every Function that moves card money must respect.
+  category: Security
+  requirements: [Charges Are Idempotent]
+  guardrails: [No Card Data Stored]

@@ -25,6 +25,8 @@ ENV NODE_EXTRA_CA_CERTS=/etc/ssl/rds-global-bundle.pem
 COPY package.json package-lock.json* ./
 RUN npm install --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
+# The default example model, loaded on first start (src/core/sample.ts).
+COPY sample ./sample
 USER node
 EXPOSE 8000
 # Schema is applied at startup (CONTOUR_AUTO_MIGRATE defaults on).

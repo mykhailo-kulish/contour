@@ -1,0 +1,271 @@
+# Order Management: the engine's default example. It uses all seven element types and all the ways they
+# connect: steps that call, use, read, modify, consume and produce; Interfaces for a person, for another
+# part of this System and for another System; Requirements, Guardrails, own and shared Bundles.
+System:
+  name: Order Management
+  description: Lets customers place, cancel and follow orders, and warehouse staff pick and ship them.
+  guardrails: [All Or Nothing]
+  functions:
+  - name: Place Order
+    description: Takes a basket and a card and records the order once the charge goes through.
+    steps:
+    - calls: Calculate Total
+      becomes: {Below Minimum: Below Minimum}
+    - uses: Payments API / Charge Card
+      becomes: {Declined: Payment Declined, Unreachable: Payment Unavailable}
+    - modifies: Order
+    - modifies: Order History
+    - produces: Order Placed
+    result: Placed
+    alternatives:
+      Below Minimum: The order total is under the smallest order accepted.
+      Payment Declined: The card was declined, so no order is recorded.
+      Payment Unavailable: The card couldn't be charged right now.
+    requirements: [Orders Are Never Lost]
+  - name: Calculate Total
+    description: Adds up the lines of a basket and checks the smallest order accepted.
+    result: Calculated
+    alternatives:
+      Below Minimum: The total is under one dollar.
+    behavior: Quantity times unit price for each line; no discounts or tax.
+  - name: Cancel Order
+    description: Cancels an order that has not shipped and refunds it.
+    steps:
+    - reads: Order
+    - uses: Payments API / Refund Payment
+      becomes: {No Such Charge: Nothing To Refund, Unreachable: Refund Unavailable}
+    - modifies: Order
+    - modifies: Order History
+    result: Cancelled
+    alternatives:
+      Already Shipped: The order has shipped and cannot be cancelled.
+      Nothing To Refund: No payment was found for the order, so a person must look at it.
+      Refund Unavailable: The refund couldn't be made right now, so the order stays as it was.
+    requirements: [Refund Follows Cancellation]
+  - name: Track Order
+    description: Shows where an order is and every state it has been through.
+    steps:
+    - reads: Order
+    - reads: Order History
+    result: Shown
+    alternatives:
+      Not Found: The customer has no order with this number.
+    guardrails: [Own Orders Only]
+  - name: Get Order Lines
+    description: Tells the warehouse what is in an order.
+    steps:
+    - reads: Order
+    result: Found
+    alternatives:
+      Not Found: No order has this number.
+  - name: Mark Order Shipped
+    description: Records that an order has left the warehouse.
+    steps:
+    - modifies: Order
+    - modifies: Order History
+    result: Marked
+    alternatives:
+      Already Cancelled: The order was cancelled before it left.
+  - name: Pick Order
+    description: Collects the items of an order from the shelves.
+    steps:
+    - uses: Order Internal API / Get Order Lines
+      becomes: {Not Found: Unknown Order, Unreachable: Orders Unavailable}
+    - modifies: Shipment
+    result: Picked
+    alternatives:
+      Unknown Order: There is no such order to pick.
+      Orders Unavailable: The order couldn't be read right now.
+  - name: Ship Order
+    description: Hands a picked order to the carrier and records that it left.
+    steps:
+    - reads: Shipment
+    - uses: Order Internal API / Mark Order Shipped
+      becomes: {Already Cancelled: Do Not Ship, Unreachable: Orders Unavailable}
+    - modifies: Shipment
+    - produces: Order Shipped
+    result: Shipped
+    alternatives:
+      Do Not Ship: The order was cancelled, so the parcel goes back to the shelves.
+      Orders Unavailable: The order couldn't be updated right now.
+  - name: Confirm Order
+    description: Tells the customer their order was accepted.
+    steps:
+    - consumes: Order Placed
+    - modifies: Customer Message
+    result: Sent
+    alternatives:
+      Not Deliverable: The message bounced; it is kept for a person to follow up.
+  - name: Announce Shipment
+    description: Tells the customer their order is on its way.
+    steps:
+    - consumes: Order Shipped
+    - modifies: Customer Message
+    result: Sent
+    alternatives:
+      Not Deliverable: The message bounced; it is kept for a person to follow up.
+  dataObjects:
+  - name: Order
+    description: "An order: who placed it, what is in it and its state."
+    schema:
+      id: uuid
+      customerId: string
+      lines: "Line[1..]"
+      total: decimal
+      status: enum(placed, shipped, cancelled)
+      Line: {productId: string, quantity: integer, unitPrice: decimal}
+  - name: Order History
+    description: Every state an order has been through.
+    schema: {orderId: uuid, status: string, at: date-time}
+    bundles: [Record Keeping]
+  - name: Shipment
+    description: The parcel for one order, from picking to the carrier.
+    schema: {orderId: uuid, carrierRef: "string?", status: "enum(picked, shipped)"}
+  - name: Customer Message
+    description: A message sent to a customer and whether it arrived.
+    schema: {orderId: uuid, text: string, delivered: boolean}
+    guardrails: [Messages Carry No Payment Data]
+  events:
+  - name: Order Placed
+    description: An order was accepted and recorded.
+    schema: {orderId: uuid, customerId: string, total: decimal}
+  - name: Order Shipped
+    description: An order left the warehouse.
+    schema: {orderId: uuid, carrierRef: string}
+  components:
+  - name: Order Service
+    description: Takes, changes and shows orders.
+    performs: [Place Order, Calculate Total, Cancel Order, Track Order, Get Order Lines, Mark Order Shipped]
+    owns: [Order, Order History]
+    produces: [Order Placed]
+    rationale: [Orders Are Never Lost, "allocation: order rules change together"]
+  - name: Warehouse Service
+    description: Picks and ships orders.
+    performs: [Pick Order, Ship Order]
+    owns: [Shipment]
+    produces: [Order Shipped]
+    rationale: [Warehouse Clerk needs]
+  - name: Notifier
+    description: Tells customers when their order changes.
+    performs: [Confirm Order, Announce Shipment]
+    owns: [Customer Message]
+    rationale: ["allocation: a slow mail provider must not hold up an order"]
+  interfaces:
+  - name: Orders API
+    description: How customers reach their orders from the web shop and the app.
+    serves: Customer
+    binding: {style: OpenAPI, base: /v1/orders, auth: customer token, errors: RFC 7807}
+    exposes:
+      Place Order:
+        operation: POST /
+        request: {lines: "Order.Line[1..]", cardToken: string}
+        responses:
+          Placed: {code: 201, body: "Order { id, total, status }"}
+          Below Minimum: 422
+          Payment Declined: 402
+          Payment Unavailable: 503
+      Cancel Order:
+        operation: POST /{id}/cancel
+        request: {id: uuid}
+        responses:
+          Cancelled: {code: 200, body: "Order { id, status }"}
+          Already Shipped: 409
+          Nothing To Refund: 409
+          Refund Unavailable: 503
+      Track Order:
+        operation: GET /{id}
+        request: {id: uuid}
+        responses:
+          Shown: {code: 200, body: "Order { id, lines, total, status }"}
+          Not Found: 404
+    rationale: [Customer needs, Web And Mobile]
+    bundles: [Public Door]
+  - name: Warehouse Console
+    description: The screens warehouse staff pick and ship from.
+    serves: Warehouse Clerk
+    binding: {style: Web UI}
+    exposes: [Pick Order, Ship Order]
+    rationale: [Warehouse Clerk needs, Staff Sign-On]
+    bundles: [Web Security Basics]
+  - name: Order Internal API
+    description: How the warehouse reads orders and records shipments.
+    serves: System
+    binding: {style: gRPC, service: orders.v1.Internal, auth: mTLS service identity}
+    exposes:
+      Get Order Lines:
+        operation: GetOrderLines
+        request: {id: uuid}
+        responses:
+          Found: {code: OK, body: "Order { id, lines }"}
+          Not Found: NOT_FOUND
+      Mark Order Shipped:
+        operation: MarkShipped
+        request: {id: uuid}
+        responses:
+          Marked: {code: OK, body: "Order { id, status }"}
+          Already Cancelled: FAILED_PRECONDITION
+    rationale: ["allocation: only the Order Service changes an order"]
+
+Actor:
+- name: Customer
+  description: A person buying from the shop.
+  uses: [Place Order, Cancel Order, Track Order]
+  requirements: [Web And Mobile]
+- name: Warehouse Clerk
+  description: Picks, packs and ships orders.
+  uses: [Pick Order, Ship Order]
+  requirements: [Staff Sign-On]
+
+Requirement:
+- name: Orders Are Never Lost
+  description: Once an order is accepted it stays recorded, even if a later step fails.
+  category: Consistency
+- name: Refund Follows Cancellation
+  description: A cancelled order that was paid is refunded in full.
+  category: Business
+- name: Orders Kept Seven Years
+  description: Order records are kept for seven years, then removed.
+  category: Compliance
+- name: Web And Mobile
+  description: Customers reach the shop from a browser and from the mobile app.
+  category: Compatibility
+- name: Staff Sign-On
+  description: Staff work under their company identity.
+  category: Security
+
+Guardrail:
+- name: All Or Nothing
+  description: Nothing is saved or announced until every check has passed.
+  category: Consistency
+- name: Own Orders Only
+  description: A customer sees only their own orders; any other ends as Not Found.
+  category: Data
+- name: Messages Carry No Payment Data
+  description: A message to a customer never carries a card number or a payment token.
+  category: Data
+
+Bundle:
+- name: Record Keeping
+  description: How long the history of an order is kept.
+  category: Compliance
+  requirements: [Orders Kept Seven Years]
+- name: Public Door
+  description: What a door open to the public must respect, on top of the shared basics.
+  category: Security
+  guardrails: [Own Orders Only]
+  bundles: [Web Security Basics]
+
+# Half-open: Payments as Order Management sees it. It is not stored from this file.
+Neighbour:
+- name: Payments
+  functions:
+  - name: Charge Card
+    result: Charged
+    alternatives: {Declined: The card was declined.}
+  - name: Refund Payment
+    result: Refunded
+    alternatives: {No Such Charge: Nothing was ever charged for this.}
+  interfaces:
+  - name: Payments API
+    serves: Order Management
+    exposes: [Charge Card, Refund Payment]

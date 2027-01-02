@@ -41,6 +41,8 @@ test("repository URLs meet in one spelling", () => {
     "ssh://git@bitbucket.example.com:7999/proj/repo.git", "git@bitbucket.example.com:proj/repo.git",
     "bitbucket.example.com/proj/repo/",
   ]) assert.equal(cs.normalizeRepository(u), want, u);
+  // An all-digit folder after the colon is part of the path, not a port.
+  assert.equal(cs.normalizeRepository("git@h.example:123456/repo.git"), "h.example/123456/repo");
 });
 
 test("webhook payloads: generic, GitHub, Bitbucket Server; non-merges ignored", () => {

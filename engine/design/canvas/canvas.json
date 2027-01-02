@@ -129,20 +129,20 @@
       "x": 4834,
       "y": 185
     },
-    "PlanChange.dc.html": {
-      "x": 3314,
-      "y": 1295,
-      "w": 1440,
+    "AssistantCopy.dc.html": {
       "h": 1120,
-      "title": "Plan a change",
-      "is_interactive": true
+      "is_interactive": true,
+      "title": "Assistant chat, no provider",
+      "w": 1440,
+      "x": 3314,
+      "y": 1295
     },
-    "PlanChangeNoProvider.dc.html": {
+    "AssistantSession.dc.html": {
       "x": 4834,
       "y": 1295,
       "w": 1440,
       "h": 1120,
-      "title": "Plan a change, no provider",
+      "title": "Assistant chat",
       "is_interactive": true
     }
   },
@@ -168,8 +168,8 @@
     "Main.dc.html",
     "Workspace.dc.html",
     "Home.dc.html",
-    "PlanChange.dc.html",
-    "PlanChangeNoProvider.dc.html",
+    "AssistantCopy.dc.html",
+    "AssistantSession.dc.html",
     "Function.dc.html",
     "Actor.dc.html",
     "System.dc.html",

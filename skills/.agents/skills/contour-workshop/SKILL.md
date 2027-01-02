@@ -283,27 +283,6 @@ consumers — the Actors and neighbour models in the engine, plus the
 organisation's schema registry / catalog where available — and plan
 expand/contract across releases rather than a single cut.
 
-### The scoping report
-
-When you are asked to scope only, and so stop after this step, end the answer with
-one fenced `json` block of this shape, so a tool can lay it out for the Modeler:
-
-```json
-{
-  "changes": [
-    { "element": "Cancel Order", "type": "Function", "kind": "change", "what": "A new outcome for a shipped order." },
-    { "element": "Refund Requested", "type": "Event", "kind": "new", "what": "Produced so the refund can happen." },
-    { "element": "Order", "type": "Data Object", "kind": "check", "what": "May need a new state." }
-  ],
-  "questions": ["Is the refund full when the parcel is already on its way?"]
-}
-```
-
-`kind` is `change` (touched and to be edited), `new` (not in the record yet) or
-`check` (affected, may need a cascading change). Use the record's names, say each
-`what` in one sentence of business language, and put in `questions` only what the
-Modeler has to decide. What the Modeler has already decided is not asked again.
-
 ---
 
 ## 3. Workshop the record delta — GATE 1

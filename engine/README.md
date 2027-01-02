@@ -127,26 +127,41 @@ implementation's own sources, Dockerfile and developer workflow.
 
 Selecting a System opens its **Home** (the first tab; the form is under **Details**): the verdict in a
 sentence; Wrong, Gaps, Complete and Unused Bundles; three starting points (Start a Change Set,
-Model a new Function, Plan a change); the attention queue with the checker's top-down and
+Model a new Function, Ask the assistant); the attention queue with the checker's top-down and
 bottom-up next steps and a Fix button that opens the element; and, beside it, the open Change Set,
 each Component's recorded code baseline (a record, not a verification), Connected Systems and recent
 Change Sets. It is read-only: `GET /bff/systems/:id/home` composes Check Model, List Change Sets,
 the Component baselines and the systems dependency view, and stores nothing. See
 [`design/home.md`](design/home.md).
 
-On the first start with no System stored, the engine loads a small **sample model** (Order Management,
-beside a Payments System it depends on, with a few deliberate gaps, one contradiction, a draft Change
-Set and a baseline) so the Console opens on something to read. It never loads into an engine that
-already holds a System. `CONTOUR_SAMPLE_MODEL=0` turns it off.
+On the first start with no System stored, the engine loads the **default example** so the Console
+opens on a complete model: Order Management and the Payments System it depends on, using every element
+type, steps that call, use, read, modify, consume and produce, Interfaces for a person, for another
+part of the System and for another System, Requirements, Guardrails, System Bundles and a shared one,
+with one implemented, one committed and one draft Change Set and code baselines. It checks clean.
 
-## Plan a change (the assistant: read-only, off by default)
+The model is in [`nodejs/sample/`](nodejs/sample/) as Contour YAML, so it can be read and checked:
 
-The Console's **Plan a change** panel is a worksheet about one change: what it touches, what must
-stay true and what is already broken there, read from the record. With a provider, **Suggest**
-also runs the scoping phase of `contour-workshop` and lays out what would change and what you
-have to decide. It is not a chat, and the assistant writes nothing: a provider is offered only
-read tools limited to the System in focus. **Copy brief** and **Check against code** give prompts
-for your own agent (which needs the skills installed and this engine's MCP Server connected).
+```bash
+python3 ../skills/contour-check.py nodejs/sample/order-management.yaml --bundles nodejs/sample/bundles
+```
+
+It never loads into an engine that already holds a System. To see it on a local composition that has
+data, drop the volume first (`docker compose down -v`, which deletes everything stored there).
+`CONTOUR_SAMPLE_MODEL=0` turns it off.
+
+## Assistant (read-only, off by default)
+
+The Console's **Assistant** is a chat about the model and what is in scope, over everything but
+the tree. It runs the existing `contour` skill (`skills/`) and changes nothing: a provider is
+offered only read tools limited to the System in focus and the Systems you have something in scope from. With no provider it shows a **prompt to
+copy** to your own agent (which needs the skills installed and this engine's MCP Server
+connected).
+
+The chat is held in sessions, shown as tabs: follow-ups send the session's earlier turns, and they
+are kept in the browser tab only. Answers are shown as they are written, with each read of the
+model, and can be stopped. Opening an element, or adding one from any System, puts it in scope with what it uses and what
+depends on it; a whole other System can be added too.
 
 Configure it per deployment (never in the model); credentials never reach the browser:
 
@@ -155,13 +170,13 @@ Configure it per deployment (never in the model); credentials never reach the br
 | `CONTOUR_ASSISTANT_PROVIDER` | `none` (default), `anthropic` or `bedrock` |
 | `CONTOUR_ASSISTANT_MODEL` | the provider's model id (required with a provider) |
 | `ANTHROPIC_API_KEY` | for `anthropic` (`CONTOUR_ANTHROPIC_BASE_URL` points it at a gateway) |
-| `AWS_REGION` and the AWS credential chain | for `bedrock` (role, profile, env keys or `AWS_BEARER_TOKEN_BEDROCK`) |
+| `AWS_REGION` and the AWS credential chain | for `bedrock` (role, profile, env keys or `AWS_BEARER_TOKEN_BEDROCK`); the identity needs `bedrock:InvokeModelWithResponseStream` as well as `bedrock:InvokeModel` |
 | `CONTOUR_SKILLS_DIR`, `CONTOUR_SPEC_FILE` | where the skills (`…/skills/.agents/skills`) and `contour.md` are; default: this repository's. `docker-compose.yml` mounts them |
 
 A provider missing what it needs is treated as none, and the panel says why. Routes:
-`GET /bff/assistant/settings`, `GET /bff/assistant/impact` and `POST /bff/assistant/run`. See
-[`design/assistant.md`](design/assistant.md) and the model's `Plan a Change`,
-`Read Change Impact`, `Run Assistant Skill` and `Read Assistant Settings`.
+`GET /bff/assistant/settings`, `GET /bff/assistant/scope` and `POST /bff/assistant/run`. See
+[`design/assistant.md`](design/assistant.md) and the model's `Ask The Assistant`,
+`Suggest Assistant Scope`, `Run Assistant Skill` and `Read Assistant Settings`.
 
 ## Loading a YAML record
 

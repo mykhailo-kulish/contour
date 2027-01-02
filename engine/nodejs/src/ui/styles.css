@@ -53,7 +53,7 @@ select option {
   background: transparent;
 }
 
-/* The reasoning behind a suggestion (AssistantMarkdown). */
+/* The assistant's answers (AssistantMarkdown). */
 .md { font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
 .md > :first-child { margin-top: 0; }
 .md > :last-child { margin-bottom: 0; }
