@@ -141,15 +141,13 @@ already holds a System. `CONTOUR_SAMPLE_MODEL=0` turns it off.
 
 ## Assistant (read-only, off by default)
 
-The Console's **Assistant** panel is a free-form chat about the model and what is in scope. It runs
-the existing Contour skills (`skills/`) read-only. It
-changes nothing: the panel has no Save, and a provider is offered only read tools limited to the
-System in focus. With no provider it shows a **prompt to copy** to your own agent (which needs the
-skills installed and this engine's MCP Server connected). With a provider, free questions about the model are answered in the panel, as is the scoping phase of
-`contour-workshop`; `contour-verify` and `contour-reverse` read code the
-engine does not hold, so they stay prompts to copy.
+The Console's **Assistant** is a chat about the model and what is in scope, over everything but
+the tree. It runs the existing `contour` skill (`skills/`) and changes nothing: a provider is
+offered only read tools limited to the System in focus. With no provider it shows a **prompt to
+copy** to your own agent (which needs the skills installed and this engine's MCP Server
+connected).
 
-The panel is a session: follow-ups send the earlier turns, and it is kept in the browser tab
+The chat is a session: follow-ups send the earlier turns, and it is kept in the browser tab
 only. Opening an element puts it in scope with what it uses and what depends on it.
 
 Configure it per deployment (never in the model); credentials never reach the browser:

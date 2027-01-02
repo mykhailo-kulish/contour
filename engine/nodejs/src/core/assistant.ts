@@ -1,10 +1,10 @@
 // Read Assistant Settings and Run Assistant Skill.
 //
-// The assistant runs the Contour skills that already exist (skills/), read-only. With no provider it
-// returns the prompt that makes the Modeler's own agent run the skill; with a provider it runs the
-// scoping phase of contour-workshop itself. The engine adds only a fixed header (the System, the
-// element and the Change Set in focus, the engine's address, the Modeler's text) and no instructions
-// of its own beyond naming the phases to run (Assistant Instructions Come From The Skills).
+// The assistant is a chat about the model, run with the existing contour skill (skills/), read-only.
+// With no provider it returns the prompt that makes the Modeler's own agent answer; with a provider
+// it answers itself. The engine adds only a fixed header (the System, what is in scope, the Change Set
+// in focus, the engine's address, the Modeler's text) and no instructions of its own (Assistant
+// Instructions Come From The Skills).
 //
 // Read-only (Assistant Is Read Only): the provider is offered five read tools, each limited to the
 // System in focus; no write Function exists in this module's reach.
@@ -20,38 +20,26 @@ import { checkModel } from "./checkModel.js";
 import { NotFound, ProviderRefused, ProviderTooLarge, ProviderUnavailable } from "./errors.js";
 import { buildProvider, readConfig, type Block, type Msg, type Provider, type ToolDef } from "./assistantProvider.js";
 
-export interface SkillInfo { id: string; label: string; runsHere: boolean; description: string }
-export const SKILLS: SkillInfo[] = [
-  { id: "contour", label: "Ask about the model", runsHere: true, description: "contour · any question about this System and what is in scope" },
-  { id: "contour-workshop", label: "Scope a change", runsHere: true, description: "contour-workshop · loading, intake and scoping only" },
-  { id: "contour-verify", label: "Check against code", runsHere: false, description: "contour-verify" },
-  { id: "contour-reverse", label: "Read a repository", runsHere: false, description: "contour-reverse" },
-];
+export const SKILL = "contour";
 
 export interface Settings {
   provider: "none" | "anthropic" | "bedrock";
   model: string | null;
   problem?: string;
-  skills: Array<SkillInfo & { runsHere: boolean; reason?: string }>;
 }
 
 export function readAssistantSettings(env: NodeJS.ProcessEnv = process.env): Settings {
   const cfg = readConfig(env);
-  const on = cfg.provider !== "none";
   return {
     provider: cfg.provider,
     model: cfg.provider === "none" ? null : cfg.model,
     ...(cfg.provider === "none" && cfg.problem ? { problem: cfg.problem } : {}),
-    skills: SKILLS.map((s) => ({
-      ...s, runsHere: on && s.runsHere,
-      ...(s.runsHere ? {} : { reason: "needs your code" }),
-    })),
   };
 }
 
 // An outcome other than an answer that the Console tells apart.
 export class AssistantOutcome extends Error {
-  constructor(public outcome: "No Such System" | "No Such Element" | "No Such Change Set" | "Skill Not Available", message: string = outcome) {
+  constructor(public outcome: "No Such System" | "No Such Element" | "No Such Change Set", message: string = outcome) {
     super(message); this.name = "AssistantOutcome";
   }
 }
@@ -141,14 +129,10 @@ export async function suggestScope(systemId: string, elementId: string, changeSe
   return [...out.values()].slice(0, MAX_SCOPE);
 }
 
-const phaseNote: Record<string, string> = {
-  "contour-workshop": "scoping only: run steps 0 to 2 (load the record, intake, scope) and stop before the workshop gate; stage nothing",
-};
-
 // The header the engine adds. The same text opens the prompt to copy and the provider's first message.
-export function header(skill: string, r: Resolved, request: string, address: string | null): string {
+export function header(r: Resolved, request: string, address: string | null): string {
   return [
-    `Use the ${skill} skill${phaseNote[skill] ? `, ${phaseNote[skill]}` : ""}.`,
+    `Use the ${SKILL} skill.`,
     `System: ${r.system.name} (${r.system.id})`,
     ...(r.rule ? [`${r.rule.kind} in focus: ${r.rule.name}`] : []),
     ...r.elements.map((e) => `Element: ${e.name} (${e.elementType}, ${e.id})`),
@@ -160,10 +144,10 @@ export function header(skill: string, r: Resolved, request: string, address: str
 }
 
 // What a provider would be sent, in the words the Console shows before it is called.
-export function whatIsSent(s: Settings, r: Resolved, skill: string, earlier = 0): string[] {
+export function whatIsSent(s: Settings, r: Resolved, earlier = 0): string[] {
   return [
     `Provider: ${s.provider === "anthropic" ? "Anthropic API" : s.provider === "bedrock" ? "Amazon Bedrock" : "none"}${s.model ? ` (${s.model})` : ""}`,
-    `The ${skill} skill and contour.md, as shipped with the engine`,
+    `The ${SKILL} skill and contour.md, as shipped with the engine`,
     `${r.system.name}: elements, records and findings it reads, one request at a time, only as the assistant asks for them`,
     ...(r.changeSet ? [`The draft ${r.changeSet.title}, read as it would land`] : []),
     "Your request, and the System and Change Set in focus",
@@ -181,10 +165,10 @@ const repoRoot = path.resolve(here, "..", "..", "..", "..");
 export const skillsDir = (env = process.env) => env.CONTOUR_SKILLS_DIR || path.join(repoRoot, "skills", ".agents", "skills");
 export const specFile = (env = process.env) => env.CONTOUR_SPEC_FILE || path.join(repoRoot, "contour.md");
 
-async function systemPromptFor(skill: string, env = process.env): Promise<string> {
-  let skillText: string;
-  try { skillText = await fs.readFile(path.join(skillsDir(env), skill, "SKILL.md"), "utf8"); }
-  catch { throw new AssistantOutcome("Skill Not Available", `The ${skill} skill is not installed with this engine.`); }
+// Null when the skill is not installed with this engine.
+async function systemPrompt(env = process.env): Promise<string | null> {
+  const skillText = await fs.readFile(path.join(skillsDir(env), SKILL, "SKILL.md"), "utf8").catch(() => null);
+  if (skillText === null) return null;
   const spec = await fs.readFile(specFile(env), "utf8").catch(() => "");
   return spec ? `${skillText}\n\n---\n\n# contour.md — the framework\n\n${spec}` : skillText;
 }
@@ -300,21 +284,19 @@ export type RunResult =
   | { outcome: "Answered"; answer: string; prompt: string; sent: string[]; rules: string[]; read: Read[]; relied: Array<{ id: string; name: string }>; provider: Settings["provider"]; model: string };
 
 export async function runAssistantSkill(
-  p: Focus & { skill: string; request: string; ask?: boolean; address?: string | null;
+  p: Focus & { request: string; ask?: boolean; address?: string | null;
     rule?: Resolved["rule"]; history?: Exchange[] },
   deps: { env?: NodeJS.ProcessEnv; provider?: Provider | null; fetchImpl?: typeof fetch } = {},
 ): Promise<RunResult> {
   const env = deps.env ?? process.env;
-  const skill = SKILLS.find((s) => s.id === p.skill);
-  if (!skill) throw new AssistantOutcome("Skill Not Available", `This engine does not offer a skill named ${p.skill}.`);
   const settings = readAssistantSettings(env);
   const r = await resolveFocus(p);
   r.rule = p.rule ?? null;
   r.rules = await rulesFor(r);
   const earlier = (p.history ?? []).filter((x) => x.request?.trim() && x.answer?.trim()).slice(-MAX_EARLIER)
     .map((x) => ({ request: x.request.slice(0, MAX_EXCHANGE), answer: x.answer.slice(0, MAX_EXCHANGE) }));
-  const text = header(skill.id, r, p.request || "", p.address ?? null);
-  const sent = whatIsSent(settings, r, skill.id, earlier.length);
+  const text = header(r, p.request || "", p.address ?? null);
+  const sent = whatIsSent(settings, r, earlier.length);
   // A prompt to copy carries the session with it: the agent that gets it has not heard it.
   const prompt = earlier.length
     ? `${text}\n\nEarlier in this session:\n${earlier.map((x) => `Asked: ${x.request}\nAnswered: ${x.answer}`).join("\n\n")}`
@@ -323,11 +305,10 @@ export async function runAssistantSkill(
   const copy = (): RunResult => ({ outcome: "Prompt To Copy", prompt, sent, rules, provider: settings.provider });
 
   const provider = deps.provider === undefined ? buildProvider(readConfig(env), env, deps.fetchImpl) : deps.provider;
-  if (!p.ask || !provider || !skill.runsHere) return copy();
+  if (!p.ask || !provider) return copy();
 
-  let system: string;
-  try { system = await systemPromptFor(skill.id, env); }
-  catch (e) { if (e instanceof AssistantOutcome) return copy(); throw e; }
+  const system = await systemPrompt(env);
+  if (system === null) return copy();
 
   const tools = readTools(r);
   let answer: string;

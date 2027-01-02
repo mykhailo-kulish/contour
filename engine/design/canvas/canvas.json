@@ -130,27 +130,19 @@
       "y": 185
     },
     "AssistantCopy.dc.html": {
-      "h": 1030,
+      "h": 1120,
       "is_interactive": true,
-      "title": "Assistant, no provider",
+      "title": "Assistant chat, no provider",
       "w": 1440,
       "x": 3314,
       "y": 1295
     },
-    "AssistantAnswer.dc.html": {
-      "h": 1030,
-      "is_interactive": true,
-      "title": "Assistant, with provider",
-      "w": 1440,
-      "x": 4834,
-      "y": 1295
-    },
     "AssistantSession.dc.html": {
-      "x": 6354,
+      "x": 4834,
       "y": 1295,
       "w": 1440,
       "h": 1120,
-      "title": "Assistant session",
+      "title": "Assistant chat",
       "is_interactive": true
     }
   },
@@ -177,7 +169,6 @@
     "Workspace.dc.html",
     "Home.dc.html",
     "AssistantCopy.dc.html",
-    "AssistantAnswer.dc.html",
     "AssistantSession.dc.html",
     "Function.dc.html",
     "Actor.dc.html",

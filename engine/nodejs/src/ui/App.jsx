@@ -23,7 +23,7 @@ import { Editor } from "./components/Editor.jsx";
 export function App() {
   // The Change Set every view is projected through (null = the current baseline). An open draft is
   // also the active Change Set: Save stages into it. Part of the shareable view (?cs=<id>).
-  const [assistantOpen, setAssistantOpen] = useState(false); // the read-only assistant panel replaces the inspector
+  const [assistantOpen, setAssistantOpen] = useState(false); // the read-only assistant chat, over all but the tree
   const [assistantSessions, setAssistantSessions] = useState({}); // systemId -> its session; gone on reload
   const [openChangeSet, setOpenChangeSet] = useState(() => parseUrl()?.changeSet || null);
   const m = useModel(openChangeSet);
@@ -770,73 +770,78 @@ export function App() {
           }
         />
 
-        {!elements && <div style={{ flex: 1, padding: 32, color: C.textDim }}>Loading models…</div>}
+        {/* Everything right of the tree: the assistant lies over it, so it is set aside while open. */}
+        <div style={{ flex: "1 1 480px", minWidth: 0, display: "flex", position: "relative" }}>
+          <div inert={assistantOpen && !!currentSystemId} style={{ flex: 1, minWidth: 0, display: "flex", flexWrap: "wrap", alignItems: "stretch" }}>
+            {!elements && <div style={{ flex: 1, padding: 32, color: C.textDim }}>Loading models…</div>}
 
-        {elements && current && (
-          <Editor
-            key={current.id}
-            element={current}
-            world={m.world}
-            elementsById={current.systemId ? scopeOf(current.systemId) : {}}
-            counts={counts}
-            reqOptions={reqOptions}
-            grOptions={grOptions}
-            bnOptions={bnOptions}
-            deprecated={deprecatedNames}
-            defContext={defContext}
-            onDelete={onDelete}
-            onOpenDef={openDef}
-            status={statusOf}
-            onOpen={selectAndReveal}
-            onSave={onSave}
-            onDefine={onDefine}
-            onNewFunction={onNewFunction}
-            saving={saving}
-            componentOfFunction={m.componentOfFunction}
-            systemNameById={systemNameById}
-            view={pane}
-            onView={setPane}
-            readOnly={projectionReadOnly || current.change === "removed" || (draft && !draftHere) || globalDef}
-            readOnlyReason={current.change === "removed"
-              ? "This element is removed in the selected Change Set — shown as it last was; read-only."
-              : globalDef ? "This belongs to the shared library (a global Bundle), not to this System; it is read-only here."
-              : projectionReadOnly ? `Read-only: viewing the committed Change Set “${m.projection.title}” over the current baseline. Choose Baseline to edit.`
-              : draft && !draftHere ? `The open Change Set “${m.projection.title}” belongs to another System; go back to the baseline to edit this one.` : ""}
-            draftTitle={draft ? m.projection.title : null}
-            onStartChangeSet={currentSystemId && !draft ? (payload) => setStartDialog({ payload, systemId: currentSystemId }) : undefined}
-            openChangeSet={openChangeSet}
-            onOpenChangeSet={setOpenChangeSet}
-            onGoTo={goTo}
-            homeStamp={elements}
-            onOpenSystem={selectAndReveal}
-            onAssistant={() => setAssistantOpen(true)}
-          />
-        )}
+            {elements && current && (
+              <Editor
+                key={current.id}
+                element={current}
+                world={m.world}
+                elementsById={current.systemId ? scopeOf(current.systemId) : {}}
+                counts={counts}
+                reqOptions={reqOptions}
+                grOptions={grOptions}
+                bnOptions={bnOptions}
+                deprecated={deprecatedNames}
+                defContext={defContext}
+                onDelete={onDelete}
+                onOpenDef={openDef}
+                status={statusOf}
+                onOpen={selectAndReveal}
+                onSave={onSave}
+                onDefine={onDefine}
+                onNewFunction={onNewFunction}
+                saving={saving}
+                componentOfFunction={m.componentOfFunction}
+                systemNameById={systemNameById}
+                view={pane}
+                onView={setPane}
+                readOnly={projectionReadOnly || current.change === "removed" || (draft && !draftHere) || globalDef}
+                readOnlyReason={current.change === "removed"
+                  ? "This element is removed in the selected Change Set — shown as it last was; read-only."
+                  : globalDef ? "This belongs to the shared library (a global Bundle), not to this System; it is read-only here."
+                  : projectionReadOnly ? `Read-only: viewing the committed Change Set “${m.projection.title}” over the current baseline. Choose Baseline to edit.`
+                  : draft && !draftHere ? `The open Change Set “${m.projection.title}” belongs to another System; go back to the baseline to edit this one.` : ""}
+                draftTitle={draft ? m.projection.title : null}
+                onStartChangeSet={currentSystemId && !draft ? (payload) => setStartDialog({ payload, systemId: currentSystemId }) : undefined}
+                openChangeSet={openChangeSet}
+                onOpenChangeSet={setOpenChangeSet}
+                onGoTo={goTo}
+                homeStamp={elements}
+                onOpenSystem={selectAndReveal}
+                onAssistant={() => setAssistantOpen(true)}
+              />
+            )}
 
-        {elements && !current && systems.length === 0 && (
-          <div style={{ flex: 1, padding: 32, color: C.textDim }}>
-            No Systems yet. Create one with “+ New System” in the tree.
+            {elements && !current && systems.length === 0 && (
+              <div style={{ flex: 1, padding: 32, color: C.textDim }}>
+                No Systems yet. Create one with “+ New System” in the tree.
+              </div>
+            )}
+
+            {elements && current && !(current.kind === "System" && pane === "form") && (
+              <Inspector wrong={inspector.wrong} gaps={inspector.gaps} refs={inspector.refs} refsTitle={inspector.refsTitle} elementId={current.id} />
+            )}
           </div>
-        )}
 
-        {elements && assistantOpen && currentSystemId && (
-          <AssistantPanel
-            key={`assistant:${currentSystemId}`}
-            systemId={currentSystemId}
-            opened={current && current.id !== currentSystemId && !isDefKind(current.kind) && current.change !== "removed" ? { id: current.id, name: current.name, kind: current.kind } : null}
-            rule={assistantRule}
-            changeSet={m.projection && openChangeSet && m.projection.systemId === currentSystemId ? { id: openChangeSet, title: m.projection.title } : null}
-            elements={assistantElements}
-            session={assistantSessions[currentSystemId] || NEW_SESSION}
-            onSession={(next) => setAssistantSessions((all) => ({ ...all, [currentSystemId]: next(all[currentSystemId] || NEW_SESSION) }))}
-            onOpenElement={selectAndReveal}
-            onClose={() => setAssistantOpen(false)}
-          />
-        )}
-
-        {elements && current && !assistantOpen && !(current.kind === "System" && pane === "form") && (
-          <Inspector wrong={inspector.wrong} gaps={inspector.gaps} refs={inspector.refs} refsTitle={inspector.refsTitle} elementId={current.id} />
-        )}
+          {elements && assistantOpen && currentSystemId && (
+            <AssistantPanel
+              key={`assistant:${currentSystemId}`}
+              systemId={currentSystemId}
+              opened={current && current.id !== currentSystemId && !isDefKind(current.kind) && current.change !== "removed" ? { id: current.id, name: current.name, kind: current.kind } : null}
+              rule={assistantRule}
+              changeSet={m.projection && openChangeSet && m.projection.systemId === currentSystemId ? { id: openChangeSet, title: m.projection.title } : null}
+              elements={assistantElements}
+              session={assistantSessions[currentSystemId] || NEW_SESSION}
+              onSession={(next) => setAssistantSessions((all) => ({ ...all, [currentSystemId]: next(all[currentSystemId] || NEW_SESSION) }))}
+              onOpenElement={selectAndReveal}
+              onClose={() => setAssistantOpen(false)}
+            />
+          )}
+        </div>
       </div>
     </div>
   );

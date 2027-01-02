@@ -500,7 +500,7 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
         rule: ruleOf(b.rule),
         history: Array.isArray(b.history) ? b.history.map((x) => (x ?? {}) as Record<string, unknown>)
           .map((x) => ({ request: String(x.request ?? ""), answer: String(x.answer ?? "") })) : [],
-        skill: s(b.skill) ?? "contour", request: typeof b.request === "string" ? b.request.slice(0, 4000) : "",
+        request: typeof b.request === "string" ? b.request.slice(0, 4000) : "",
         ask: b.ask === true, address: host ? `${proto}://${host}/mcp` : null,
       });
     } catch (e) {

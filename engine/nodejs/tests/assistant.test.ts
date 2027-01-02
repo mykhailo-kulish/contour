@@ -24,13 +24,11 @@ test("no provider is the default, and says why when a provider is half-configure
   assert.equal(buildProvider({ provider: "none" }), null);
 });
 
-test("settings: no provider runs nothing here; a provider runs only the scoping skill; no credential is ever returned", () => {
+test("settings: no provider runs nothing here; a provider is named; no credential is ever returned", () => {
   const off = A.readAssistantSettings({});
   assert.equal(off.provider, "none");
-  assert.ok(off.skills.every((s) => !s.runsHere));
   const env = { CONTOUR_ASSISTANT_PROVIDER: "anthropic", CONTOUR_ASSISTANT_MODEL: "m", ANTHROPIC_API_KEY: "sk-secret" };
   const on = A.readAssistantSettings(env);
-  assert.deepEqual(on.skills.filter((s) => s.runsHere).map((s) => s.id), ["contour", "contour-workshop"]);
   assert.ok(!JSON.stringify(on).includes("sk-secret"));
 });
 
@@ -92,8 +90,8 @@ test("the loop gives up with a size outcome rather than reading forever", async 
 });
 
 test("the header names only the focus, the address and the request", () => {
-  const h = A.header("contour-workshop", { system: { id: "s1", name: "Orders" }, elements: [{ id: "e1", name: "Cancel Order", elementType: "Function" }], changeSet: { id: "c1", title: "Refund window", status: "draft" } }, " Cancel within a day ", "http://x/mcp");
-  assert.match(h, /^Use the contour-workshop skill, scoping only/);
+  const h = A.header({ system: { id: "s1", name: "Orders" }, elements: [{ id: "e1", name: "Cancel Order", elementType: "Function" }], changeSet: { id: "c1", title: "Refund window", status: "draft" } }, " Cancel within a day ", "http://x/mcp");
+  assert.match(h, /^Use the contour skill\.\n/);
   assert.match(h, /System: Orders \(s1\)\nElement: Cancel Order \(Function, e1\)\nChange Set: Refund window \(draft, c1\)\nContour engine MCP: http:\/\/x\/mcp\nRequest: Cancel within a day$/);
 });
 
@@ -119,7 +117,7 @@ test("no provider: the run returns the prompt to copy and calls nothing", { skip
   const s = await sys(), f = await el(s, "Actor", "Customer");
   let called = false;
   const r = await A.runAssistantSkill(
-    { systemId: s.id, elementIds: [f.id], skill: "contour-workshop", request: "Allow refunds", ask: true, address: "http://e/mcp" },
+    { systemId: s.id, elementIds: [f.id], request: "Allow refunds", ask: true, address: "http://e/mcp" },
     { env: {}, provider: null, fetchImpl: (async () => { called = true; throw new Error("no"); }) as never },
   );
   assert.equal(called, false);
@@ -129,18 +127,17 @@ test("no provider: the run returns the prompt to copy and calls nothing", { skip
   assert.match((r as any).prompt, /Request: Allow refunds/);
 });
 
-test("focus outcomes: no such System, Element, Change Set, skill", { skip }, async () => {
+test("focus outcomes: no such System, Element, Change Set", { skip }, async () => {
   const s = await sys(), other = await sys(), foreign = await el(other, "Actor", "Elsewhere");
-  const run = (p: object) => A.runAssistantSkill({ systemId: s.id, skill: "contour-workshop", request: "x", ...p } as never, { env: {}, provider: null });
+  const run = (p: object) => A.runAssistantSkill({ systemId: s.id, request: "x", ...p } as never, { env: {}, provider: null });
   await assert.rejects(run({ systemId: randomUUID() }), { outcome: "No Such System" });
   await assert.rejects(run({ systemId: foreign.id }), { outcome: "No Such System" }); // not a System
   await assert.rejects(run({ elementIds: [randomUUID()] }), { outcome: "No Such Element" });
   await assert.rejects(run({ elementIds: [foreign.id] }), { outcome: "No Such Element" }); // another System's
   await assert.rejects(run({ changeSetId: randomUUID() }), { outcome: "No Such Change Set" });
-  await assert.rejects(run({ skill: "contour-nothing" }), { outcome: "Skill Not Available" });
 });
 
-test("a provider answers the scoping skill, reading only this System, and the answer names what it read", { skip }, async () => {
+test("a provider answers, reading only this System, and the answer names what it read", { skip }, async () => {
   const s = await sys(), other = await sys();
   const mine = await el(s, "Actor", "Customer"), theirs = await el(other, "Actor", "Stranger");
   const turns = [
@@ -151,7 +148,7 @@ test("a provider answers the scoping skill, reading only this System, and the an
   ];
   const sent: Msg[][] = [];
   const provider: Provider = { kind: "anthropic", model: "m", complete: async (_s, m) => { sent.push(JSON.parse(JSON.stringify(m))); return turns.shift()!; } };
-  const r = await A.runAssistantSkill({ systemId: s.id, skill: "contour-workshop", request: "x", ask: true },
+  const r = await A.runAssistantSkill({ systemId: s.id, request: "x", ask: true },
     { env: { CONTOUR_SKILLS_DIR: new URL("../../../skills/.agents/skills", import.meta.url).pathname }, provider });
   assert.equal(r.outcome, "Answered");
   const a = r as Extract<typeof r, { outcome: "Answered" }>;
@@ -163,7 +160,7 @@ test("a provider answers the scoping skill, reading only this System, and the an
   assert.ok(!JSON.stringify(sent).includes("Stranger"));
 });
 
-test("a free question runs the contour skill, and a rule is read with its text", { skip }, async () => {
+test("a question runs the contour skill, and a rule is read with its text", { skip }, async () => {
   const s = await sys();
   const rule = `Refunds ${u()}`;
   await svc.storeRequirement(randomUUID(), rule, "Paid orders are refunded.", { home: { systemId: s.id } } as never);
@@ -181,7 +178,7 @@ test("a free question runs the contour skill, and a rule is read with its text",
   const sent: Msg[][] = [];
   let instructions = "";
   const provider: Provider = { kind: "anthropic", model: "m", complete: async (sys_, m) => { instructions = sys_; sent.push(JSON.parse(JSON.stringify(m))); return turns.shift()!; } };
-  const r = await A.runAssistantSkill({ systemId: s.id, elementIds: [cancel.id], skill: "contour", request: "What must it do?", ask: true },
+  const r = await A.runAssistantSkill({ systemId: s.id, elementIds: [cancel.id], request: "What must it do?", ask: true },
     { env: { CONTOUR_SKILLS_DIR: new URL("../../../skills/.agents/skills", import.meta.url).pathname }, provider });
   assert.equal(r.outcome, "Answered");
   assert.match(instructions, /name: contour\n/);
@@ -189,19 +186,11 @@ test("a free question runs the contour skill, and a rule is read with its text",
   assert.match((sent[1].at(-1)!.content[0] as { content: string }).content, /Paid orders are refunded\./);
 });
 
-test("the verify and reverse skills stay prompts to copy even with a provider", { skip }, async () => {
-  const s = await sys();
-  const provider: Provider = { kind: "anthropic", model: "m", complete: async () => { throw new Error("must not be called"); } };
-  for (const skill of ["contour-verify", "contour-reverse"]) {
-    const r = await A.runAssistantSkill({ systemId: s.id, skill, request: "x", ask: true }, { env: {}, provider });
-    assert.equal(r.outcome, "Prompt To Copy");
-  }
-});
 
 test("a missing skill file falls back to the prompt to copy", { skip }, async () => {
   const s = await sys();
   const provider: Provider = { kind: "anthropic", model: "m", complete: async () => { throw new Error("must not be called"); } };
-  const r = await A.runAssistantSkill({ systemId: s.id, skill: "contour-workshop", request: "x", ask: true }, { env: { CONTOUR_SKILLS_DIR: "/nonexistent" }, provider });
+  const r = await A.runAssistantSkill({ systemId: s.id, request: "x", ask: true }, { env: { CONTOUR_SKILLS_DIR: "/nonexistent" }, provider });
   assert.equal(r.outcome, "Prompt To Copy");
 });
 
@@ -211,9 +200,9 @@ test("when the provider refuses, is too small or is down, the run says so and of
   const { ProviderRefused, ProviderTooLarge, ProviderUnavailable } = await import("../src/core/errors.js");
   for (const [err, outcome] of [[new ProviderRefused(), "Refused"], [new ProviderTooLarge(), "Too Large"], [new ProviderUnavailable(), "Provider Unavailable"]] as const) {
     const provider: Provider = { kind: "anthropic", model: "m", complete: async () => { throw err; } };
-    const r = await A.runAssistantSkill({ systemId: s.id, skill: "contour-workshop", request: "x", ask: true }, { env: skills, provider });
+    const r = await A.runAssistantSkill({ systemId: s.id, request: "x", ask: true }, { env: skills, provider });
     assert.equal(r.outcome, outcome);
-    assert.match((r as any).prompt, /^Use the contour-workshop skill/);
+    assert.match((r as any).prompt, /^Use the contour skill\./);
   }
 });
 
@@ -243,7 +232,7 @@ test("a follow-up sends the earlier turns, and the scope reaches the header", { 
   const seen: Msg[][] = [];
   const provider: Provider = { kind: "anthropic", model: "m", complete: async (_s, m) => { seen.push(JSON.parse(JSON.stringify(m))); return { done: true, content: [{ type: "text", text: "Yes." }] }; } };
   const r = await A.runAssistantSkill(
-    { systemId: s.id, elementIds: [a.id, b.id], skill: "contour-workshop", request: "And then?", ask: true, history: [{ request: "First?", answer: "No." }] },
+    { systemId: s.id, elementIds: [a.id, b.id], request: "And then?", ask: true, history: [{ request: "First?", answer: "No." }] },
     { env: { CONTOUR_SKILLS_DIR: new URL("../../../skills/.agents/skills", import.meta.url).pathname }, provider });
   assert.equal(r.outcome, "Answered");
   assert.deepEqual(seen[0].map((m) => m.role), ["user", "assistant", "user"]);
