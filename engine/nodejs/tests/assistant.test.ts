@@ -1,4 +1,4 @@
-// The assistant (Plan a Change / Run Assistant Skill / Read Assistant Settings).
+// The assistant (Ask The Assistant / Run Assistant Skill / Read Assistant Settings).
 // Config and the provider adapters need no database; the focus, the read tools and the run do —
 // they need a disposable PostgreSQL (CONTOUR_TEST_DATABASE_URL, see bundles.test.ts).
 import { after, before, test } from "node:test";
@@ -30,7 +30,7 @@ test("settings: no provider runs nothing here; a provider runs only the scoping 
   assert.ok(off.skills.every((s) => !s.runsHere));
   const env = { CONTOUR_ASSISTANT_PROVIDER: "anthropic", CONTOUR_ASSISTANT_MODEL: "m", ANTHROPIC_API_KEY: "sk-secret" };
   const on = A.readAssistantSettings(env);
-  assert.deepEqual(on.skills.filter((s) => s.runsHere).map((s) => s.id), ["contour-workshop"]);
+  assert.deepEqual(on.skills.filter((s) => s.runsHere).map((s) => s.id), ["contour", "contour-workshop"]);
   assert.ok(!JSON.stringify(on).includes("sk-secret"));
 });
 
@@ -163,6 +163,32 @@ test("a provider answers the scoping skill, reading only this System, and the an
   assert.ok(!JSON.stringify(sent).includes("Stranger"));
 });
 
+test("a free question runs the contour skill, and a rule is read with its text", { skip }, async () => {
+  const s = await sys();
+  const rule = `Refunds ${u()}`;
+  await svc.storeRequirement(randomUUID(), rule, "Paid orders are refunded.", { home: { systemId: s.id } } as never);
+  const name = `Cancel ${u()}`;
+  const cancel = await svc.storeElement({ element: { name, elementType: T("Function"), systemId: s.id }, record: { description: "cancels", requirements: [rule], result: "Cancelled" } });
+  const actor = await svc.storeElement({
+    element: { name: `Customer ${u()}`, elementType: T("Actor"), systemId: s.id }, record: { description: "c", uses: [name] },
+    relationships: [{ verb: "uses" as never, toElementId: cancel.id }],
+  });
+  assert.ok((await A.suggestScope(s.id, cancel.id)).some((x) => x.id === actor.id && x.group === "dependsOn"));
+  const turns = [
+    { done: false, content: [{ type: "tool_use" as const, id: "1", name: "resolve_effective_set", input: { id: cancel.id } }] },
+    { done: true, content: [{ type: "text" as const, text: "It must refund." }] },
+  ];
+  const sent: Msg[][] = [];
+  let instructions = "";
+  const provider: Provider = { kind: "anthropic", model: "m", complete: async (sys_, m) => { instructions = sys_; sent.push(JSON.parse(JSON.stringify(m))); return turns.shift()!; } };
+  const r = await A.runAssistantSkill({ systemId: s.id, elementIds: [cancel.id], skill: "contour", request: "What must it do?", ask: true },
+    { env: { CONTOUR_SKILLS_DIR: new URL("../../../skills/.agents/skills", import.meta.url).pathname }, provider });
+  assert.equal(r.outcome, "Answered");
+  assert.match(instructions, /name: contour\n/);
+  assert.match((sent[0][0].content[0] as { text: string }).text, /^Use the contour skill\.\n/);
+  assert.match((sent[1].at(-1)!.content[0] as { content: string }).content, /Paid orders are refunded\./);
+});
+
 test("the verify and reverse skills stay prompts to copy even with a provider", { skip }, async () => {
   const s = await sys();
   const provider: Provider = { kind: "anthropic", model: "m", complete: async () => { throw new Error("must not be called"); } };
@@ -212,47 +238,17 @@ test("opening an element brings what it uses and what depends on it into scope",
   assert.deepEqual(await A.suggestScope(s.id, s.id), []); // the System is already the whole scope
 });
 
-test("the Modeler's decisions go back with the request, and the report is laid out", { skip }, async () => {
-  const s = await sys(), a = await el(s, "Actor", "Customer");
+test("a follow-up sends the earlier turns, and the scope reaches the header", { skip }, async () => {
+  const s = await sys(), a = await el(s, "Actor", "Customer"), b = await el(s, "Actor", "Clerk");
   const seen: Msg[][] = [];
-  const report = { changes: [{ element: "Customer", type: "Actor", kind: "new", what: "Asks for refunds." }, { element: "Refund Requested", type: "Event", kind: "new", what: "Carries it." }], questions: ["Full refund?"] };
-  const provider: Provider = { kind: "anthropic", model: "m", complete: async (_s, m) => { seen.push(JSON.parse(JSON.stringify(m))); return { done: true, content: [{ type: "text", text: `Scoped.\n\n\`\`\`json\n${JSON.stringify(report)}\n\`\`\`` }] }; } };
+  const provider: Provider = { kind: "anthropic", model: "m", complete: async (_s, m) => { seen.push(JSON.parse(JSON.stringify(m))); return { done: true, content: [{ type: "text", text: "Yes." }] }; } };
   const r = await A.runAssistantSkill(
-    { systemId: s.id, elementIds: [a.id], skill: "contour-workshop", request: "Allow refunds", ask: true, decided: [{ question: "Who pays?", answer: "We do." }] },
+    { systemId: s.id, elementIds: [a.id, b.id], skill: "contour-workshop", request: "And then?", ask: true, history: [{ request: "First?", answer: "No." }] },
     { env: { CONTOUR_SKILLS_DIR: new URL("../../../skills/.agents/skills", import.meta.url).pathname }, provider });
   assert.equal(r.outcome, "Answered");
-  const got = r as Extract<typeof r, { outcome: "Answered" }>;
-  assert.equal(seen[0].length, 1);
-  assert.match((seen[0][0].content[0] as { text: string }).text, /Decided by the Modeler:\n- Who pays\? We do\./);
-  assert.equal(got.answer, "Scoped.");
-  assert.deepEqual(got.report!.changes.map((c) => [c.element, c.kind, c.id]), [["Customer", "change", a.id], ["Refund Requested", "new", null]]);
-  assert.deepEqual(got.report!.questions, ["Full refund?"]);
-});
-
-test("an answer without a readable report is kept as text", () => {
-  for (const text of ["Just prose.", "```json\n{not json}\n```", "```json\n{\"other\":1}\n```"]) {
-    assert.deepEqual(A.parseReport(text), { report: null, rest: text });
-  }
-});
-
-test("change impact reads the touched elements, the rules that bind and what is already wrong", { skip }, async () => {
-  const s = await sys();
-  const rule = `Refunds ${u()}`;
-  await svc.storeRequirement(randomUUID(), rule, "Paid orders are refunded.", { home: { systemId: s.id } } as never);
-  const name = `Cancel ${u()}`;
-  const cancel = await svc.storeElement({ element: { name, elementType: T("Function"), systemId: s.id }, record: { description: "cancels", requirements: [rule], result: "Cancelled" } });
-  const actor = await svc.storeElement({
-    element: { name: `Customer ${u()}`, elementType: T("Actor"), systemId: s.id }, record: { description: "c", uses: [name] },
-    relationships: [{ verb: "uses" as never, toElementId: cancel.id }],
-  });
-  const got = await A.readImpact({ systemId: s.id, elementId: cancel.id });
-  assert.ok(got.elements.some((x) => x.id === actor.id && x.group === "dependsOn"));
-  assert.deepEqual(got.rules.map((x) => [x.name, x.description]), [[rule, "Paid orders are refunded."]]);
-  assert.ok(got.findings.some((x) => x.elementId === cancel.id && /performed by no Component/.test(x.finding)));
-  assert.deepEqual(await A.readImpact({ systemId: s.id }), { elements: [], rules: [], findings: [] });
-  // Over a draft, what was already broken is still listed.
-  const csm = await import("../src/core/changeSets.js");
-  const draft = await csm.openChangeSet({ systemId: s.id, title: "t" } as never) as { id?: string; changeSet?: { id: string } };
-  const over = await A.readImpact({ systemId: s.id, elementId: cancel.id, changeSetId: draft.id ?? draft.changeSet!.id });
-  assert.ok(over.findings.some((x) => x.elementId === cancel.id));
+  assert.deepEqual(seen[0].map((m) => m.role), ["user", "assistant", "user"]);
+  const last = (seen[0][2].content[0] as { text: string }).text;
+  assert.match(last, /Element: Customer[\s\S]*Element: Clerk/);
+  assert.match(r.prompt, /Earlier in this session:\nAsked: First\?\nAnswered: No\./);
+  assert.ok(r.sent.some((x) => /1 earlier question and answer/.test(x)));
 });

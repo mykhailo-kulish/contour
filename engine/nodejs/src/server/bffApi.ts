@@ -470,7 +470,7 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
   app.delete("/bff/guardrails/:id", remove("Guardrail"));
   app.delete("/bff/bundles/:id", remove("Bundle"));
 
-  // --- Read Assistant Settings / Run Assistant Skill (Plan a Change) ---
+  // --- Read Assistant Settings / Run Assistant Skill (Ask The Assistant) ---
   // Read-only. The settings never carry a credential; a run never writes (Assistant Is Read Only).
   const ruleOf = (v: unknown) => {
     const x = (v ?? {}) as Record<string, unknown>;
@@ -478,13 +478,10 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
       ? { kind: String(x.kind), name: x.name.replace(/\s+/g, " ").slice(0, 200) } : null;
   };
   app.get("/bff/assistant/settings", async () => assistant.readAssistantSettings());
-  app.get("/bff/assistant/impact", async (req, reply) => {
+  app.get("/bff/assistant/scope", async (req, reply) => {
     try {
       const q = req.query as Record<string, string | undefined>;
-      return await assistant.readImpact({
-        systemId: q.systemId ?? "", elementId: q.elementId || null,
-        elementIds: q.elementIds ? q.elementIds.split(",") : [], changeSetId: q.changeSetId || null,
-      });
+      return { elements: await assistant.suggestScope(q.systemId ?? "", q.elementId ?? "", q.changeSetId || null) };
     } catch (e) {
       if (e instanceof assistant.AssistantOutcome) return reply.code(404).send({ outcome: e.outcome, detail: e.message });
       return fail(reply, e);
@@ -501,9 +498,9 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
         systemId: s(b.systemId)!, changeSetId: s(b.changeSetId),
         elementIds: Array.isArray(b.elementIds) ? b.elementIds.filter((x): x is string => typeof x === "string" && !!x) : [],
         rule: ruleOf(b.rule),
-        decided: Array.isArray(b.decided) ? b.decided.map((x) => (x ?? {}) as Record<string, unknown>)
-          .map((x) => ({ question: String(x.question ?? ""), answer: String(x.answer ?? "") })) : [],
-        skill: s(b.skill) ?? "contour-workshop", request: typeof b.request === "string" ? b.request.slice(0, 4000) : "",
+        history: Array.isArray(b.history) ? b.history.map((x) => (x ?? {}) as Record<string, unknown>)
+          .map((x) => ({ request: String(x.request ?? ""), answer: String(x.answer ?? "") })) : [],
+        skill: s(b.skill) ?? "contour", request: typeof b.request === "string" ? b.request.slice(0, 4000) : "",
         ask: b.ask === true, address: host ? `${proto}://${host}/mcp` : null,
       });
     } catch (e) {

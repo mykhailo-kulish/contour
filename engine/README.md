@@ -127,7 +127,7 @@ implementation's own sources, Dockerfile and developer workflow.
 
 Selecting a System opens its **Home** (the first tab; the form is under **Details**): the verdict in a
 sentence; Wrong, Gaps, Complete and Unused Bundles; three starting points (Start a Change Set,
-Model a new Function, Plan a change); the attention queue with the checker's top-down and
+Model a new Function, Ask the assistant); the attention queue with the checker's top-down and
 bottom-up next steps and a Fix button that opens the element; and, beside it, the open Change Set,
 each Component's recorded code baseline (a record, not a verification), Connected Systems and recent
 Change Sets. It is read-only: `GET /bff/systems/:id/home` composes Check Model, List Change Sets,
@@ -139,14 +139,18 @@ beside a Payments System it depends on, with a few deliberate gaps, one contradi
 Set and a baseline) so the Console opens on something to read. It never loads into an engine that
 already holds a System. `CONTOUR_SAMPLE_MODEL=0` turns it off.
 
-## Plan a change (the assistant: read-only, off by default)
+## Assistant (read-only, off by default)
 
-The Console's **Plan a change** panel is a worksheet about one change: what it touches, what must
-stay true and what is already broken there, read from the record. With a provider, **Suggest**
-also runs the scoping phase of `contour-workshop` and lays out what would change and what you
-have to decide. It is not a chat, and the assistant writes nothing: a provider is offered only
-read tools limited to the System in focus. **Copy brief** and **Check against code** give prompts
-for your own agent (which needs the skills installed and this engine's MCP Server connected).
+The Console's **Assistant** panel is a free-form chat about the model and what is in scope. It runs
+the existing Contour skills (`skills/`) read-only. It
+changes nothing: the panel has no Save, and a provider is offered only read tools limited to the
+System in focus. With no provider it shows a **prompt to copy** to your own agent (which needs the
+skills installed and this engine's MCP Server connected). With a provider, free questions about the model are answered in the panel, as is the scoping phase of
+`contour-workshop`; `contour-verify` and `contour-reverse` read code the
+engine does not hold, so they stay prompts to copy.
+
+The panel is a session: follow-ups send the earlier turns, and it is kept in the browser tab
+only. Opening an element puts it in scope with what it uses and what depends on it.
 
 Configure it per deployment (never in the model); credentials never reach the browser:
 
@@ -159,9 +163,9 @@ Configure it per deployment (never in the model); credentials never reach the br
 | `CONTOUR_SKILLS_DIR`, `CONTOUR_SPEC_FILE` | where the skills (`…/skills/.agents/skills`) and `contour.md` are; default: this repository's. `docker-compose.yml` mounts them |
 
 A provider missing what it needs is treated as none, and the panel says why. Routes:
-`GET /bff/assistant/settings`, `GET /bff/assistant/impact` and `POST /bff/assistant/run`. See
-[`design/assistant.md`](design/assistant.md) and the model's `Plan a Change`,
-`Read Change Impact`, `Run Assistant Skill` and `Read Assistant Settings`.
+`GET /bff/assistant/settings`, `GET /bff/assistant/scope` and `POST /bff/assistant/run`. See
+[`design/assistant.md`](design/assistant.md) and the model's `Ask The Assistant`,
+`Suggest Assistant Scope`, `Run Assistant Skill` and `Read Assistant Settings`.
 
 ## Loading a YAML record
 
