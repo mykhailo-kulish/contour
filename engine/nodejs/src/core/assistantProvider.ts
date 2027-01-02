@@ -15,7 +15,10 @@ import { ProviderRefused, ProviderTooLarge, ProviderUnavailable } from "./errors
 export type Block =
   | { type: "text"; text: string }
   | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
-  | { type: "tool_result"; toolUseId: string; content: string; isError?: boolean };
+  | { type: "tool_result"; toolUseId: string; content: string; isError?: boolean }
+  // The provider's reasoning, kept only to hand back unchanged while the same answer is being read for.
+  | { type: "thinking"; thinking: string; signature: string }
+  | { type: "redacted_thinking"; data: string | Uint8Array };
 export interface Msg { role: "user" | "assistant"; content: Block[] }
 export interface ToolDef { name: string; description: string; schema: Record<string, unknown> }
 export interface Turn { content: Block[]; done: boolean }
@@ -51,14 +54,35 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return { provider: kind, model };
 }
 
-const MAX_TOKENS = 4096;
+// A model that reasons first spends this on the reasoning too, so it is well above what an answer needs.
+const MAX_TOKENS = 16_000;
+const OUT_OF_ROOM = "The model reached its output limit before finishing the answer. Ask for something shorter or narrower.";
+
+// Only a refusal for size is a size problem; any other rejected request says what the provider said.
+const TOO_LONG = /prompt is too long|input is too long|too many (input )?tokens|exceed[^.]{0,40}context (limit|window)|context (limit|window)[^.]{0,20}exceed/i;
+
+function rejected(status: number | string, said: string): ProviderUnavailable {
+  const detail = said.replace(/\s+/g, " ").trim().slice(0, 300);
+  console.warn(`Assistant provider rejected the request (${status}): ${detail}`);
+  return new ProviderUnavailable(`The provider answered ${status}${detail ? `: ${detail}` : ""}.`.replace(/\.\.$/, "."));
+}
 
 // One turn assembled from a provider's stream. A new text block after earlier text starts a new line.
 function assembler(live: Live) {
-  const blocks = new Map<number, { type: "text"; text: string } | { type: "tool_use"; id: string; name: string; json: string }>();
+  const blocks = new Map<number,
+    | { type: "text"; text: string } | { type: "tool_use"; id: string; name: string; json: string }
+    | Extract<Block, { type: "thinking" | "redacted_thinking" }>>();
   let wrote = false;
   return {
     tool(i: number, id: string, name: string) { blocks.set(i, { type: "tool_use", id, name, json: "" }); },
+    thinking(i: number, part: string, signature: string) {
+      let b = blocks.get(i);
+      if (!b) blocks.set(i, (b = { type: "thinking", thinking: "", signature: "" }));
+      if (b.type !== "thinking") return;
+      b.thinking += part;
+      b.signature += signature;
+    },
+    redacted(i: number, data: string | Uint8Array) { blocks.set(i, { type: "redacted_thinking", data }); },
     json(i: number, part: string) { const b = blocks.get(i); if (b?.type === "tool_use") b.json += part; },
     text(i: number, part: string) {
       let b = blocks.get(i);
@@ -74,7 +98,7 @@ function assembler(live: Live) {
     },
     content(): Block[] {
       return [...blocks].sort(([a], [b]) => a - b).map(([, b]): Block => {
-        if (b.type === "text") return b;
+        if (b.type !== "tool_use") return b;
         let input: Record<string, unknown>;
         try { input = b.json ? JSON.parse(b.json) : {}; } catch { throw new ProviderUnavailable("The provider's answer was cut off."); }
         return { type: "tool_use", id: b.id, name: b.name, input };
@@ -99,7 +123,7 @@ async function* events(body: ReadableStream<Uint8Array>): AsyncGenerator<Record<
 
 const finish = (stop: string | undefined) => {
   if (stop === "refusal") throw new ProviderRefused();
-  if (stop === "max_tokens") throw new ProviderTooLarge("The answer did not fit the provider's output limit.");
+  if (stop === "max_tokens") throw new ProviderTooLarge(OUT_OF_ROOM);
 };
 
 async function anthropicStream(body: ReadableStream<Uint8Array>, live: Live): Promise<Turn> {
@@ -108,6 +132,10 @@ async function anthropicStream(body: ReadableStream<Uint8Array>, live: Live): Pr
   try {
     for await (const e of events(body)) {
       if (e.type === "content_block_start" && e.content_block.type === "tool_use") out.tool(e.index, e.content_block.id, e.content_block.name);
+      else if (e.type === "content_block_start" && e.content_block.type === "thinking") out.thinking(e.index, e.content_block.thinking ?? "", e.content_block.signature ?? "");
+      else if (e.type === "content_block_start" && e.content_block.type === "redacted_thinking") out.redacted(e.index, e.content_block.data);
+      else if (e.type === "content_block_delta" && e.delta.type === "thinking_delta") out.thinking(e.index, e.delta.thinking, "");
+      else if (e.type === "content_block_delta" && e.delta.type === "signature_delta") out.thinking(e.index, "", e.delta.signature);
       else if (e.type === "content_block_delta" && e.delta.type === "text_delta") out.text(e.index, e.delta.text);
       else if (e.type === "content_block_delta" && e.delta.type === "input_json_delta") out.json(e.index, e.delta.partial_json);
       else if (e.type === "message_delta") stop = e.delta.stop_reason ?? stop;
@@ -137,6 +165,7 @@ function anthropicProvider(model: string, env: NodeJS.ProcessEnv, fetchImpl: typ
           role: m.role,
           content: m.content.map((b) =>
             b.type === "text" ? { type: "text", text: b.text }
+            : b.type === "thinking" || b.type === "redacted_thinking" ? b
             : b.type === "tool_use" ? { type: "tool_use", id: b.id, name: b.name, input: b.input }
             : { type: "tool_result", tool_use_id: b.toolUseId, content: b.content, ...(b.isError ? { is_error: true } : {}) }),
         })),
@@ -154,8 +183,10 @@ function anthropicProvider(model: string, env: NodeJS.ProcessEnv, fetchImpl: typ
       }
       if (!res.ok) {
         const detail = await res.text().catch(() => "");
-        if (res.status === 413 || /prompt is too long|too many tokens|context/i.test(detail) && res.status === 400) throw new ProviderTooLarge();
-        throw new ProviderUnavailable(`The provider answered ${res.status}.`);
+        if (res.status === 413 || (res.status === 400 && TOO_LONG.test(detail))) throw new ProviderTooLarge();
+        let said = "";
+        try { said = String((JSON.parse(detail) as { error?: { message?: string } }).error?.message ?? ""); } catch { /* not the API's JSON: status only */ }
+        throw rejected(res.status, said);
       }
       if (live && res.body && /event-stream/i.test(res.headers.get("content-type") ?? "")) return anthropicStream(res.body, live);
       const j = (await res.json()) as { content?: Array<Record<string, unknown>>; stop_reason?: string };
@@ -163,6 +194,8 @@ function anthropicProvider(model: string, env: NodeJS.ProcessEnv, fetchImpl: typ
       const content: Block[] = [];
       for (const b of j.content ?? []) {
         if (b.type === "text") content.push({ type: "text", text: String(b.text ?? "") });
+        else if (b.type === "thinking") content.push({ type: "thinking", thinking: String(b.thinking ?? ""), signature: String(b.signature ?? "") });
+        else if (b.type === "redacted_thinking") content.push({ type: "redacted_thinking", data: String(b.data ?? "") });
         else if (b.type === "tool_use") content.push({ type: "tool_use", id: String(b.id), name: String(b.name), input: (b.input ?? {}) as Record<string, unknown> });
       }
       // A gateway that answers whole is shown whole.
@@ -188,6 +221,8 @@ function bedrockProvider(model: string, env: NodeJS.ProcessEnv): Provider {
           role: m.role,
           content: m.content.map((b) =>
             b.type === "text" ? { text: b.text }
+            : b.type === "thinking" ? { reasoningContent: { reasoningText: { text: b.thinking, signature: b.signature } } }
+            : b.type === "redacted_thinking" ? { reasoningContent: { redactedContent: b.data } }
             : b.type === "tool_use" ? { toolUse: { toolUseId: b.id, name: b.name, input: b.input as never } }
             : { toolResult: { toolUseId: b.toolUseId, content: [{ text: b.content }], status: b.isError ? "error" : "success" } }),
         })) as never,
@@ -195,8 +230,9 @@ function bedrockProvider(model: string, env: NodeJS.ProcessEnv): Provider {
       const failed = (e: unknown) => {
         const name = (e as { name?: string }).name ?? "";
         const msg = (e as { message?: string }).message ?? "";
-        if (name === "ValidationException" && /too long|too many tokens|context|input is too/i.test(msg)) return new ProviderTooLarge();
-        return new ProviderUnavailable("The provider could not be reached or answered with an error.");
+        if (name === "ValidationException") return TOO_LONG.test(msg) ? new ProviderTooLarge() : rejected(name, msg);
+        console.warn(`Assistant provider failed (${name}): ${msg.slice(0, 300)}`);
+        return new ProviderUnavailable(`The provider could not be reached or answered with an error${name ? ` (${name})` : ""}.`);
       };
       const options = live?.signal ? { abortSignal: live.signal } : undefined;
       const send = client.send.bind(client) as (c: unknown, o?: unknown) => Promise<unknown>;
@@ -211,6 +247,9 @@ function bedrockProvider(model: string, env: NodeJS.ProcessEnv): Provider {
             const d = e.contentBlockDelta;
             if (typeof d?.delta?.text === "string") turn.text(d.contentBlockIndex, d.delta.text);
             if (d?.delta?.toolUse) turn.json(d.contentBlockIndex, d.delta.toolUse.input ?? "");
+            const r = d?.delta?.reasoningContent;
+            if (r?.redactedContent) turn.redacted(d.contentBlockIndex, r.redactedContent);
+            else if (r) turn.thinking(d.contentBlockIndex, r.text ?? "", r.signature ?? "");
             stop = e.messageStop?.stopReason ?? stop;
           }
         } catch (e) {
@@ -228,10 +267,15 @@ function bedrockProvider(model: string, env: NodeJS.ProcessEnv): Provider {
         throw failed(e);
       }
       if (out.stopReason === "content_filtered" || out.stopReason === "guardrail_intervened") throw new ProviderRefused();
-      if (out.stopReason === "max_tokens") throw new ProviderTooLarge("The answer did not fit the provider's output limit.");
+      if (out.stopReason === "max_tokens") throw new ProviderTooLarge(OUT_OF_ROOM);
       const content: Block[] = [];
       for (const b of out.output?.message?.content ?? []) {
         if (typeof b.text === "string") content.push({ type: "text", text: b.text });
+        else if (b.reasoningContent) {
+          const r = b.reasoningContent as { reasoningText?: { text?: string; signature?: string }; redactedContent?: Uint8Array };
+          if (r.redactedContent) content.push({ type: "redacted_thinking", data: r.redactedContent });
+          else content.push({ type: "thinking", thinking: r.reasoningText?.text ?? "", signature: r.reasoningText?.signature ?? "" });
+        }
         else if (b.toolUse) {
           const t = b.toolUse as { toolUseId: string; name: string; input: Record<string, unknown> };
           content.push({ type: "tool_use", id: t.toolUseId, name: t.name, input: t.input ?? {} });

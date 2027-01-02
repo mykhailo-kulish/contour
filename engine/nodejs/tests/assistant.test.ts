@@ -342,3 +342,33 @@ test("reads are told as they happen, the answer keeps what was said before them,
   await assert.rejects(A.runLoop({ complete: async () => { calls++; stop.abort(); return turns[0]!; } }, "s", "q", tools, [], { signal: stop.signal }));
   assert.equal(calls, 1);
 });
+
+test("reasoning is kept and handed back unchanged while the provider reads", { skip }, async () => {
+  const sent: any[] = [];
+  const p = anthropicLive((async (_u: unknown, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)));
+    return sse(sent.length === 1 ? [
+      { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "", signature: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "hm" } },
+      { type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "sig" } },
+      { type: "content_block_start", index: 1, content_block: { type: "redacted_thinking", data: "xx" } },
+      { type: "content_block_start", index: 2, content_block: { type: "tool_use", id: "t1", name: "check_model", input: {} } },
+      ...end("tool_use"),
+    ] : [...textBlock(0, "Done."), ...end("end_turn")]);
+  }) as typeof fetch);
+  const answer = await A.runLoop(p, "s", "q", { defs: [], call: async () => ({}) }, [], { onEvent: () => {} });
+  assert.equal(answer, "Done.");
+  assert.deepEqual(sent[1].messages[1].content.slice(0, 2), [
+    { type: "thinking", thinking: "hm", signature: "sig" }, { type: "redacted_thinking", data: "xx" },
+  ]);
+});
+
+test("a rejected request is a size problem only when it is about size", async () => {
+  const run = (status: number, message: string) => anthropicLive((async () =>
+    new Response(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message } }), { status })) as typeof fetch)
+    .complete("s", [], []);
+  await assert.rejects(run(400, "prompt is too long: 210000 tokens > 200000 maximum"), ProviderTooLarge);
+  await assert.rejects(run(413, "request too large"), ProviderTooLarge);
+  await assert.rejects(run(400, "the block is bound to a different context"), (e: Error) =>
+    e instanceof ProviderUnavailable && /bound to a different context/.test(e.message));
+});

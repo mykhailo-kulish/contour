@@ -121,7 +121,7 @@ function Turn({ turn, onOpenElement }) {
       {turn.error && <div style={{ fontSize: 13, color: C.amber, lineHeight: 1.5 }}>{turn.error}</div>}
       {result && !answered && (
         <>
-          <div style={{ fontSize: 13, color: C.amber, lineHeight: 1.5 }}>{FALLBACK[result.outcome] || ""} Copy the prompt to your own agent instead.</div>
+          <div style={{ fontSize: 13, color: C.amber, lineHeight: 1.5 }}>{result.message || FALLBACK[result.outcome] || ""} Copy the prompt to your own agent instead.</div>
           <Prompt text={result.prompt} />
         </>
       )}
