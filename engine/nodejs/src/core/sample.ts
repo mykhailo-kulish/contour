@@ -1,7 +1,8 @@
 // The default example: loaded once, on first start, when the engine holds no System, so a new Console
 // opens on a complete model instead of an empty screen. The model itself is in sample/ as Contour v0.7
-// YAML (checked by skills/contour-check.py): Order Management, the Payments System it depends on, and a
-// small shared Bundle. This module loads those files and adds what a file cannot hold: one implemented,
+// YAML (checked by skills/contour-check.py): the worked example of contour.md (Order Management, with
+// Billing and Inventory beside it), extended to use everything the engine shows, and a small shared
+// library of Bundles. This module loads those files and adds what a file cannot hold: one implemented,
 // one committed and one draft Change Set, and the code baselines of most Components.
 //
 // CONTOUR_SAMPLE_MODEL=0 turns it off. It never runs against a database that already holds a System.
@@ -88,16 +89,18 @@ async function loadSystem(file: string): Promise<{ systemId: string; ids: Map<st
 }
 
 export async function loadSampleModel(): Promise<{ systemId: string }> {
-  await loadShared(path.join("bundles", "web-security.yaml"));
-  const pay = await loadSystem("payments.yaml"); // first: Order Management's steps go through its Interface
+  await loadShared(path.join("bundles", "shared.yaml"));
+  const inventory = await loadSystem("inventory.yaml"); // first: Order Management's steps go through its Interface
   const om = await loadSystem("order-management.yaml");
+  const billing = await loadSystem("billing.yaml"); // its Order Placed and Order gRPC are Order Management's
   const { systemId } = om;
 
   const baseline = (ids: Map<string, string>, component: string, repository: string, revision: string) =>
     cs.setComponentBaseline({ componentId: ids.get(component)!, repository, revision, branch: "main" });
-  await baseline(pay.ids, "Payment Service", "github.com/example/payment-service", "5b1e0d4");
-  await baseline(om.ids, "Warehouse Service", "github.com/example/warehouse-service", "c47a9f1");
-  // The Notifier has no baseline on purpose: the Console says so rather than assume one.
+  await baseline(inventory.ids, "inventory-service", "github.com/example/inventory-service", "5b1e0d4");
+  await baseline(billing.ids, "billing-service", "github.com/example/billing-service", "a2d9c07");
+  await baseline(om.ids, "warehouse-service", "github.com/example/warehouse-service", "c47a9f1");
+  // notification-service has no baseline on purpose: the Console says so rather than assume one.
 
   // A change to one element of Order Management, staged over what the file says about it.
   const stage = (changeSetId: string, name: string, elementType: string, change: (record: Rec) => Rec) =>
@@ -105,27 +108,28 @@ export async function loadSampleModel(): Promise<{ systemId: string }> {
       payload: { name, elementType, record: change(structuredClone(om.records.get(name)!)) } });
   const open = (title: string) => cs.openChangeSet({ systemId, title, openedBy: "Sample Modeler" });
 
-  // Implemented: committed and merged, so the Order Service's baseline is this merge.
-  const done = await open("Show when each state was reached");
-  await stage(done.id, "Track Order", "Function", (r) => ({ ...r, behavior: "Each state is shown with the time it was reached." }));
+  // Implemented: committed and merged, so order-service's baseline is this merge.
+  const done = await open("Say when an order was placed");
+  await stage(done.id, "Fetch Order", "Function", (r) => ({ ...r, behavior: "The order is shown with the time it was placed." }));
   const repository = "github.com/example/order-service";
-  await cs.linkChangeSetBranch({ changeSetId: done.id, repository, branch: "track-times", componentId: om.ids.get("Order Service")! });
-  await cs.reportBranchMerged({ repository, branch: "track-times", mergeSha: "9f3c2ab" });
+  await cs.linkChangeSetBranch({ changeSetId: done.id, repository, branch: "placed-at", componentId: om.ids.get("order-service")! });
+  await cs.reportBranchMerged({ repository, branch: "placed-at", mergeSha: "9f3c2ab" });
 
   // Committed, waiting for its code to merge.
   const committed = await open("Retry a shipment message once");
   await stage(committed.id, "Announce Shipment", "Function", (r) => ({ ...r, behavior: "A message that bounces is tried once more an hour later." }));
   await cs.commitChangeSet(committed.id, { committedBy: BY });
-  await cs.linkChangeSetBranch({ changeSetId: committed.id, repository: "github.com/example/notifier", branch: "retry-message", componentId: om.ids.get("Notifier")! });
+  await cs.linkChangeSetBranch({ changeSetId: committed.id, repository: "github.com/example/notification-service", branch: "retry-message", componentId: om.ids.get("notification-service")! });
 
-  // Draft: a new way for Cancel Order to end, and what the customer is told then.
-  const draft = await open("Add refund window");
-  await stage(draft.id, "Cancel Order", "Function", (r) => ({
+  // Draft: the cancellation window of example/openspec: a new way for Cancel Own Order to end, and
+  // what the customer is told then.
+  const draft = await open("Add cancellation window");
+  await stage(draft.id, "Cancel Own Order", "Function", (r) => ({
     ...r, alternatives: { ...(r.alternatives as Rec), "Window Closed": "The order was placed more than 24 hours ago." },
   }));
-  await stage(draft.id, "Orders API", "Interface", (r) => {
+  await stage(draft.id, "Customer API", "Interface", (r) => {
     const exposes = r.exposes as Record<string, { responses: Rec }>;
-    exposes["Cancel Order"].responses["Window Closed"] = 409;
+    exposes["Cancel Own Order"].responses["Window Closed"] = 409;
     return r;
   });
   return { systemId };

@@ -1,75 +1,82 @@
-# Order Management: the engine's default example. It uses all seven element types and all the ways they
-# connect: steps that call, use, read, modify, consume and produce; Interfaces for a person, for another
-# part of this System and for another System; Requirements, Guardrails, own and shared Bundles.
+# Order Management: the engine's default example, and the worked example of contour.md.
+# Everything in example/order-management.yaml is here under the same names; added to it are a warehouse
+# and a notification Component (steps that consume, and that use another part of the same System) and the
+# Bundles of Section 3.6. Billing and Inventory are its neighbours (billing.yaml, inventory.yaml).
 System:
   name: Order Management
-  description: Lets customers place, cancel and follow orders, and warehouse staff pick and ship them.
+  description: Takes customers' orders and carries them from placement to cancellation.
   guardrails: [All Or Nothing]
+  bundles: [Service Baseline]
   functions:
   - name: Place Order
-    description: Takes a basket and a card and records the order once the charge goes through.
+    description: Accepts a new order, checks it, and creates it.
     steps:
+    - calls: Validate Order
+      becomes: {Short: Out Of Stock, Stock Unknown: Stock Unavailable}
     - calls: Calculate Total
-      becomes: {Below Minimum: Below Minimum}
-    - uses: Payments API / Charge Card
-      becomes: {Declined: Payment Declined, Unreachable: Payment Unavailable}
     - modifies: Order
-    - modifies: Order History
     - produces: Order Placed
     result: Placed
     alternatives:
-      Below Minimum: The order total is under the smallest order accepted.
-      Payment Declined: The card was declined, so no order is recorded.
-      Payment Unavailable: The card couldn't be charged right now.
-    requirements: [Orders Are Never Lost]
+      Out Of Stock: Some items can't be supplied in the requested quantity.
+      Stock Unavailable: Stock couldn't be checked right now.
+      Below Minimum: The order total is under $1.00.
+    behavior: The order is persisted with status pending, for the customer who called.
+    requirements: [Minimum Order Value]
+  - name: Validate Order
+    description: Checks every item of the new order against stock, and reports which are short.
+    steps:
+    - uses: Inventory gRPC / Check Stock
+      becomes: {Short: Short, Unreachable: Stock Unknown}
+    result: All Available
+    alternatives:
+      Short: Some items have less stock than ordered.
+      Stock Unknown: Inventory couldn't be reached.
   - name: Calculate Total
-    description: Adds up the lines of a basket and checks the smallest order accepted.
+    description: Computes the order total from its line items.
     result: Calculated
-    alternatives:
-      Below Minimum: The total is under one dollar.
-    behavior: Quantity times unit price for each line; no discounts or tax.
-  - name: Cancel Order
-    description: Cancels an order that has not shipped and refunds it.
-    steps:
-    - reads: Order
-    - uses: Payments API / Refund Payment
-      becomes: {No Such Charge: Nothing To Refund, Unreachable: Refund Unavailable}
-    - modifies: Order
-    - modifies: Order History
-    result: Cancelled
-    alternatives:
-      Already Shipped: The order has shipped and cannot be cancelled.
-      Nothing To Refund: No payment was found for the order, so a person must look at it.
-      Refund Unavailable: The refund couldn't be made right now, so the order stays as it was.
-    requirements: [Refund Follows Cancellation]
-  - name: Track Order
-    description: Shows where an order is and every state it has been through.
-    steps:
-    - reads: Order
-    - reads: Order History
-    result: Shown
-    alternatives:
-      Not Found: The customer has no order with this number.
-    guardrails: [Own Orders Only]
-  - name: Get Order Lines
-    description: Tells the warehouse what is in an order.
+    behavior: Sum of quantity × unit price per line item; no discounts or tax.
+  - name: Fetch Order
+    description: Returns a single order.
     steps:
     - reads: Order
     result: Found
     alternatives:
-      Not Found: No order has this number.
+      Not Found: No order has this id, or the caller may not see it.
+  - name: Cancel Own Order
+    description: Lets a customer cancel an order that hasn't shipped.
+    steps:
+    - reads: Order
+    - modifies: Order
+    - produces: Order Cancelled
+    result: Cancelled
+    alternatives:
+      Not Found: No order with this id belongs to the customer.
+      Already Shipped: The order has already shipped.
+      Already Cancelled: The order was cancelled earlier.
+  - name: Cancel Order for Customer
+    description: Lets support staff cancel any order, with a reason.
+    steps:
+    - reads: Order
+    - modifies: Order
+    - produces: Order Cancelled
+    result: Cancelled
+    alternatives:
+      Not Found: No order has this id.
+      Already Cancelled: The order was cancelled earlier.
+    behavior: The reason is stored on the Order.
   - name: Mark Order Shipped
     description: Records that an order has left the warehouse.
     steps:
+    - reads: Order
     - modifies: Order
-    - modifies: Order History
     result: Marked
     alternatives:
       Already Cancelled: The order was cancelled before it left.
   - name: Pick Order
     description: Collects the items of an order from the shelves.
     steps:
-    - uses: Order Internal API / Get Order Lines
+    - uses: Order Internal API / Fetch Order
       becomes: {Not Found: Unknown Order, Unreachable: Orders Unavailable}
     - modifies: Shipment
     result: Picked
@@ -106,18 +113,16 @@ System:
       Not Deliverable: The message bounced; it is kept for a person to follow up.
   dataObjects:
   - name: Order
-    description: "An order: who placed it, what is in it and its state."
+    description: A customer's order, from placement through fulfillment.
     schema:
       id: uuid
       customerId: string
-      lines: "Line[1..]"
+      items: Line Item[1..]
       total: decimal
-      status: enum(placed, shipped, cancelled)
-      Line: {productId: string, quantity: integer, unitPrice: decimal}
-  - name: Order History
-    description: Every state an order has been through.
-    schema: {orderId: uuid, status: string, at: date-time}
-    bundles: [Record Keeping]
+      status: enum(pending, confirmed, shipped, cancelled)
+      cancellationReason: string?
+      Line Item: {productId: string, quantity: integer, unitPrice: decimal}
+    bundles: [GDPR, Record Keeping]
   - name: Shipment
     description: The parcel for one order, from picking to the carrier.
     schema: {orderId: uuid, carrierRef: "string?", status: "enum(picked, shipped)"}
@@ -127,76 +132,110 @@ System:
     guardrails: [Messages Carry No Payment Data]
   events:
   - name: Order Placed
-    description: An order was accepted and recorded.
+    description: A customer's order was accepted and persisted.
     schema: {orderId: uuid, customerId: string, total: decimal}
+  - name: Order Cancelled
+    description: An order was cancelled, by its customer or by support staff.
+    schema: {orderId: uuid, reason: "string?"}
   - name: Order Shipped
     description: An order left the warehouse.
     schema: {orderId: uuid, carrierRef: string}
   components:
-  - name: Order Service
-    description: Takes, changes and shows orders.
-    performs: [Place Order, Calculate Total, Cancel Order, Track Order, Get Order Lines, Mark Order Shipped]
-    owns: [Order, Order History]
-    produces: [Order Placed]
-    rationale: [Orders Are Never Lost, "allocation: order rules change together"]
-  - name: Warehouse Service
+  - name: order-service
+    description: Owns the order lifecycle from placement to cancellation.
+    performs: [Place Order, Validate Order, Calculate Total, Fetch Order, Cancel Own Order, Cancel Order for Customer, Mark Order Shipped]
+    owns: [Order]
+    produces: [Order Placed, Order Cancelled]
+    rationale: [All Or Nothing, "principle 4: data has a home"]
+    guardrails: [Payment Logic Stays in Billing]
+  - name: warehouse-service
     description: Picks and ships orders.
     performs: [Pick Order, Ship Order]
     owns: [Shipment]
     produces: [Order Shipped]
     rationale: [Warehouse Clerk needs]
-  - name: Notifier
+  - name: notification-service
     description: Tells customers when their order changes.
     performs: [Confirm Order, Announce Shipment]
     owns: [Customer Message]
     rationale: ["allocation: a slow mail provider must not hold up an order"]
   interfaces:
-  - name: Orders API
-    description: How customers reach their orders from the web shop and the app.
+  - name: Customer API
+    description: Customers placing, tracking and cancelling their own orders via web and mobile.
     serves: Customer
     binding: {style: OpenAPI, base: /v1/orders, auth: customer token, errors: RFC 7807}
+    rationale: [Customer needs, Web And Mobile]
     exposes:
       Place Order:
         operation: POST /
-        request: {lines: "Order.Line[1..]", cardToken: string}
+        request:
+          items: "Order.Line Item { productId, quantity }[1..]"
         responses:
-          Placed: {code: 201, body: "Order { id, total, status }"}
+          Placed: {code: 201, body: "Order { id, items, total, status }"}
+          Out Of Stock: {code: 409, body: {shortItems: "{ productId: string, missing: integer }[1..]"}}
           Below Minimum: 422
-          Payment Declined: 402
-          Payment Unavailable: 503
-      Cancel Order:
+          Stock Unavailable: 503
+      Fetch Order:
+        operation: GET /{id}
+        request: {id: uuid}
+        responses:
+          Found: {code: 200, body: "Order { id, items, total, status }"}
+          Not Found: 404
+      Cancel Own Order:
         operation: POST /{id}/cancel
         request: {id: uuid}
         responses:
           Cancelled: {code: 200, body: "Order { id, status }"}
           Already Shipped: 409
-          Nothing To Refund: 409
-          Refund Unavailable: 503
-      Track Order:
+          Already Cancelled: 409
+          Not Found: 404
+  - name: Operations API
+    description: Staff viewing and cancelling orders on a customer's behalf.
+    serves: Support Staff
+    binding: {style: OpenAPI, base: /ops/v1/orders, auth: staff SSO, errors: RFC 7807}
+    rationale: [Support Staff needs, Staff Sign-On]
+    exposes:
+      Fetch Order:
         operation: GET /{id}
         request: {id: uuid}
         responses:
-          Shown: {code: 200, body: "Order { id, lines, total, status }"}
+          Found: {code: 200, body: Order}
           Not Found: 404
-    rationale: [Customer needs, Web And Mobile]
-    bundles: [Public Door]
+      Cancel Order for Customer:
+        operation: POST /{id}/cancel
+        request: {id: uuid, reason: string}
+        responses:
+          Cancelled: {code: 200, body: Order}
+          Already Cancelled: 409
+          Not Found: 404
+  - name: Order gRPC
+    description: Billing reading orders.
+    serves: Billing
+    binding: {style: gRPC, service: orders.v1.OrderService, auth: mTLS service identity}
+    rationale: [Billing needs, Service To Service]
+    exposes:
+      Fetch Order:
+        operation: GetOrder
+        request: {id: uuid}
+        responses:
+          Found: {code: OK, body: Order}
+          Not Found: NOT_FOUND
   - name: Warehouse Console
     description: The screens warehouse staff pick and ship from.
     serves: Warehouse Clerk
     binding: {style: Web UI}
     exposes: [Pick Order, Ship Order]
     rationale: [Warehouse Clerk needs, Staff Sign-On]
-    bundles: [Web Security Basics]
   - name: Order Internal API
     description: How the warehouse reads orders and records shipments.
     serves: System
     binding: {style: gRPC, service: orders.v1.Internal, auth: mTLS service identity}
     exposes:
-      Get Order Lines:
-        operation: GetOrderLines
+      Fetch Order:
+        operation: GetOrder
         request: {id: uuid}
         responses:
-          Found: {code: OK, body: "Order { id, lines }"}
+          Found: {code: OK, body: "Order { id, items }"}
           Not Found: NOT_FOUND
       Mark Order Shipped:
         operation: MarkShipped
@@ -204,68 +243,79 @@ System:
         responses:
           Marked: {code: OK, body: "Order { id, status }"}
           Already Cancelled: FAILED_PRECONDITION
-    rationale: ["allocation: only the Order Service changes an order"]
+    rationale: ["allocation: only order-service changes an order"]
 
 Actor:
 - name: Customer
   description: A person buying from the shop.
-  uses: [Place Order, Cancel Order, Track Order]
-  requirements: [Web And Mobile]
+  uses: [Place Order, Fetch Order, Cancel Own Order]
+  bundles: [Customer Channel]
+- name: Support Staff
+  description: Customer-service and back-office staff handling order issues.
+  uses: [Fetch Order, Cancel Order for Customer]
+  requirements: [Staff Sign-On]
+- name: Billing
+  description: The Billing System; invoices each order once it is placed.
+  uses: [Fetch Order]
+  requirements: [Service To Service]
 - name: Warehouse Clerk
   description: Picks, packs and ships orders.
   uses: [Pick Order, Ship Order]
   requirements: [Staff Sign-On]
 
 Requirement:
-- name: Orders Are Never Lost
-  description: Once an order is accepted it stays recorded, even if a later step fails.
-  category: Consistency
-- name: Refund Follows Cancellation
-  description: A cancelled order that was paid is refunded in full.
-  category: Business
+- name: Minimum Order Value
+  description: >-
+    An order must total at least $1.00 before it can be placed; smaller amounts are rejected to avoid
+    processing-fee losses.
+- name: Web And Mobile
+  description: Customers reach the shop from a browser and the mobile app.
+- name: Staff Sign-On
+  description: Staff work under their corporate identity.
+- name: Service To Service
+  description: Other Systems call with their own service identity.
 - name: Orders Kept Seven Years
   description: Order records are kept for seven years, then removed.
   category: Compliance
-- name: Web And Mobile
-  description: Customers reach the shop from a browser and from the mobile app.
-  category: Compatibility
-- name: Staff Sign-On
-  description: Staff work under their company identity.
-  category: Security
 
 Guardrail:
 - name: All Or Nothing
-  description: Nothing is saved or announced until every check has passed.
-  category: Consistency
+  description: >-
+    Nothing is persisted or announced until every check has passed: an implementation never writes
+    first and undoes it later.
 - name: Own Orders Only
-  description: A customer sees only their own orders; any other ends as Not Found.
-  category: Data
+  description: >-
+    A customer can read or change only orders whose customerId matches their own identity. Other
+    orders end as Not Found, so their existence isn't revealed.
 - name: Messages Carry No Payment Data
   description: A message to a customer never carries a card number or a payment token.
   category: Data
+- name: Payment Logic Stays in Billing
+  description: >-
+    Order Management must not compute, authorize, or settle payments. It uses the Billing System's
+    external Functions and treats the result as opaque.
+  category: Responsibility
 
 Bundle:
+- name: Customer Channel
+  description: What every channel open to customers must respect.
+  category: Data
+  requirements: [Web And Mobile]
+  guardrails: [Own Orders Only]
 - name: Record Keeping
-  description: How long the history of an order is kept.
+  description: How long order records are kept.
   category: Compliance
   requirements: [Orders Kept Seven Years]
-- name: Public Door
-  description: What a door open to the public must respect, on top of the shared basics.
-  category: Security
-  guardrails: [Own Orders Only]
-  bundles: [Web Security Basics]
 
-# Half-open: Payments as Order Management sees it. It is not stored from this file.
+# Half-open: Inventory as Order Management sees it. This System is an Actor of
+# Inventory, so its Interface serves Order Management.
 Neighbour:
-- name: Payments
+- name: Inventory
   functions:
-  - name: Charge Card
-    result: Charged
-    alternatives: {Declined: The card was declined.}
-  - name: Refund Payment
-    result: Refunded
-    alternatives: {No Such Charge: Nothing was ever charged for this.}
+  - name: Check Stock
+    result: Available
+    alternatives: {Short: Some items have less stock than requested.}
   interfaces:
-  - name: Payments API
+  - name: Inventory gRPC
     serves: Order Management
-    exposes: [Charge Card, Refund Payment]
+    exposes: [Check Stock]

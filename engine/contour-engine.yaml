@@ -1423,7 +1423,8 @@ System:
         No Such Element: The element in focus no longer exists; the panel returns to the System.
         No Such Change Set: The Change Set in focus no longer exists; the panel reads the current model.
         Refused: The provider declined to answer; the Modeler is offered the prompt to copy.
-        Too Large: The context is too large; the Modeler is asked to narrow it.
+        Too Large: The context did not fit the provider, or the answer ran out of the model's output
+          limit; the Modeler is told which and offered the prompt to copy.
         Provider Unavailable: The provider could not be reached; the Modeler is offered the prompt to copy.
         Stopped: The Modeler stopped the answer; what was written stays and is part of the session.
       behavior: "Opened from the top bar, the Ask the assistant card on Home or the inspector, in the
@@ -1496,7 +1497,8 @@ System:
         No Such Element: The element in focus no longer exists.
         No Such Change Set: The Change Set in focus no longer exists.
         Refused: The provider declined to answer; nothing is shown as an answer.
-        Too Large: The context is larger than the provider accepts; the Modeler is asked to narrow it.
+        Too Large: The context is larger than the provider accepts, or the answer does not fit its
+          output limit; the Modeler is told which.
         Provider Unavailable: The provider could not be reached or answered with an error; the prompt to copy is offered instead.
         Stopped: The Modeler closed the request while the answer was being written; the provider is
           told to stop and no result is returned.
@@ -3078,7 +3080,8 @@ Neighbour:
         result: Completed
         alternatives:
           Refused: The provider declined to answer.
-          Too Large: The context is larger than the provider accepts.
+          Too Large: The context is larger than the provider accepts, or the answer does not fit its
+            output limit.
     interfaces:
       - name: LLM Provider API
         serves: Contour
@@ -3470,10 +3473,11 @@ Requirement:
   - name: Works In A Browser
     description: The Modeler works with the System in a web browser, with nothing to install.
   - name: New Engine Opens On An Example
-    description: "An engine that holds no System loads a complete example once, when it starts: a
-      System, the System it depends on and a shared Bundle, with no contradictions or gaps, Change
-      Sets at each stage and code baselines. An operator can turn this off, and a store that holds
-      any System is never added to."
+    description: "An engine that holds no System loads a complete example once, when it starts: the
+      worked example of the Contour paper, under the names the paper uses, with its neighbouring
+      Systems and shared Bundles, no contradictions or gaps, Change Sets at each stage and code
+      baselines. An operator can turn this off, and a store that holds any System is never added
+      to."
 Guardrail:
   - name: Draft Never Read As Current
     description: Staged changes are held apart from the model's current state and no read presents them

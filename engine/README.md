@@ -134,11 +134,13 @@ Change Sets. It is read-only: `GET /bff/systems/:id/home` composes Check Model, 
 the Component baselines and the systems dependency view, and stores nothing. See
 [`design/home.md`](design/home.md).
 
-On the first start with no System stored, the engine loads the **default example** so the Console
-opens on a complete model: Order Management and the Payments System it depends on, using every element
-type, steps that call, use, read, modify, consume and produce, Interfaces for a person, for another
-part of the System and for another System, Requirements, Guardrails, System Bundles and a shared one,
-with one implemented, one committed and one draft Change Set and code baselines. It checks clean.
+On the first start with no System stored, the engine loads the **default example**: the worked
+example of [`contour.md`](../contour.md), so the names in the paper are the names in the Console.
+Order Management (Customer, Support Staff and Billing; `Cancel Own Order` and
+`Cancel Order for Customer`) depends on Inventory (`Check Stock`, `Reserve Stock`), and Billing
+invoices its orders. Order Management also has a warehouse and a notification Component, so the
+example uses every element type and step, System Bundles and shared ones, with one implemented, one
+committed and one draft Change Set and code baselines. It checks clean.
 
 The model is in [`nodejs/sample/`](nodejs/sample/) as Contour YAML, so it can be read and checked:
 
