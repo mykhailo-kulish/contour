@@ -1,0 +1,10 @@
+# A worked example of the Contour preset: see presets/README.md.
+# A real project links it from GitHub with `openspec preset add`, which also pins the commit.
+presets:
+  - path: ../..
+    use: [contour]
+
+schema: spec-driven
+
+context: |
+  The Contour record is the YAML file order-management.yaml in the project root.

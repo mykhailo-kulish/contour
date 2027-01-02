@@ -33,6 +33,16 @@ jobs:
             exit 1
           fi
 
+  openspec-preset:
+    name: OpenSpec preset
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: presets/check.sh
+
   engine:
     name: Engine build and tests
     runs-on: ubuntu-latest
