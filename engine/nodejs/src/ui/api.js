@@ -146,6 +146,8 @@ export const api = {
   systemHome: (systemId, cs) => call("GET", `/systems/${encodeURIComponent(systemId)}/home` + (cs ? `?cs=${encodeURIComponent(cs)}` : "")),
   // Read Assistant Settings / Run Assistant Skill (Ask The Assistant): read-only; ask false only builds the prompt.
   assistantSettings: () => call("GET", `/assistant/settings`),
+  changeImpact: (params) =>
+    call("GET", `/assistant/impact?${new URLSearchParams(Object.entries(params).filter(([, v]) => v))}`),
   assistantRun: (payload) => call("POST", `/assistant/run`, payload),
   changeSetSummary: (id) => call("GET", `/change-sets/${encodeURIComponent(id)}/summary`),
 };

@@ -100,7 +100,7 @@ export function HomeView({ systemId, changeSetId, stamp, actors, onOpen, onOpenD
             disabled={!!draft || !onStartChangeSet} onClick={() => onStartChangeSet(null)} />
           <Start title="Model a new Function" sub={picking ? "For which Actor?" : "Start from an Actor and what it needs; gaps guide the rest."}
             disabled={!actors.length} onClick={() => setPicking((v) => !v)} />
-          <Start title="Ask the assistant" sub="Scope a change or check it against code. Answers here if a provider is set; otherwise copy a prompt for your own agent."
+          <Start title="Plan a change" sub="See what a change touches, what must stay true and what is already broken there."
             onClick={onAssistant} />
         </div>
         {picking && (

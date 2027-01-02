@@ -470,9 +470,26 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
   app.delete("/bff/guardrails/:id", remove("Guardrail"));
   app.delete("/bff/bundles/:id", remove("Bundle"));
 
-  // --- Read Assistant Settings / Run Assistant Skill (Ask The Assistant) ---
+  // --- Read Assistant Settings / Run Assistant Skill (Plan a Change) ---
   // Read-only. The settings never carry a credential; a run never writes (Assistant Is Read Only).
+  const ruleOf = (v: unknown) => {
+    const x = (v ?? {}) as Record<string, unknown>;
+    return ["Requirement", "Guardrail", "Bundle"].includes(String(x.kind)) && typeof x.name === "string" && x.name
+      ? { kind: String(x.kind), name: x.name.replace(/\s+/g, " ").slice(0, 200) } : null;
+  };
   app.get("/bff/assistant/settings", async () => assistant.readAssistantSettings());
+  app.get("/bff/assistant/impact", async (req, reply) => {
+    try {
+      const q = req.query as Record<string, string | undefined>;
+      return await assistant.readImpact({
+        systemId: q.systemId ?? "", elementId: q.elementId || null,
+        elementIds: q.elementIds ? q.elementIds.split(",") : [], changeSetId: q.changeSetId || null,
+      });
+    } catch (e) {
+      if (e instanceof assistant.AssistantOutcome) return reply.code(404).send({ outcome: e.outcome, detail: e.message });
+      return fail(reply, e);
+    }
+  });
   app.post("/bff/assistant/run", async (req, reply) => {
     try {
       const b = (req.body ?? {}) as Record<string, unknown>;
@@ -481,7 +498,11 @@ export async function registerBffApi(app: FastifyInstance): Promise<void> {
       const host = String(req.headers["x-forwarded-host"] ?? req.headers.host ?? "");
       const proto = String(req.headers["x-forwarded-proto"] ?? req.protocol ?? "http").split(",")[0];
       return await assistant.runAssistantSkill({
-        systemId: s(b.systemId)!, elementId: s(b.elementId), changeSetId: s(b.changeSetId),
+        systemId: s(b.systemId)!, changeSetId: s(b.changeSetId),
+        elementIds: Array.isArray(b.elementIds) ? b.elementIds.filter((x): x is string => typeof x === "string" && !!x) : [],
+        rule: ruleOf(b.rule),
+        decided: Array.isArray(b.decided) ? b.decided.map((x) => (x ?? {}) as Record<string, unknown>)
+          .map((x) => ({ question: String(x.question ?? ""), answer: String(x.answer ?? "") })) : [],
         skill: s(b.skill) ?? "contour-workshop", request: typeof b.request === "string" ? b.request.slice(0, 4000) : "",
         ask: b.ask === true, address: host ? `${proto}://${host}/mcp` : null,
       });

@@ -63,7 +63,7 @@ export function TopBar({ crumbs, onCheck, onCopyLink, copied, saved, projectionC
         <button
           onClick={onAssistant}
           aria-pressed={!!assistantOpen}
-          title="Scope a change, or check a model against code, with the Contour skills"
+          title="What a change touches, what must stay true, and what to decide"
           style={{
             background: assistantOpen ? C.accentBg : "transparent",
             border: `1px solid ${assistantOpen ? C.accent : C.lineStrong}`,
@@ -72,7 +72,7 @@ export function TopBar({ crumbs, onCheck, onCopyLink, copied, saved, projectionC
             textTransform: "uppercase", letterSpacing: "0.4px",
           }}
         >
-          Assistant
+          Plan a change
         </button>
       )}
 

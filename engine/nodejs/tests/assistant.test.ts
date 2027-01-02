@@ -1,4 +1,4 @@
-// The assistant (Ask The Assistant / Run Assistant Skill / Read Assistant Settings).
+// The assistant (Plan a Change / Run Assistant Skill / Read Assistant Settings).
 // Config and the provider adapters need no database; the focus, the read tools and the run do —
 // they need a disposable PostgreSQL (CONTOUR_TEST_DATABASE_URL, see bundles.test.ts).
 import { after, before, test } from "node:test";
@@ -92,7 +92,7 @@ test("the loop gives up with a size outcome rather than reading forever", async 
 });
 
 test("the header names only the focus, the address and the request", () => {
-  const h = A.header("contour-workshop", { system: { id: "s1", name: "Orders" }, element: { id: "e1", name: "Cancel Order", elementType: "Function" }, changeSet: { id: "c1", title: "Refund window", status: "draft" } }, " Cancel within a day ", "http://x/mcp");
+  const h = A.header("contour-workshop", { system: { id: "s1", name: "Orders" }, elements: [{ id: "e1", name: "Cancel Order", elementType: "Function" }], changeSet: { id: "c1", title: "Refund window", status: "draft" } }, " Cancel within a day ", "http://x/mcp");
   assert.match(h, /^Use the contour-workshop skill, scoping only/);
   assert.match(h, /System: Orders \(s1\)\nElement: Cancel Order \(Function, e1\)\nChange Set: Refund window \(draft, c1\)\nContour engine MCP: http:\/\/x\/mcp\nRequest: Cancel within a day$/);
 });
@@ -119,7 +119,7 @@ test("no provider: the run returns the prompt to copy and calls nothing", { skip
   const s = await sys(), f = await el(s, "Actor", "Customer");
   let called = false;
   const r = await A.runAssistantSkill(
-    { systemId: s.id, elementId: f.id, skill: "contour-workshop", request: "Allow refunds", ask: true, address: "http://e/mcp" },
+    { systemId: s.id, elementIds: [f.id], skill: "contour-workshop", request: "Allow refunds", ask: true, address: "http://e/mcp" },
     { env: {}, provider: null, fetchImpl: (async () => { called = true; throw new Error("no"); }) as never },
   );
   assert.equal(called, false);
@@ -134,8 +134,8 @@ test("focus outcomes: no such System, Element, Change Set, skill", { skip }, asy
   const run = (p: object) => A.runAssistantSkill({ systemId: s.id, skill: "contour-workshop", request: "x", ...p } as never, { env: {}, provider: null });
   await assert.rejects(run({ systemId: randomUUID() }), { outcome: "No Such System" });
   await assert.rejects(run({ systemId: foreign.id }), { outcome: "No Such System" }); // not a System
-  await assert.rejects(run({ elementId: randomUUID() }), { outcome: "No Such Element" });
-  await assert.rejects(run({ elementId: foreign.id }), { outcome: "No Such Element" }); // another System's
+  await assert.rejects(run({ elementIds: [randomUUID()] }), { outcome: "No Such Element" });
+  await assert.rejects(run({ elementIds: [foreign.id] }), { outcome: "No Such Element" }); // another System's
   await assert.rejects(run({ changeSetId: randomUUID() }), { outcome: "No Such Change Set" });
   await assert.rejects(run({ skill: "contour-nothing" }), { outcome: "Skill Not Available" });
 });
@@ -189,4 +189,70 @@ test("when the provider refuses, is too small or is down, the run says so and of
     assert.equal(r.outcome, outcome);
     assert.match((r as any).prompt, /^Use the contour-workshop skill/);
   }
+});
+
+test("opening an element brings what it uses and what depends on it into scope", { skip }, async () => {
+  const s = await sys();
+  const order = await el(s, "DataObject", `Order ${u()}`);
+  const cancel = await svc.storeElement({
+    element: { name: `Cancel ${u()}`, elementType: T("Function"), systemId: s.id },
+    record: { description: "cancels", steps: [{ modifies: order.name }], result: "Cancelled" },
+    relationships: [{ verb: "modifies" as never, toElementId: order.id }],
+  });
+  const store = await svc.storeElement({
+    element: { name: `Store ${u()}`, elementType: T("Component"), systemId: s.id },
+    record: { description: "holds orders", performs: [cancel.name] },
+    relationships: [{ verb: "performs" as never, toElementId: cancel.id }],
+  });
+  const ofCancel = await A.suggestScope(s.id, cancel.id);
+  assert.deepEqual(ofCancel.map((x) => [x.name, x.group]), [[cancel.name, "opened"], [order.name, "uses"]]);
+  const ofOrder = await A.suggestScope(s.id, order.id);
+  assert.deepEqual(ofOrder.map((x) => [x.name, x.group]), [[order.name, "opened"], [cancel.name, "dependsOn"]]);
+  assert.ok((await A.suggestScope(s.id, store.id)).some((x) => x.id === cancel.id && x.group === "uses"));
+  assert.deepEqual(await A.suggestScope(s.id, s.id), []); // the System is already the whole scope
+});
+
+test("the Modeler's decisions go back with the request, and the report is laid out", { skip }, async () => {
+  const s = await sys(), a = await el(s, "Actor", "Customer");
+  const seen: Msg[][] = [];
+  const report = { changes: [{ element: "Customer", type: "Actor", kind: "new", what: "Asks for refunds." }, { element: "Refund Requested", type: "Event", kind: "new", what: "Carries it." }], questions: ["Full refund?"] };
+  const provider: Provider = { kind: "anthropic", model: "m", complete: async (_s, m) => { seen.push(JSON.parse(JSON.stringify(m))); return { done: true, content: [{ type: "text", text: `Scoped.\n\n\`\`\`json\n${JSON.stringify(report)}\n\`\`\`` }] }; } };
+  const r = await A.runAssistantSkill(
+    { systemId: s.id, elementIds: [a.id], skill: "contour-workshop", request: "Allow refunds", ask: true, decided: [{ question: "Who pays?", answer: "We do." }] },
+    { env: { CONTOUR_SKILLS_DIR: new URL("../../../skills/.agents/skills", import.meta.url).pathname }, provider });
+  assert.equal(r.outcome, "Answered");
+  const got = r as Extract<typeof r, { outcome: "Answered" }>;
+  assert.equal(seen[0].length, 1);
+  assert.match((seen[0][0].content[0] as { text: string }).text, /Decided by the Modeler:\n- Who pays\? We do\./);
+  assert.equal(got.answer, "Scoped.");
+  assert.deepEqual(got.report!.changes.map((c) => [c.element, c.kind, c.id]), [["Customer", "change", a.id], ["Refund Requested", "new", null]]);
+  assert.deepEqual(got.report!.questions, ["Full refund?"]);
+});
+
+test("an answer without a readable report is kept as text", () => {
+  for (const text of ["Just prose.", "```json\n{not json}\n```", "```json\n{\"other\":1}\n```"]) {
+    assert.deepEqual(A.parseReport(text), { report: null, rest: text });
+  }
+});
+
+test("change impact reads the touched elements, the rules that bind and what is already wrong", { skip }, async () => {
+  const s = await sys();
+  const rule = `Refunds ${u()}`;
+  await svc.storeRequirement(randomUUID(), rule, "Paid orders are refunded.", { home: { systemId: s.id } } as never);
+  const name = `Cancel ${u()}`;
+  const cancel = await svc.storeElement({ element: { name, elementType: T("Function"), systemId: s.id }, record: { description: "cancels", requirements: [rule], result: "Cancelled" } });
+  const actor = await svc.storeElement({
+    element: { name: `Customer ${u()}`, elementType: T("Actor"), systemId: s.id }, record: { description: "c", uses: [name] },
+    relationships: [{ verb: "uses" as never, toElementId: cancel.id }],
+  });
+  const got = await A.readImpact({ systemId: s.id, elementId: cancel.id });
+  assert.ok(got.elements.some((x) => x.id === actor.id && x.group === "dependsOn"));
+  assert.deepEqual(got.rules.map((x) => [x.name, x.description]), [[rule, "Paid orders are refunded."]]);
+  assert.ok(got.findings.some((x) => x.elementId === cancel.id && /performed by no Component/.test(x.finding)));
+  assert.deepEqual(await A.readImpact({ systemId: s.id }), { elements: [], rules: [], findings: [] });
+  // Over a draft, what was already broken is still listed.
+  const csm = await import("../src/core/changeSets.js");
+  const draft = await csm.openChangeSet({ systemId: s.id, title: "t" } as never) as { id?: string; changeSet?: { id: string } };
+  const over = await A.readImpact({ systemId: s.id, elementId: cancel.id, changeSetId: draft.id ?? draft.changeSet!.id });
+  assert.ok(over.findings.some((x) => x.elementId === cancel.id));
 });
