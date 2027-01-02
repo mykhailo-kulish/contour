@@ -717,8 +717,12 @@ const refDto = (r: RefRow): ChangeSetRef => ({
 export function normalizeRepository(raw: string): string {
   let s = raw.trim();
   if (!s) throw new Error("A repository is required.");
-  s = s.replace(/^[a-z+]+:\/\//i, "").replace(/^[^@/]+@/, "").replace(/^([^/:]+):(?!\d+\/)/, "$1/");
-  s = s.replace(/^([^/:]+):\d+\//, "$1/").replace(/\.git$/i, "").replace(/\/+$/, "");
+  // Only a URL with a scheme can carry a port. Without one, what follows the colon is a path
+  // (git@host:group/repo), even when its first part is all digits.
+  const url = /^[a-z+]+:\/\//i.test(s);
+  s = s.replace(/^[a-z+]+:\/\//i, "").replace(/^[^@/]+@/, "");
+  if (url) s = s.replace(/^([^/:]+):\d+\//, "$1/");
+  s = s.replace(/^([^/:]+):/, "$1/").replace(/\.git$/i, "").replace(/\/+$/, "");
   return s.toLowerCase();
 }
 const normBranch = (b: string) => b.trim().replace(/^refs\/heads\//, "");
