@@ -24,6 +24,14 @@ jobs:
             echo "== $model"
             python3 skills/contour-check.py "$model"
           done
+      - name: The contour skill's copies are up to date
+        run: |
+          skills/sync-contour-skill.sh
+          if [ -n "$(git status --porcelain skills)" ]; then
+            git status --short skills
+            echo "Run skills/sync-contour-skill.sh and commit the result."
+            exit 1
+          fi
 
   engine:
     name: Engine build and tests

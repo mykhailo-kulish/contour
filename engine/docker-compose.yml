@@ -32,7 +32,7 @@ services:
     ports:
       - "8000:8000"   # Web UI at /, Contour MCP Server at /mcp
     volumes:
-      - ../skills/.claude/skills:/skills:ro
+      - ../skills/.agents/skills:/skills:ro
       - ../contour.md:/contour.md:ro
     depends_on:
       db:

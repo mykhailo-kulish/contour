@@ -53,12 +53,13 @@ if os.path.exists(guard):
     sys.exit(0)
 
 # Find a local copy of the spec, first match wins: the project root, the hook's own
-# folder, then each skill's references/ folder and the skill folder itself.
+# folder, then each installed skill's references/ folder and the skill folder itself
+# (.claude/skills, and .agents/skills where `npx skills add` puts them).
 import glob
 hook_dir = os.path.dirname(os.path.abspath(__file__))
 skills_dir = os.path.join(os.path.dirname(hook_dir), "skills")
 candidates = [os.path.join(root, "contour.md"), os.path.join(hook_dir, "contour.md")]
-for skill in sorted(glob.glob(os.path.join(skills_dir, "*"))):
+for skill in sorted(glob.glob(os.path.join(skills_dir, "*")) + glob.glob(os.path.join(root, ".agents", "skills", "*"))):
     candidates += [os.path.join(skill, "references", "contour.md"), os.path.join(skill, "contour.md")]
 spec_path = next((c for c in candidates if os.path.isfile(c)), None)
 if not spec_path:
@@ -92,7 +93,7 @@ print("The request relates to the Contour framework. Before applying the "
       "The record shape is defined in contour.schema.json (local YAML) and the "
       "contour-engine MCP tools; when no MCP engine is available, contour-check.py "
       "in the repo runs the Section 3.3 contradictions and Section 3.7 gaps over a "
-      "local YAML model and exits non-zero only on contradictions, and does not yet run check 11 or the Bundle gaps.\n")
+      "local YAML model and exits non-zero only on contradictions; --bundles names the folder of global Bundles.\n")
 print("===== BEGIN contour.md =====")
 print(spec)
 print("===== END contour.md =====")

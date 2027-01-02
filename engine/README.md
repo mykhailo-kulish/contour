@@ -151,7 +151,7 @@ Configure it per deployment (never in the model); credentials never reach the br
 | `CONTOUR_ASSISTANT_MODEL` | the provider's model id (required with a provider) |
 | `ANTHROPIC_API_KEY` | for `anthropic` (`CONTOUR_ANTHROPIC_BASE_URL` points it at a gateway) |
 | `AWS_REGION` and the AWS credential chain | for `bedrock` (role, profile, env keys or `AWS_BEARER_TOKEN_BEDROCK`) |
-| `CONTOUR_SKILLS_DIR`, `CONTOUR_SPEC_FILE` | where the skills (`…/skills/.claude/skills`) and `contour.md` are; default: this repository's. `docker-compose.yml` mounts them |
+| `CONTOUR_SKILLS_DIR`, `CONTOUR_SPEC_FILE` | where the skills (`…/skills/.agents/skills`) and `contour.md` are; default: this repository's. `docker-compose.yml` mounts them |
 
 A provider missing what it needs is treated as none, and the panel says why. Routes:
 `GET /bff/assistant/settings` and `POST /bff/assistant/run`. See
@@ -190,15 +190,12 @@ and its documentation, stored straight into the running engine. End to end:
 
 2. **Configure the MCP connection** in your agent so it can reach the engine's
    tools. Register it under the name `contour-engine` — see *Connecting an agent
-   to the engine* below for the exact Kiro and Claude Code configuration.
+   to the engine* below for the exact configuration per agent.
 
-3. **Make the Contour skills available in your agent.** Install `contour-reverse`
-   and `contour-verify` (and optionally the autoload hook) into your tool — see
-   the repository README's *Tools and skills* for the Kiro and Claude Code
-   editions and how to install them. Optionally also make
-   [`../contour.md`](../contour.md) (the framework specification) available in the
-   agent's context; the autoload hook does this for you when a prompt asks to
-   model or verify with Contour.
+3. **Make the Contour skills available in your agent.** From the project you want
+   to model, run `npx skills add mykhailo-kulish/contour`. The framework
+   specification comes with them. See the repository README's *Tools and skills*
+   for a manual install and for the optional autoload hook for Kiro and Claude Code.
 
 4. **Point `contour-reverse` at a codebase and its documentation.** Give the
    skill the source code to model and whatever business/product context exists —
@@ -319,3 +316,35 @@ or write the same into `.mcp.json` at the project root:
 Claude Code asks for approval before first using a project-scoped server. Its
 tools then appear as `mcp__contour-engine__store_element`,
 `mcp__contour-engine__check_model` and so on.
+
+**GitHub Copilot in VS Code** — uses the same `.mcp.json` at the project root as
+Claude Code above. Older VS Code versions read `.vscode/mcp.json` instead, where
+the top-level key is `servers`, not `mcpServers`. Copilot's cloud agent runs on
+GitHub's machines and cannot reach an engine on your `localhost`: give it a
+hosted engine's URL, or work on a local YAML model.
+
+**Cursor** — add the server to `.cursor/mcp.json` in the project:
+
+```json
+{
+  "mcpServers": {
+    "contour-engine": {
+      "url": "http://localhost:8000/mcp"
+    }
+  }
+}
+```
+
+**Codex** — add it from the command line:
+
+```bash
+codex mcp add contour-engine --url http://localhost:8000/mcp
+```
+
+or write the same into `~/.codex/config.toml`, or `.codex/config.toml` in a
+trusted project:
+
+```toml
+[mcp_servers.contour-engine]
+url = "http://localhost:8000/mcp"
+```

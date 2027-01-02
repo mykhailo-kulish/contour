@@ -114,7 +114,7 @@ export function whatIsSent(s: Settings, r: Resolved, skill: string): string[] {
 // ---- files ----
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "..", "..", "..", "..");
-export const skillsDir = (env = process.env) => env.CONTOUR_SKILLS_DIR || path.join(repoRoot, "skills", ".claude", "skills");
+export const skillsDir = (env = process.env) => env.CONTOUR_SKILLS_DIR || path.join(repoRoot, "skills", ".agents", "skills");
 export const specFile = (env = process.env) => env.CONTOUR_SPEC_FILE || path.join(repoRoot, "contour.md");
 
 async function systemPromptFor(skill: string, env = process.env): Promise<string> {

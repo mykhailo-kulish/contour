@@ -20,10 +20,17 @@ description: >
 
 You check source code **against** a Contour record. Contour is the framework in
 `contour.md`; the record shape is `contour.schema.json` (local YAML) or the
-`contour-engine` MCP tools (`mcp__contour-engine__*`). Read those if not already in
+`contour-engine` MCP tools (`store_element`, …). Read those if not already in
 context — this skill assumes the framework's vocabulary (seven elements, nine
 relationship verbs, two zoom levels, outcomes, bindings, Requirements,
 Guardrails and Bundles) and the schema's fields.
+
+**Where these files are.** The `contour` skill, installed beside this one, holds
+them: `../contour/references/contour.md`, `../contour/references/contour.schema.json`
+and `../contour/scripts/contour-check.py`, relative to this skill's folder. A copy
+in the project root takes precedence. Wherever this skill says `contour-check.py`,
+run it from where you found it. If they are in neither place, ask the user to
+install the `contour` skill.
 
 **Version note (v0.7).** Contour v0.7 added Bundles, one home per definition,
 Guardrail inheritance and `category`/`status` on definitions (`contour.md` §3.6).
@@ -71,7 +78,7 @@ Determine the source and load it fully before touching code:
   contradictions. A contradiction in the record is a dangling/own-goal finding to
   surface in the report (§5) — the specification itself is defective, independent
   of the code; its gaps mean the record is incomplete, which colours what "code
-  conforms" can even mean. If the checker isn't present alongside `contour.md`,
+  conforms" can even mean. If the checker isn't available,
   note that and proceed with the structural/consistency checks by hand. Parse the
   nested ownership (Components under `System.groups`;
   functions/interfaces/dataObjects/events under their Component; top-level Actors,
@@ -79,7 +86,7 @@ Determine the source and load it fully before touching code:
   name reference. Global Bundles live outside the model: ask where the shared
   library is, and do not guess a Bundle's members.
 - **MCP / contour-engine** (`--source mcp`): pull the model with
-  `mcp__contour-engine__search_specifications` (no `query` to list; filter by
+  `search_specifications` (no `query` to list; filter by
   `elementType`/`systemId`, and page through with `page`/`pageSize` until
   `total` is reached), then `retrieve_element` for each element's full record, and
   `retrieve_requirement` / `retrieve_guardrail` (or the `search_*` tools) for
@@ -424,8 +431,8 @@ a hard failure, unless it hides a contradiction.
        its Function runs (`contour.md` §3.3 check 10);
    11. every name in `requirements`, `guardrails` and `bundles` resolves within
        the element's reach, and no Bundle includes itself, directly or through
-       the Bundles it includes (`contour.md` §3.3 check 11 — not yet run by
-       `contour-check.py`, so hand-check it).
+       the Bundles it includes (`contour.md` §3.3 check 11; name a
+       Bundle library other than the generic one with `--bundles <dir>`).
 7. **Unverifiable / assumptions** — what couldn't be determined and why (vague
    obligation text, code not found, complexity unmeasured, a caller you couldn't
    classify as Actor vs `System`). State plainly; never convert an unchecked

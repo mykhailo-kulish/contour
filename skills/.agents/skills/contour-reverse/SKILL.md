@@ -19,11 +19,18 @@ description: >
 
 You reconstruct a **Contour** record from source code. Contour is the framework
 in `contour.md`; the record shape is `contour.schema.json` (local YAML) or the
-`contour-engine` MCP tools (`mcp__contour-engine__*`). Read those before starting
+`contour-engine` MCP tools (`store_element`, …). Read those before starting
 if they are not already in context — the framework's vocabulary (seven elements,
 nine relationship verbs, two zoom levels, outcomes, bindings, Requirements,
 Guardrails and Bundles) and the schema's field names are normative and this skill
 assumes them.
+
+**Where these files are.** The `contour` skill, installed beside this one, holds
+them: `../contour/references/contour.md`, `../contour/references/contour.schema.json`
+and `../contour/scripts/contour-check.py`, relative to this skill's folder. A copy
+in the project root takes precedence. Wherever this skill says `contour-check.py`,
+run it from where you found it. If they are in neither place, ask the user to
+install the `contour` skill.
 
 **Version note (v0.7).** Contour v0.7 added Bundles, one home per definition,
 Guardrail inheritance and `category`/`status` on definitions (`contour.md` §3.6).
@@ -125,7 +132,7 @@ how you write, not what you find:
   relationships inline by name, no IDs. Prefer editing the
   existing file in place when updating.
 - **MCP / contour-engine** (`--target mcp`): write through the
-  `mcp__contour-engine__*` tools. There is no whole-model submit — the engine works
+  `contour-engine` MCP tools. There is no whole-model submit — the engine works
   **one element at a time**, and **every element named by a relationship must
   already exist before you reference it**, and **every Requirement/Guardrail must
   be stored before any element references it** (a Bundle likewise, where the engine
@@ -802,18 +809,20 @@ in yet, with its top-down and bottom-up next step), and **exits non-zero only on
 contradictions** — a model with gaps and no contradictions still exits 0, which is
 exactly the v0.5 "incomplete is not invalid" rule. Treat a non-zero exit as a
 blocking finding to fix before declaring the record done; report the gaps as
-drift-to-fill (§8), not failures. If the checker isn't present in the repo (it
-ships as `contour-check.py` alongside `contour.md`), fall back to the hand-run
+drift-to-fill (§8), not failures. If the checker isn't available (see
+*Where these files are*), fall back to the hand-run
 §7.3 checks and say the automated check was unavailable. Prefer the checker over
 a hand pass whenever it is available — it is the same check the contour-engine
-runs, so the local and MCP paths agree. It does not yet run `contour.md` §3.3
-check 11 (references resolve within reach, no Bundle cycles) or the v0.7 gaps
-(a deprecated definition in effect, a redundant reference); hand-check those
-(§7.3 check 12, §5.4).
+runs, so the local and MCP paths agree. That includes `contour.md` §3.3 check 11
+(references resolve within reach, no Bundle cycles) and the v0.7 gaps (a
+deprecated definition in effect, a redundant reference). The copy in the
+`contour` skill finds the generic global Bundles by itself; name any other library
+with `--bundles <dir>`. With no library the checker reports each global Bundle the
+model names as a gap it could not check.
 
 ### 7.2 MCP / contour-engine target
 
-Write through `mcp__contour-engine__*` in **dependency order**, because the engine
+Write through the `contour-engine` MCP tools in **dependency order**, because the engine
 validates references against already-persisted state:
 
 1. **Definitions first**: `store_requirement` / `store_guardrail` for every
@@ -932,8 +941,7 @@ real defect, not a cosmetic one:
     Bundle, never by its own name; another System's definitions never. A System
     Bundle includes only its own System's Bundles or global ones, a global
     Bundle only global Bundles, and no Bundle includes itself, directly or
-    through the Bundles it includes. `contour-check.py` does not run this yet;
-    hand-check it.
+    through the Bundles it includes.
 
 ---
 

@@ -22,6 +22,13 @@ this skill assumes the vocabulary (seven elements, nine relationship verbs, two
 zoom levels, outcomes, `becomes`, bindings, Requirements, Guardrails and
 Bundles, effective sets, contradiction vs gap).
 
+**Where these files are.** The `contour` skill, installed beside this one, holds
+them: `../contour/references/contour.md`, `../contour/references/contour.schema.json`
+and `../contour/scripts/contour-check.py`, relative to this skill's folder. A copy
+in the project root takes precedence. Wherever this skill says `contour-check.py`,
+run it from where you found it. If they are in neither place, ask the user to
+install the `contour` skill.
+
 **Version note (v0.7).** Contour v0.7 added Bundles, one home per definition,
 Guardrail inheritance and `category`/`status` on definitions (`contour.md` §3.6).
 A change is scoped and checked against each element's **effective set** — what
@@ -131,7 +138,7 @@ contradictions — say so in the report.
 Load the record exactly as `contour-verify` §0 does:
 
 - **Local YAML** (default when a `*.yaml` path is given or the engine is
-  unavailable): read the file; run the reference checker alongside `contour.md`:
+  unavailable): read the file; run the reference checker:
   `python3 contour-check.py <model>.yaml`.
 - **contour-engine**: resolve the System (`search_specifications` by exact name),
   index it with `retrieve_system_scope`, pull full records in batches with

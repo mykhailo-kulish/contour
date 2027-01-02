@@ -1,0 +1,46 @@
+# Contour v0.7 global Bundle: Modular Monolith.
+# A modular monolith is one Component: one lifecycle, released as a whole. Its
+# modules are not elements of the model — Contour has nothing below a
+# Component — so this Bundle asks for the modules to be declared, and its
+# Guardrails speak of modules in the code.
+# Attach to the Component that is the monolith; its Guardrails then bind the
+# Component's Functions, Data Objects, Events and the Interfaces on it.
+
+Bundle:
+- name: Modular Monolith
+  category: Responsibility
+  description: One deployable, split into modules that keep to their own data and APIs.
+  requirements:
+  - name: Modules Are Declared
+    category: Responsibility
+    description: >-
+      The Component's description names its modules and, for each, the Functions and Data Objects
+      it holds; every Function and Data Object belongs to exactly one module.
+  - name: Module Boundaries Are Tested
+    category: Operability
+    description: >-
+      The build fails when code in one module reaches another module's internals or data.
+  guardrails:
+  - name: Each Module Owns Its Data
+    category: Data
+    description: >-
+      A module's Data Objects are stored where only that module reads and writes them; no query joins
+      across two modules' data.
+  - name: Modules Talk Through Public APIs
+    category: Responsibility
+    description: >-
+      A module reaches another only through that module's public API or the events it publishes,
+      never through its internal types.
+  - name: No Cyclic Module Dependencies
+    category: Responsibility
+    description: No module depends, directly or through others, on a module that depends on it.
+  - name: No Transaction Spans Modules
+    category: Consistency
+    description: >-
+      A transaction changes the data of one module; a change that must reach another module follows
+      through its API or an event, after the first commits.
+  - name: Shared Code Holds No Business Rules
+    category: Business
+    description: >-
+      Code shared between modules is technical utility; business rules live in the module that owns
+      them.
